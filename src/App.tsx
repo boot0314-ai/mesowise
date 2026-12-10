@@ -11,7 +11,10 @@ import { RestTimerBar } from './components/RestTimerBar';
 import { BUILTIN_EXERCISES } from './data/exercises';
 import { MESO_TEMPLATES } from './data/templates';
 import { generateNextMesocycle } from './engine/deload';
+import { assessExerciseSafety } from './engine/injuryAdvisor';
 import { advanceToNextWeek, createMesocycleFromTemplate } from './engine/mesoGenerator';
+import { convertWeight } from './engine/progression';
+import { getAgeAdjustedRepRange } from './engine/rirAndMeso';
 import { CoachScreen } from './screens/CoachScreen';
 import { LibraryScreen } from './screens/LibraryScreen';
 import { MesoScreen } from './screens/MesoScreen';
@@ -32,6 +35,7 @@ import {
   MuscleGroup,
   MusclePriority,
   PainEvent,
+  SessionExercise,
   WorkoutSession,
 } from './types/models';
 import {
@@ -45,15 +49,17 @@ type TabId = 'workout' | 'meso' | 'coach' | 'library' | 'profile';
 export function App() {
   const [appState, setAppState] = useState<AppState | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('workout');
+  const [selectedWorkoutSessionId, setSelectedWorkoutSessionId] = useState<string | null>(null);
   const [showMesoBuilder, setShowMesoBuilder] = useState(false);
 
   // Wake Lock state
   const [wakeLockEnabled, setWakeLockEnabled] = useState(false);
 
-  // Rest timer state
-  const [restRemaining, setRestRemaining] = useState<number | null>(null);
+  // Wall-clock timestamp-accurate rest timer (immune to Android Chrome background throttling)
+  const [restEndTimeMs, setRestEndTimeMs] = useState<number | null>(null);
+  const [pausedRemainingSec, setPausedRemainingSec] = useState<number | null>(null);
   const [restTotal, setRestTotal] = useState<number>(120);
-  const [restPaused, setRestPaused] = useState<boolean>(false);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
   // Load persisted state from IndexedDB / localStorage
   useEffect(() => {
@@ -68,19 +74,80 @@ export function App() {
     void saveAppState(appState);
   }, [appState]);
 
-  // Countdown tick for rest timer
+  // High-precision wall-clock timer tick
   useEffect(() => {
-    if (restRemaining === null || restPaused) return;
-    if (restRemaining <= 0) {
-      triggerRestCompleteFeedback();
-      setRestRemaining(null);
+    if (restEndTimeMs === null || pausedRemainingSec !== null) return;
+    const check = () => {
+      const now = Date.now();
+      setNowTick(now);
+      if (now >= restEndTimeMs) {
+        triggerRestCompleteFeedback();
+        setRestEndTimeMs(null);
+      }
+    };
+    const id = window.setInterval(check, 250);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        check();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [restEndTimeMs, pausedRemainingSec]);
+
+  const restRemaining: number | null =
+    pausedRemainingSec !== null
+      ? pausedRemainingSec
+      : restEndTimeMs !== null
+        ? Math.max(0, Math.ceil((restEndTimeMs - nowTick) / 1000))
+        : null;
+
+  const restPaused = pausedRemainingSec !== null;
+
+  const startRestTimer = (seconds: number) => {
+    const safeSec = Math.max(10, Math.round(seconds));
+    const now = Date.now();
+    setRestTotal(safeSec);
+    setPausedRemainingSec(null);
+    setNowTick(now);
+    setRestEndTimeMs(now + safeSec * 1000);
+  };
+
+  const adjustRestTimer = (deltaSec: number) => {
+    if (pausedRemainingSec !== null) {
+      setPausedRemainingSec((prev) => Math.max(5, (prev ?? 0) + deltaSec));
       return;
     }
-    const id = window.setInterval(() => {
-      setRestRemaining((prev) => (prev === null ? null : prev - 1));
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [restRemaining, restPaused]);
+    if (restEndTimeMs !== null) {
+      const now = Date.now();
+      const curRem = Math.max(0, Math.ceil((restEndTimeMs - now) / 1000));
+      const nextRem = Math.max(5, curRem + deltaSec);
+      setNowTick(now);
+      setRestEndTimeMs(now + nextRem * 1000);
+      if (nextRem > restTotal) setRestTotal(nextRem);
+    }
+  };
+
+  const togglePauseRestTimer = () => {
+    if (pausedRemainingSec !== null) {
+      const now = Date.now();
+      setNowTick(now);
+      setRestEndTimeMs(now + pausedRemainingSec * 1000);
+      setPausedRemainingSec(null);
+    } else if (restEndTimeMs !== null) {
+      const rem = Math.max(1, Math.ceil((restEndTimeMs - Date.now()) / 1000));
+      setPausedRemainingSec(rem);
+      setRestEndTimeMs(null);
+    }
+  };
+
+  const skipRestTimer = () => {
+    setRestEndTimeMs(null);
+    setPausedRemainingSec(null);
+  };
 
   const allExercises = useMemo(() => {
     if (!appState) return BUILTIN_EXERCISES;
@@ -133,6 +200,7 @@ export function App() {
           }
         : prev
     );
+    setSelectedWorkoutSessionId(null);
     setActiveTab('workout');
   };
 
@@ -162,6 +230,7 @@ export function App() {
     handleUpdateActiveMeso((meso) =>
       advanceToNextWeek(meso, allExercises, appState.profile, forceDeload)
     );
+    setSelectedWorkoutSessionId(null);
   };
 
   const handleStartNextMeso = (completedMeso: Mesocycle) => {
@@ -187,6 +256,7 @@ export function App() {
           }
         : prev
     );
+    setSelectedWorkoutSessionId(null);
     setActiveTab('workout');
   };
 
@@ -213,6 +283,173 @@ export function App() {
         : prev
     );
     setShowMesoBuilder(false);
+    setSelectedWorkoutSessionId(null);
+    setActiveTab('workout');
+  };
+
+  const handleDeleteMesocycle = (mesoId: string) => {
+    setAppState((prev) => {
+      if (!prev) return prev;
+      const remaining = prev.mesocycles.filter((m) => m.id !== mesoId);
+      const nextActiveId =
+        prev.activeMesoId === mesoId ? (remaining[0]?.id ?? null) : prev.activeMesoId;
+      return {
+        ...prev,
+        mesocycles: remaining,
+        activeMesoId: nextActiveId,
+      };
+    });
+    setSelectedWorkoutSessionId(null);
+  };
+
+  const handleUpdateProfile = (nextProfile: AthleteProfile) => {
+    setAppState((prev) => {
+      if (!prev) return prev;
+      const unitChanged = prev.profile.unit !== nextProfile.unit;
+      if (!unitChanged) {
+        return { ...prev, profile: nextProfile };
+      }
+
+      const fromUnit = prev.profile.unit;
+      const toUnit = nextProfile.unit;
+      const byId = new Map(allExercises.map((e) => [e.id, e]));
+
+      const convertedBodyweight =
+        nextProfile.bodyweight && nextProfile.bodyweight > 0
+          ? convertWeight(nextProfile.bodyweight, fromUnit, toUnit, 0.5)
+          : nextProfile.bodyweight;
+
+      const updatedMesos = prev.mesocycles.map((m) => {
+        if (m.id !== prev.activeMesoId) return m;
+        return {
+          ...m,
+          sessions: m.sessions.map((sess) => {
+            if (sess.weekNumber !== m.currentWeek || sess.status === 'completed') {
+              return sess;
+            }
+            return {
+              ...sess,
+              exercises: sess.exercises.map((ex) => {
+                const def = byId.get(ex.exerciseId);
+                const newInc = def
+                  ? toUnit === 'lb'
+                    ? def.defaultIncrementLb
+                    : def.defaultIncrementKg
+                  : toUnit === 'lb'
+                    ? 5
+                    : 2.5;
+                return {
+                  ...ex,
+                  increment: newInc,
+                  lastWeight:
+                    ex.lastWeight !== null && ex.lastWeight > 0
+                      ? convertWeight(ex.lastWeight, fromUnit, toUnit, newInc)
+                      : ex.lastWeight,
+                  sets: ex.sets.map((s) =>
+                    s.completed
+                      ? s
+                      : {
+                          ...s,
+                          targetWeight:
+                            s.targetWeight > 0
+                              ? convertWeight(s.targetWeight, fromUnit, toUnit, newInc)
+                              : 0,
+                          weight:
+                            s.weight !== null && s.weight > 0
+                              ? convertWeight(s.weight, fromUnit, toUnit, newInc)
+                              : s.weight,
+                        }
+                  ),
+                };
+              }),
+            };
+          }),
+        };
+      });
+
+      return {
+        ...prev,
+        profile: { ...nextProfile, bodyweight: convertedBodyweight },
+        mesocycles: updatedMesos,
+      };
+    });
+  };
+
+  const handleUpdateExerciseNote = (exerciseId: string, note: string) => {
+    setAppState((prev) => {
+      if (!prev) return prev;
+      const nextNotes = { ...(prev.exerciseNotes ?? {}) };
+      if (note.trim()) {
+        nextNotes[exerciseId] = note.trim();
+      } else {
+        delete nextNotes[exerciseId];
+      }
+      return { ...prev, exerciseNotes: nextNotes };
+    });
+  };
+
+  const handleAddExerciseToActiveWorkout = (exercise: ExerciseDefinition) => {
+    if (!activeMeso) return;
+    const weekSessions = activeMeso.sessions
+      .filter((s) => s.weekNumber === activeMeso.currentWeek)
+      .sort((a, b) => a.dayIndex - b.dayIndex);
+    const targetSession =
+      (selectedWorkoutSessionId
+        ? weekSessions.find((s) => s.id === selectedWorkoutSessionId)
+        : undefined) ??
+      weekSessions.find((s) => s.status !== 'completed') ??
+      weekSessions[0];
+    if (!targetSession) return;
+
+    const safety = assessExerciseSafety(exercise, appState.profile, appState.painHistory);
+    const adjRange = getAgeAdjustedRepRange(
+      exercise.defaultRepRange,
+      appState.profile.ageTier,
+      safety.level
+    );
+    const inc =
+      appState.profile.unit === 'lb'
+        ? exercise.defaultIncrementLb
+        : exercise.defaultIncrementKg;
+    const targetRir = targetSession.stiffToday
+      ? Math.min(4, targetSession.targetRir + 1)
+      : targetSession.targetRir;
+
+    const newSlot: SessionExercise = {
+      id: `ex-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      exerciseId: exercise.id,
+      muscle: exercise.primaryMuscle,
+      progressionType: 'double',
+      targetMinReps: adjRange.min,
+      targetMaxReps: adjRange.max,
+      increment: inc,
+      startNumSets: 3,
+      numSets: 3,
+      lastWeight: null,
+      weightIncreasedThisWeek: false,
+      eccentricOverride: safety.level !== 'safe' ? safety.tempoCue : undefined,
+      coachNote: `Added to session: target ${adjRange.min}–${adjRange.max} reps @ ${targetRir} RIR.`,
+      sets: Array.from({ length: 3 }, (_, idx) => ({
+        id: `set-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+        setNumber: idx + 1,
+        side: 'both',
+        targetWeight: 0,
+        targetRepsMin: adjRange.min,
+        targetRepsMax: adjRange.max,
+        targetRir,
+        weight: null,
+        reps: null,
+        rir: null,
+        painScore: 0,
+        completed: false,
+      })),
+    };
+
+    handleUpdateSession({
+      ...targetSession,
+      exercises: [...targetSession.exercises, newSlot],
+    });
+    setSelectedWorkoutSessionId(targetSession.id);
     setActiveTab('workout');
   };
 
@@ -221,6 +458,12 @@ export function App() {
     replacement: ExerciseDefinition,
     reason: string
   ) => {
+    const safety = assessExerciseSafety(replacement, appState.profile, appState.painHistory);
+    const adjRange = getAgeAdjustedRepRange(
+      replacement.defaultRepRange,
+      appState.profile.ageTier,
+      safety.level
+    );
     const newInc =
       appState.profile.unit === 'lb'
         ? replacement.defaultIncrementLb
@@ -239,8 +482,8 @@ export function App() {
                   ...ex,
                   exerciseId: replacement.id,
                   muscle: replacement.primaryMuscle,
-                  targetMinReps: replacement.defaultRepRange.min,
-                  targetMaxReps: replacement.defaultRepRange.max,
+                  targetMinReps: adjRange.min,
+                  targetMaxReps: adjRange.max,
                   increment: newInc,
                   swappedFromId: oldExerciseId,
                   swapReason: reason,
@@ -253,11 +496,11 @@ export function App() {
                         : {
                             ...s,
                             setNumber: idx + 1,
-                            side: replacement.unilateral ? 'both' : 'both',
+                            side: 'both',
                             targetWeight: 0,
                             weight: null,
-                            targetRepsMin: replacement.defaultRepRange.min,
-                            targetRepsMax: replacement.defaultRepRange.max,
+                            targetRepsMin: adjRange.min,
+                            targetRepsMax: adjRange.max,
                             painScore: 0,
                           }
                     ),
@@ -292,22 +535,23 @@ export function App() {
       {activeTab === 'workout' && (
         <WorkoutScreen
           meso={activeMeso}
+          allMesocycles={appState.mesocycles}
           profile={appState.profile}
           allExercises={allExercises}
           painHistory={appState.painHistory}
+          exerciseNotes={appState.exerciseNotes ?? {}}
+          selectedSessionId={selectedWorkoutSessionId}
+          onSelectSessionId={setSelectedWorkoutSessionId}
           wakeLockEnabled={wakeLockEnabled}
           onToggleWakeLock={() => void handleToggleWakeLock()}
           onUpdateSession={handleUpdateSession}
+          onUpdateExerciseNote={handleUpdateExerciseNote}
           onRecordPainEvent={(ev: PainEvent) =>
             setAppState((prev) =>
               prev ? { ...prev, painHistory: [...prev.painHistory, ev] } : prev
             )
           }
-          onStartRestTimer={(sec) => {
-            setRestTotal(sec);
-            setRestRemaining(sec);
-            setRestPaused(false);
-          }}
+          onStartRestTimer={startRestTimer}
           onAdvanceWeek={handleAdvanceWeek}
           onOpenMesoBuilder={() => setShowMesoBuilder(true)}
         />
@@ -322,32 +566,53 @@ export function App() {
           onAdvanceWeek={handleAdvanceWeek}
           onStartNextMeso={handleStartNextMeso}
           onOpenMesoBuilder={() => setShowMesoBuilder(true)}
-          onSelectMeso={(id) =>
-            setAppState((prev) => (prev ? { ...prev, activeMesoId: id } : prev))
-          }
-          onJumpToWorkout={() => setActiveTab('workout')}
+          onSelectMeso={(id) => {
+            setAppState((prev) => (prev ? { ...prev, activeMesoId: id } : prev));
+            setSelectedWorkoutSessionId(null);
+          }}
+          onDeleteMeso={handleDeleteMesocycle}
+          onJumpToWorkout={(sessionId) => {
+            if (sessionId) setSelectedWorkoutSessionId(sessionId);
+            setActiveTab('workout');
+          }}
         />
       )}
 
       {activeTab === 'coach' && (
         <CoachScreen
           meso={activeMeso}
+          allMesocycles={appState.mesocycles}
           profile={appState.profile}
           allExercises={allExercises}
           painHistory={appState.painHistory}
+          onUpdateProfile={handleUpdateProfile}
           onApplyGlobalSwap={handleApplyGlobalSwap}
           onTriggerEarlyDeload={() => {
             handleAdvanceWeek(true);
             setActiveTab('workout');
           }}
+          onRemovePainEvent={(painId) =>
+            setAppState((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    painHistory: prev.painHistory.filter((p) => p.id !== painId),
+                  }
+                : prev
+            )
+          }
         />
       )}
 
       {activeTab === 'library' && (
         <LibraryScreen
           allExercises={allExercises}
+          allMesocycles={appState.mesocycles}
+          hasActiveMeso={activeMeso !== null}
           profile={appState.profile}
           painHistory={appState.painHistory}
+          exerciseNotes={appState.exerciseNotes ?? {}}
+          onUpdateExerciseNote={handleUpdateExerciseNote}
           onAddCustomExercise={(ex) =>
             setAppState((prev) =>
               prev
@@ -355,18 +620,33 @@ export function App() {
                 : prev
             )
           }
+          onDeleteCustomExercise={(id) =>
+            setAppState((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    customExercises: prev.customExercises.filter((e) => e.id !== id),
+                  }
+                : prev
+            )
+          }
+          onAddToWorkout={handleAddExerciseToActiveWorkout}
         />
       )}
 
       {activeTab === 'profile' && (
         <ProfileScreen
           appState={appState}
-          onUpdateProfile={(profile) =>
-            setAppState((prev) => (prev ? { ...prev, profile } : prev))
-          }
-          onImportState={(imported) => setAppState(imported)}
+          allExercises={allExercises}
+          onUpdateProfile={handleUpdateProfile}
+          onImportState={(imported) => {
+            setAppState(imported);
+            setSelectedWorkoutSessionId(null);
+          }}
           onResetAll={() => {
             void releaseWakeLock();
+            skipRestTimer();
+            setSelectedWorkoutSessionId(null);
             setAppState(createInitialAppState());
           }}
         />
@@ -378,11 +658,9 @@ export function App() {
           remainingSec={restRemaining}
           totalSec={restTotal}
           paused={restPaused}
-          onAdjust={(delta) =>
-            setRestRemaining((prev) => Math.max(5, (prev ?? 0) + delta))
-          }
-          onTogglePause={() => setRestPaused((p) => !p)}
-          onSkip={() => setRestRemaining(null)}
+          onAdjust={adjustRestTimer}
+          onTogglePause={togglePauseRestTimer}
+          onSkip={skipRestTimer}
         />
       )}
 

@@ -86,6 +86,7 @@ export interface DeloadConfig {
 export interface AthleteProfile {
   unit: WeightUnit;
   ageTier: AgeTier;
+  bodyweight?: number;
   /** Caps final accumulation week at 1 RIR instead of 0 RIR to protect joints & CNS. */
   jointSafeRirFloor: boolean;
   joints: Record<JointRegion, JointEntry>;
@@ -150,6 +151,7 @@ export interface SessionExercise {
   swapReason?: string;
   coachNote?: string;
   eccentricOverride?: string;
+  setupNotes?: string;
 }
 
 export interface WorkoutSession {
@@ -199,6 +201,7 @@ export interface AppState {
   mesocycles: Mesocycle[];
   activeMesoId: string | null;
   painHistory: PainEvent[];
+  exerciseNotes?: Record<string, string>;
 }
 
 export interface TemplateExerciseSlot {

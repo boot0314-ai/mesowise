@@ -14,6 +14,7 @@ export function createInitialAppState(): AppState {
     mesocycles: [],
     activeMesoId: null,
     painHistory: [],
+    exerciseNotes: {},
   };
 }
 
@@ -73,6 +74,13 @@ export function validateAppState(candidate: unknown): candidate is AppState {
   return true;
 }
 
+function normalizeAppState(state: AppState): AppState {
+  return {
+    ...state,
+    exerciseNotes: state.exerciseNotes ?? {},
+  };
+}
+
 /**
  * Loads AppState from IndexedDB with automatic localStorage fallback.
  */
@@ -89,14 +97,15 @@ export async function loadAppState(): Promise<AppState> {
       });
       db.close();
       if (result && validateAppState(result)) {
-        return result;
+        return normalizeAppState(result);
       }
     } catch {
       // Fall through to localStorage
     }
   }
 
-  return readFromLocalStorage() ?? createInitialAppState();
+  const fallback = readFromLocalStorage();
+  return fallback ? normalizeAppState(fallback) : createInitialAppState();
 }
 
 /**
@@ -144,5 +153,5 @@ export function importStateJson(json: string): AppState {
   if (!validateAppState(candidate)) {
     throw new Error('Invalid MesoWise backup JSON format.');
   }
-  return candidate;
+  return normalizeAppState(candidate);
 }

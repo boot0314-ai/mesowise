@@ -2,11 +2,22 @@ import {
   Activity,
   AlertTriangle,
   ArrowRightLeft,
+  Scale,
   ShieldCheck,
   Sparkles,
+  TrendingUp,
+  Utensils,
+  X,
 } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { SimpleBarChart, SimpleLineChart } from '../components/SimpleCharts';
 import { JOINT_LABELS, JOINT_STATUS_LABELS, MUSCLE_LABELS } from '../data/constants';
+import {
+  analyzeStructuralBalance,
+  calculateMastersNutritionTargets,
+  getExerciseHistory,
+  getWeeklyMesoTrend,
+} from '../engine/analytics';
 import { shouldSuggestDeloadOrRecovery } from '../engine/feedback';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from '../engine/injuryAdvisor';
 import { getAdaptedLandmarks, getMaxSessionSetsPerMuscle } from '../engine/landmarks';
@@ -21,20 +32,26 @@ import {
 
 interface CoachScreenProps {
   meso: Mesocycle | null;
+  allMesocycles: Mesocycle[];
   profile: AthleteProfile;
   allExercises: ExerciseDefinition[];
   painHistory: PainEvent[];
+  onUpdateProfile: (profile: AthleteProfile) => void;
   onApplyGlobalSwap: (oldExerciseId: string, replacement: ExerciseDefinition, reason: string) => void;
   onTriggerEarlyDeload: () => void;
+  onRemovePainEvent: (painId: string) => void;
 }
 
 export function CoachScreen({
   meso,
+  allMesocycles,
   profile,
   allExercises,
   painHistory,
+  onUpdateProfile,
   onApplyGlobalSwap,
   onTriggerEarlyDeload,
+  onRemovePainEvent,
 }: CoachScreenProps) {
   const byId = useMemo(
     () => new Map(allExercises.map((e) => [e.id, e])),
@@ -45,6 +62,61 @@ export function CoachScreen({
     if (!meso) return [];
     return meso.sessions.filter((s) => s.weekNumber === meso.currentWeek);
   }, [meso]);
+
+  // All exercises that appear in active meso or have completed history
+  const trackedExercises = useMemo(() => {
+    const ids = new Set<string>();
+    for (const m of allMesocycles) {
+      for (const s of m.sessions) {
+        for (const ex of s.exercises) {
+          if (ex.sets.some((set) => !set.isWarmup && set.completed)) {
+            ids.add(ex.exerciseId);
+          }
+        }
+      }
+    }
+    if (ids.size === 0 && meso) {
+      for (const s of currentWeekSessions) {
+        for (const ex of s.exercises) {
+          ids.add(ex.exerciseId);
+        }
+      }
+    }
+    return Array.from(ids)
+      .map((id) => byId.get(id))
+      .filter((e): e is ExerciseDefinition => Boolean(e));
+  }, [allMesocycles, meso, currentWeekSessions, byId]);
+
+  const [selectedChartExId, setSelectedChartExId] = useState<string>('');
+  const activeChartExId =
+    selectedChartExId && trackedExercises.some((e) => e.id === selectedChartExId)
+      ? selectedChartExId
+      : trackedExercises[0]?.id ?? '';
+
+  const exerciseChartPoints = useMemo(() => {
+    if (!activeChartExId) return [];
+    const hist = getExerciseHistory(activeChartExId, allMesocycles);
+    return hist.slice(-10).map((h) => ({
+      label: `W${h.weekNumber}`,
+      value: h.bestE1RM,
+      alert: h.maxPain >= 4,
+    }));
+  }, [activeChartExId, allMesocycles]);
+
+  const weeklyTrend = useMemo(
+    () => (meso ? getWeeklyMesoTrend(meso) : []),
+    [meso]
+  );
+
+  const structuralBalance = useMemo(
+    () => analyzeStructuralBalance(currentWeekSessions, allExercises),
+    [currentWeekSessions, allExercises]
+  );
+
+  const nutrition = useMemo(() => {
+    const bw = profile.bodyweight ?? (profile.unit === 'lb' ? 185 : 84);
+    return calculateMastersNutritionTargets(bw, profile.unit, profile.ageTier);
+  }, [profile.bodyweight, profile.unit, profile.ageTier]);
 
   // Weekly volume per trained muscle
   const volumeRows = useMemo(() => {
@@ -61,7 +133,6 @@ export function CoachScreen({
     }));
   }, [currentWeekSessions, profile]);
 
-  // Average SFR & flagged high-axial / risky exercises in current week
   const { avgSfr, swapOpportunities } = useMemo(() => {
     let sfrSum = 0;
     let sfrCount = 0;
@@ -178,6 +249,109 @@ export function CoachScreen({
         </div>
       </div>
 
+      {/* Strength & e1RM Progression Chart */}
+      {trackedExercises.length > 0 && (
+        <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-white">
+              <TrendingUp className="h-4 w-4 text-emerald-400" />
+              e1RM Strength Trend
+            </div>
+            <span className="text-[11px] text-slate-400">Red dot = pain ≥ 4</span>
+          </div>
+
+          <select
+            value={activeChartExId}
+            onChange={(e) => setSelectedChartExId(e.target.value)}
+            aria-label="Select exercise for e1RM chart"
+            className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs font-semibold text-white"
+          >
+            {trackedExercises.map((ex) => (
+              <option key={ex.id} value={ex.id}>
+                {ex.name} ({MUSCLE_LABELS[ex.primaryMuscle]})
+              </option>
+            ))}
+          </select>
+
+          <SimpleLineChart points={exerciseChartPoints} unit={profile.unit} />
+        </div>
+      )}
+
+      {/* Weekly Volume & Recovery Trend */}
+      {weeklyTrend.length > 0 && (
+        <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <h2 className="text-sm font-bold text-white">Weekly Sets & Recovery</h2>
+            <span className="text-[11px] text-slate-400">v4.1 rating badge</span>
+          </div>
+          <SimpleBarChart
+            items={weeklyTrend.map((w) => ({
+              label: w.label,
+              value: w.totalSets,
+              badge:
+                w.avgRating !== null
+                  ? `${w.avgRating > 0 ? '+' : ''}${w.avgRating}`
+                  : undefined,
+              tone: w.isDeload ? 'sky' : 'emerald',
+            }))}
+          />
+        </div>
+      )}
+
+      {/* Structural Balance Audit */}
+      {structuralBalance.pushPullStatus !== 'insufficient_data' && (
+        <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <Scale className="h-4 w-4 text-emerald-400" />
+            Structural Joint Balance Audit
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div
+              className={`rounded-2xl border p-3 ${
+                structuralBalance.pushPullStatus === 'push_heavy'
+                  ? 'border-amber-500/45 bg-amber-500/10'
+                  : 'border-emerald-500/30 bg-[#0B0E14]'
+              }`}
+            >
+              <div className="text-[11px] text-slate-400">Pull : Push Ratio</div>
+              <div className="mt-0.5 text-lg font-bold text-white tabular-nums">
+                {structuralBalance.pullToPushRatio !== null
+                  ? `${structuralBalance.pullToPushRatio}:1`
+                  : '—'}
+              </div>
+              <div className="text-[10px] text-slate-400 tabular-nums">
+                {structuralBalance.pullSets} pull vs {structuralBalance.pushSets} push sets
+              </div>
+            </div>
+
+            <div
+              className={`rounded-2xl border p-3 ${
+                structuralBalance.legBalanceStatus === 'quad_dominant'
+                  ? 'border-amber-500/45 bg-amber-500/10'
+                  : 'border-emerald-500/30 bg-[#0B0E14]'
+              }`}
+            >
+              <div className="text-[11px] text-slate-400">Posterior : Quad</div>
+              <div className="mt-0.5 text-lg font-bold text-white tabular-nums">
+                {structuralBalance.posteriorToQuadRatio !== null
+                  ? `${structuralBalance.posteriorToQuadRatio}:1`
+                  : '—'}
+              </div>
+              <div className="text-[10px] text-slate-400 tabular-nums">
+                {structuralBalance.posteriorSets} hams/glutes vs {structuralBalance.quadSets} quads
+              </div>
+            </div>
+          </div>
+
+          <ul className="space-y-1 text-xs text-slate-300">
+            {structuralBalance.advice.map((line, i) => (
+              <li key={i}>• {line}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Actionable Science Recommendations */}
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
         <div className="flex items-center gap-2 text-sm font-bold text-white">
@@ -210,15 +384,11 @@ export function CoachScreen({
             key={item.def.id}
             className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3.5 text-xs"
           >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="font-bold text-white">
-                  Upgrade SFR: {item.def.name} → {item.swap.name}
-                </div>
-                <p className="mt-1 text-slate-400">{item.reason}</p>
-                <p className="mt-1 text-emerald-300">{item.swapRationale}</p>
-              </div>
+            <div className="font-bold text-white">
+              Upgrade SFR: {item.def.name} → {item.swap.name}
             </div>
+            <p className="mt-1 text-slate-400">{item.reason}</p>
+            <p className="mt-1 text-emerald-300">{item.swapRationale}</p>
             <button
               type="button"
               onClick={() =>
@@ -265,11 +435,58 @@ export function CoachScreen({
             <li>
               <strong>1–2 RIR Proximity & 10–20+ Reps:</strong> Delivers ~95–100% of hypertrophy stimulus while slashing joint shear and CNS wear vs. 5-rep max grinding.
             </li>
-            <li>
-              <strong>Leucine Dosing & 4–5 Week Blocks:</strong> Aim for ~0.40–0.50 g/kg high-leucine protein per meal (3–4×/day) and deload every 4–5 weeks so connective tissue clears fatigue.
-            </li>
           </ul>
         </div>
+      </div>
+
+      {/* Interactive Masters Protein & Recovery Calculator */}
+      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <Utensils className="h-4 w-4 text-emerald-400" />
+            Masters Protein & Recovery Targets
+          </div>
+          <div className="flex items-center gap-1.5">
+            <label className="text-[11px] text-slate-400">BW ({profile.unit})</label>
+            <input
+              type="number"
+              inputMode="decimal"
+              aria-label="Bodyweight for protein targets"
+              value={profile.bodyweight ?? (profile.unit === 'lb' ? 185 : 84)}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isFinite(v) && v > 0) {
+                  onUpdateProfile({ ...profile, bodyweight: v });
+                }
+              }}
+              className="h-8 w-16 rounded-lg border border-slate-700 bg-[#0B0E14] px-2 text-center text-xs font-bold text-white tabular-nums"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2.5">
+            <div className="text-[10px] text-slate-400">Daily Protein</div>
+            <div className="mt-0.5 text-sm font-bold text-emerald-300 tabular-nums">
+              {nutrition.dailyProteinMinG}–{nutrition.dailyProteinMaxG}g
+            </div>
+          </div>
+          <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2.5">
+            <div className="text-[10px] text-slate-400">Per Meal (×4)</div>
+            <div className="mt-0.5 text-sm font-bold text-white tabular-nums">
+              {nutrition.perMealProteinMinG}–{nutrition.perMealProteinMaxG}g
+            </div>
+          </div>
+          <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2.5">
+            <div className="text-[10px] text-slate-400">Hydration</div>
+            <div className="mt-0.5 text-sm font-bold text-sky-300 tabular-nums">
+              {nutrition.hydrationLiters} L/day
+            </div>
+          </div>
+        </div>
+
+        <p className="text-[11px] text-slate-300">{nutrition.anabolicNote}</p>
+        <p className="text-[11px] text-slate-400">{nutrition.creatineNote}</p>
       </div>
 
       {/* Weekly Volume Landmarks */}
@@ -360,26 +577,36 @@ export function CoachScreen({
 
         {painHistory.length > 0 && (
           <div className="space-y-1.5 pt-1">
-            {painHistory.slice(-5).reverse().map((ev) => (
+            {painHistory.slice(-6).reverse().map((ev) => (
               <div
                 key={ev.id}
-                className="flex items-center justify-between rounded-xl border border-slate-800 bg-[#0B0E14] px-3 py-2 text-xs"
+                className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#0B0E14] px-3 py-2 text-xs"
               >
-                <div>
-                  <div className="font-semibold text-white">{ev.exerciseName}</div>
+                <div className="min-w-0">
+                  <div className="truncate font-semibold text-white">{ev.exerciseName}</div>
                   <div className="text-[11px] text-slate-400">
                     {JOINT_LABELS[ev.joint]} • {ev.actionTaken ?? 'Logged'}
                   </div>
                 </div>
-                <span
-                  className={`rounded-full px-2 py-0.5 font-bold tabular-nums ${
-                    ev.painScore >= 5
-                      ? 'bg-rose-500/20 text-rose-300'
-                      : 'bg-amber-500/20 text-amber-300'
-                  }`}
-                >
-                  {ev.painScore}/10
-                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <span
+                    className={`rounded-full px-2 py-0.5 font-bold tabular-nums ${
+                      ev.painScore >= 5
+                        ? 'bg-rose-500/20 text-rose-300'
+                        : 'bg-amber-500/20 text-amber-300'
+                    }`}
+                  >
+                    {ev.painScore}/10
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onRemovePainEvent(ev.id)}
+                    aria-label={`Dismiss resolved pain event for ${ev.exerciseName}`}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-800 text-slate-400 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>

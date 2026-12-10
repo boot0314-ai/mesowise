@@ -1,6 +1,7 @@
 import {
   Download,
   Dumbbell,
+  FileSpreadsheet,
   RotateCcw,
   ShieldAlert,
   Smartphone,
@@ -15,12 +16,14 @@ import {
   JOINT_LABELS,
   JOINT_STATUS_LABELS,
 } from '../data/constants';
+import { exportWorkoutsToCsv } from '../engine/analytics';
 import { exportStateJson, importStateJson } from '../storage/db';
 import {
   AgeTier,
   AppState,
   AthleteProfile,
   EquipmentType,
+  ExerciseDefinition,
   JointRegion,
   JointStatus,
   WeightUnit,
@@ -29,6 +32,7 @@ import { usePwaInstall } from '../utils/device';
 
 interface ProfileScreenProps {
   appState: AppState;
+  allExercises: ExerciseDefinition[];
   onUpdateProfile: (profile: AthleteProfile) => void;
   onImportState: (imported: AppState) => void;
   onResetAll: () => void;
@@ -43,8 +47,69 @@ const STATUS_TONE: Record<JointStatus, string> = {
   avoid: 'border-rose-500/60 bg-rose-500/20 text-rose-200',
 };
 
+const INJURY_PRESETS: {
+  label: string;
+  apply: (joints: AthleteProfile['joints']) => AthleteProfile['joints'];
+}[] = [
+  {
+    label: 'Rotator Cuff / Shoulder',
+    apply: (joints) => ({
+      ...joints,
+      shoulder: {
+        status: 'recovering',
+        notes: 'Anterior shoulder impingement — prefer neutral grips & converging presses',
+        painBaseline: 2,
+      },
+    }),
+  },
+  {
+    label: 'Lower Back / Disc',
+    apply: (joints) => ({
+      ...joints,
+      lower_back: {
+        status: 'recovering',
+        notes: 'Avoid heavy axial spinal loading — use chest-supported rows & leg press',
+        painBaseline: 2,
+      },
+    }),
+  },
+  {
+    label: 'Patellar / Knee Ache',
+    apply: (joints) => ({
+      ...joints,
+      knee: {
+        status: 'sensitive',
+        notes: 'Warm knees with seated leg curls first; stop shy of painful deep flexion',
+        painBaseline: 2,
+      },
+    }),
+  },
+  {
+    label: 'Golfer / Tennis Elbow',
+    apply: (joints) => ({
+      ...joints,
+      elbow: {
+        status: 'sensitive',
+        notes: 'Prefer neutral/cable handles & 3s controlled eccentrics',
+        painBaseline: 2,
+      },
+    }),
+  },
+  {
+    label: 'All Healthy',
+    apply: (joints) => {
+      const next = { ...joints };
+      for (const j of ALL_JOINTS) {
+        next[j] = { status: 'healthy', notes: '', painBaseline: 0 };
+      }
+      return next;
+    },
+  },
+];
+
 export function ProfileScreen({
   appState,
+  allExercises,
   onUpdateProfile,
   onImportState,
   onResetAll,
@@ -53,6 +118,7 @@ export function ProfileScreen({
   const { canInstall, isInstalled, promptInstall } = usePwaInstall();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
 
   const cycleJoint = (joint: JointRegion) => {
     const cur = profile.joints[joint].status;
@@ -89,6 +155,18 @@ export function ProfileScreen({
     setStatusMsg('Backup JSON downloaded.');
   };
 
+  const handleDownloadCsv = () => {
+    const csv = exportWorkoutsToCsv(appState.mesocycles, allExercises, profile.unit);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `mesowise-workouts-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatusMsg('Workout log CSV downloaded.');
+  };
+
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -102,6 +180,8 @@ export function ProfileScreen({
     }
     e.target.value = '';
   };
+
+  const flaggedJoints = ALL_JOINTS.filter((j) => profile.joints[j].status !== 'healthy');
 
   return (
     <div className="space-y-4 pb-28">
@@ -159,7 +239,10 @@ export function ProfileScreen({
         </div>
 
         <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-slate-200">Weight Units</span>
+          <div>
+            <span className="text-xs font-semibold text-slate-200">Weight Units</span>
+            <p className="text-[10px] text-slate-500">Auto-converts active meso targets</p>
+          </div>
           <div className="flex rounded-xl border border-slate-700 bg-[#0B0E14] p-1">
             {(['lb', 'kg'] as WeightUnit[]).map((u) => (
               <button
@@ -236,6 +319,30 @@ export function ProfileScreen({
           <ShieldAlert className="h-4 w-4 text-amber-400" />
           Injury & Joint Profile (tap to cycle)
         </div>
+
+        <div>
+          <div className="mb-1.5 text-[11px] font-medium text-slate-400">
+            Quick Common Presets:
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {INJURY_PRESETS.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() =>
+                  onUpdateProfile({
+                    ...profile,
+                    joints: preset.apply(profile.joints),
+                  })
+                }
+                className="rounded-full border border-slate-700 bg-[#0B0E14] px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-amber-500/50"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="grid grid-cols-2 gap-2">
           {ALL_JOINTS.map((joint) => {
             const entry = profile.joints[joint];
@@ -254,6 +361,36 @@ export function ProfileScreen({
             );
           })}
         </div>
+
+        {flaggedJoints.length > 0 && (
+          <div className="space-y-2 border-t border-[#1E2635] pt-3">
+            <div className="text-xs font-semibold text-amber-300">
+              Joint / Injury Notes
+            </div>
+            {flaggedJoints.map((j) => (
+              <div key={j} className="space-y-1">
+                <label className="text-[11px] font-medium text-slate-400">
+                  {JOINT_LABELS[j]} ({JOINT_STATUS_LABELS[profile.joints[j].status]})
+                </label>
+                <input
+                  type="text"
+                  value={profile.joints[j].notes}
+                  placeholder={`Notes for ${JOINT_LABELS[j].toLowerCase()}...`}
+                  onChange={(e) =>
+                    onUpdateProfile({
+                      ...profile,
+                      joints: {
+                        ...profile.joints,
+                        [j]: { ...profile.joints[j], notes: e.target.value },
+                      },
+                    })
+                  }
+                  className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs text-white placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Equipment */}
@@ -358,9 +495,9 @@ export function ProfileScreen({
         </label>
       </div>
 
-      {/* Offline Data Backup */}
+      {/* Offline Data Backup & Spreadsheet Export */}
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
-        <h2 className="text-sm font-bold text-white">Offline Data Backup</h2>
+        <h2 className="text-sm font-bold text-white">Offline Data Backup & Export</h2>
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
@@ -386,13 +523,36 @@ export function ProfileScreen({
             onChange={(e) => void handleFileChange(e)}
           />
         </div>
+
         <button
           type="button"
-          onClick={onResetAll}
-          className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 text-xs font-semibold text-rose-300"
+          onClick={handleDownloadCsv}
+          className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/12 text-xs font-semibold text-emerald-300"
+        >
+          <FileSpreadsheet className="h-4 w-4" />
+          Export Workout Log to CSV (Sheets / Excel)
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (confirmReset) {
+              setConfirmReset(false);
+              onResetAll();
+            } else {
+              setConfirmReset(true);
+            }
+          }}
+          className={`flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold ${
+            confirmReset
+              ? 'border-rose-500 bg-rose-500 text-white'
+              : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+          }`}
         >
           <RotateCcw className="h-3.5 w-3.5" />
-          Reset Profile & Re-run Onboarding
+          {confirmReset
+            ? 'Tap Again to Permanently Reset All Data'
+            : 'Reset Profile & Re-run Onboarding'}
         </button>
         {statusMsg && (
           <p className="text-center text-xs font-medium text-emerald-300">{statusMsg}</p>
