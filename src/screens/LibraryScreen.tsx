@@ -124,7 +124,7 @@ export function LibraryScreen({
   const detailPrs = detailEx ? getExercisePRs(detailEx.id, allMesocycles) : null;
 
   return (
-    <div className="space-y-4 pb-28">
+    <div className="space-y-4 pb-40">
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
         <div className="flex items-center justify-between">
           <div>

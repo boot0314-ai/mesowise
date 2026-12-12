@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mesowise-cache-v2';
+const CACHE_NAME = 'mesowise-cache-v3';
 const APP_SHELL = [
   './',
   './index.html',
@@ -7,6 +7,12 @@ const APP_SHELL = [
   './icons/icon-192.png',
   './icons/icon-512.png',
 ];
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

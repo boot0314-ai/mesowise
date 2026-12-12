@@ -255,4 +255,27 @@ describe('Progression, Pain-Monitoring Traffic Lights & Auto Down-Sets', () => {
     expect(getRecommendedRestSeconds(press, profile)).toBe(150);
     expect(getRecommendedRestSeconds(lateral, profile)).toBe(90);
   });
+
+  it('holds load and cuts 1 set when 24-hour pain rule is violated even if rep ceiling was met', () => {
+    const profile = createDefaultProfile();
+    const prev = makeSessionExercise({ numSets: 3 });
+    const flaredFeedback: MuscleGroupFeedback = {
+      muscle: 'chest',
+      soreness: 1,
+      pump: 2,
+      workload: 1,
+      jointPainMax: 2,
+      painJoint: 'shoulder',
+      settledWithin24h: false,
+      v4Rating: -2,
+      setsModifier: -1,
+      rationale: '24h flare',
+    };
+
+    const next = calculateNextExercisePrescription(prev, flaredFeedback, 2, profile);
+    expect(next.targetWeight).toBe(100);
+    expect(next.weightIncreasedThisWeek).toBe(false);
+    expect(next.numSets).toBe(2);
+    expect(next.coachNote).toContain('24-hour pain rule');
+  });
 });

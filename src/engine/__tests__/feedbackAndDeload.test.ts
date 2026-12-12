@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultProfile } from '../../data/constants';
+import { ALL_JOINTS, createDefaultProfile } from '../../data/constants';
 import { BUILTIN_EXERCISES } from '../../data/exercises';
+import { JOINT_PREHAB_PROTOCOLS } from '../../data/prehab';
 import { MESO_TEMPLATES } from '../../data/templates';
 import {
   buildDeloadSession,
   buildRecoverySession,
   generateNextMesocycle,
 } from '../deload';
-import { computeFeedbackDecision, shouldSuggestDeloadOrRecovery } from '../feedback';
+import {
+  checkMuscleRecoverySpacing,
+  computeFeedbackDecision,
+  shouldSuggestDeloadOrRecovery,
+} from '../feedback';
 import { advanceToNextWeek, createMesocycleFromTemplate } from '../mesoGenerator';
 
 describe('Feedback Engine, Deload Automation & Meso Lifecycle', () => {
@@ -229,5 +234,57 @@ describe('Feedback Engine, Deload Automation & Meso Lifecycle', () => {
     // Single-session quad sets capped at 6 for 50_64
     const w2Quads = w2Sessions[1].exercises.find((e) => e.muscle === 'quads')!;
     expect(w2Quads.numSets).toBe(6);
+  });
+
+  it('enforces the Silbernagel 24-hour pain rule, 48h Masters spacing, block numbering, and complete pre-hab coverage', () => {
+    const profile = createDefaultProfile(); // 50_64 -> 48h minimum spacing
+
+    // 24-hour pain rule: 2/10 pain that did NOT settle within 24h triggers -2 rating & -1 set
+    const flaredDecision = computeFeedbackDecision(
+      {
+        muscle: 'quads',
+        soreness: 1,
+        pump: 2,
+        workload: 1,
+        jointPainMax: 2,
+        painJoint: 'knee',
+        settledWithin24h: false,
+      },
+      10,
+      profile
+    );
+    expect(flaredDecision.v4Rating).toBe(-2);
+    expect(flaredDecision.setsModifier).toBe(-1);
+
+    // 48h recovery spacing check
+    const tpl = MESO_TEMPLATES.find((t) => t.id === 'masters-upper-lower-4')!;
+    const meso = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    const nowMs = new Date('2026-12-10T12:00:00.000Z').getTime();
+    meso.sessions[0].status = 'completed'; // Upper A (chest, back, delts, arms)
+    meso.sessions[0].completedAt = new Date(nowMs - 24 * 3600000).toISOString(); // 24h ago
+
+    const tooSoonAlerts = checkMuscleRecoverySpacing(meso.sessions[2], meso, profile, nowMs);
+    expect(tooSoonAlerts.length).toBeGreaterThan(0);
+    expect(tooSoonAlerts[0].recommendedMinHours).toBe(48);
+
+    // At 50h later, spacing alert clears cleanly
+    const recoveredAlerts = checkMuscleRecoverySpacing(
+      meso.sessions[2],
+      meso,
+      profile,
+      nowMs + 26 * 3600000
+    );
+    expect(recoveredAlerts).toHaveLength(0);
+
+    // Sequential block numbering (Block 2 -> Block 3)
+    const block2 = generateNextMesocycle(meso, tpl, BUILTIN_EXERCISES, profile);
+    expect(block2.name).toContain('Block 2');
+    const block3 = generateNextMesocycle(block2, tpl, BUILTIN_EXERCISES, profile);
+    expect(block3.name).toContain('Block 3');
+
+    // All 8 joint regions have pre-hab protocols with drills
+    for (const joint of ALL_JOINTS) {
+      expect(JOINT_PREHAB_PROTOCOLS[joint].drills.length).toBeGreaterThan(0);
+    }
   });
 });

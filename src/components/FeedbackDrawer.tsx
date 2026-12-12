@@ -57,6 +57,9 @@ export function FeedbackDrawer({
   const [jointPainMax, setJointPainMax] = useState<number>(
     existingFeedback?.jointPainMax ?? initialJointPainMax
   );
+  const [settledWithin24h, setSettledWithin24h] = useState<boolean>(
+    existingFeedback?.settledWithin24h ?? true
+  );
 
   const preview = computeFeedbackDecision(
     {
@@ -66,6 +69,7 @@ export function FeedbackDrawer({
       workload,
       jointPainMax,
       painJoint: initialPainJoint,
+      settledWithin24h: jointPainMax >= 2 ? settledWithin24h : undefined,
     },
     currentWeeklySets,
     profile
@@ -186,6 +190,41 @@ export function FeedbackDrawer({
               className="w-full accent-emerald-500"
             />
           </div>
+
+          {jointPainMax >= 2 && (
+            <div className="rounded-2xl border border-amber-500/35 bg-amber-500/8 p-3">
+              <div className="text-xs font-semibold text-amber-200">
+                Silbernagel 24-Hour Pain-Monitoring Check
+              </div>
+              <p className="mt-0.5 text-[11px] text-slate-300">
+                Did joint discomfort settle within 24h without next-day stiffness spikes?
+              </p>
+              <div className="mt-2 grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSettledWithin24h(true)}
+                  className={`h-10 rounded-xl border text-xs font-semibold transition ${
+                    settledWithin24h
+                      ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                      : 'border-slate-700 bg-[#0B0E14] text-slate-300'
+                  }`}
+                >
+                  Yes — Settled (&lt;24h)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettledWithin24h(false)}
+                  className={`h-10 rounded-xl border text-xs font-semibold transition ${
+                    !settledWithin24h
+                      ? 'border-rose-500 bg-rose-500/20 text-rose-300'
+                      : 'border-slate-700 bg-[#0B0E14] text-slate-300'
+                  }`}
+                >
+                  No — Flared (&gt;24h)
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="rounded-2xl border border-[#1E2635] bg-[#0B0E14] p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">

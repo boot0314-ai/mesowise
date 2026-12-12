@@ -91,7 +91,7 @@ export function MesoScreen({
     MESO_TEMPLATES.find((t) => t.id === meso.templateId) ?? MESO_TEMPLATES[0];
 
   return (
-    <div className="space-y-4 pb-28">
+    <div className="space-y-4 pb-40">
       {/* Meso Header */}
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4">
         <div className="flex items-start justify-between gap-2">

@@ -233,6 +233,21 @@ export function calculateNextExercisePrescription(
     };
   }
 
+  // 24-HOUR PAIN RULE: Discomfort >= 2/10 that failed to settle within 24h
+  if (feedback?.settledWithin24h === false && effectivePain >= 2) {
+    const reducedSets = Math.max(1, prevExercise.numSets - 1);
+    return {
+      targetMinReps: Math.min(22, prevExercise.targetMinReps + 2),
+      targetMaxReps: Math.min(30, prevExercise.targetMaxReps + 2),
+      targetRepsSuggested: Math.min(22, prevExercise.targetMinReps + 2),
+      targetWeight: roundToIncrement(baseWeight, prevExercise.increment),
+      numSets: reducedSets,
+      weightIncreasedThisWeek: false,
+      eccentricOverride: '3s controlled eccentric (24h tendon guard)',
+      coachNote: `24-hour pain rule (${effectivePain}/10 flared >24h): load held steady, volume trimmed 1 set, and rep targets shifted higher until tendon reactivity settles.`,
+    };
+  }
+
   // AMBER LIGHT: Mild discomfort 3-4/10
   if (effectivePain >= 3) {
     const shiftedMin = Math.min(22, prevExercise.targetMinReps + 3);

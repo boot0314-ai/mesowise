@@ -14,6 +14,7 @@ export interface FeedbackInput {
   workload: 0 | 1 | 2 | 3;
   jointPainMax: number;
   painJoint?: JointRegion;
+  settledWithin24h?: boolean;
 }
 
 /**
@@ -37,6 +38,10 @@ export function computeFeedbackDecision(
     v4Rating = -2;
     desiredDelta = -1;
     rationale = `Joint pain (${input.jointPainMax}/10) triggered protection: cutting 1 set and recommending a high-SFR swap.`;
+  } else if (input.settledWithin24h === false && input.jointPainMax >= 2) {
+    v4Rating = -2;
+    desiredDelta = -1;
+    rationale = `24-hour pain rule triggered (joint discomfort ${input.jointPainMax}/10 lingered >24h): trimming 1 set and holding load until tendon reactivity settles.`;
   } else if (input.jointPainMax >= 3) {
     v4Rating = -1;
     desiredDelta = 0;
@@ -88,6 +93,7 @@ export function computeFeedbackDecision(
     workload: input.workload,
     jointPainMax: input.jointPainMax,
     painJoint: input.painJoint,
+    settledWithin24h: input.settledWithin24h,
     v4Rating,
     setsModifier,
     rationale,
@@ -148,4 +154,59 @@ export function shouldSuggestDeloadOrRecovery(
   }
 
   return null;
+}
+
+export interface MuscleSpacingAlert {
+  muscle: MuscleGroup;
+  hoursSinceLast: number;
+  recommendedMinHours: number;
+  message: string;
+}
+
+/**
+ * Checks whether any muscle group in the upcoming session was trained too recently
+ * (48h optimal recovery floor for 50+ lifters; 36h for younger lifters).
+ */
+export function checkMuscleRecoverySpacing(
+  activeSession: Mesocycle['sessions'][number],
+  meso: Mesocycle,
+  profile: Pick<AthleteProfile, 'ageTier'>,
+  nowMs: number = Date.now()
+): MuscleSpacingAlert[] {
+  if (activeSession.isDeload || activeSession.isRecoverySession || activeSession.status === 'completed') {
+    return [];
+  }
+
+  const isOlder = profile.ageTier === '50_64' || profile.ageTier === '65_plus';
+  const minHours = isOlder ? 48 : 36;
+  const targetMuscles = new Set(activeSession.exercises.map((e) => e.muscle));
+  const alerts: MuscleSpacingAlert[] = [];
+
+  for (const muscle of targetMuscles) {
+    let mostRecentMs = 0;
+    for (const sess of meso.sessions) {
+      if (sess.id === activeSession.id || sess.status !== 'completed') continue;
+      if (!sess.completedAt) continue;
+      const trainedMuscle = sess.exercises.some((ex) => ex.muscle === muscle);
+      if (!trainedMuscle) continue;
+      const ts = new Date(sess.completedAt).getTime();
+      if (Number.isFinite(ts) && ts > mostRecentMs && ts <= nowMs) {
+        mostRecentMs = ts;
+      }
+    }
+
+    if (mostRecentMs > 0) {
+      const hoursSince = Math.round((nowMs - mostRecentMs) / 3600000);
+      if (hoursSince >= 0 && hoursSince < minHours) {
+        alerts.push({
+          muscle,
+          hoursSinceLast: hoursSince,
+          recommendedMinHours: minHours,
+          message: `Trained ${hoursSince}h ago (recommended ≥${minHours}h for collagen & MPS recovery). Consider enabling Stiff Today (+1 RIR) or picking another day.`,
+        });
+      }
+    }
+  }
+
+  return alerts;
 }

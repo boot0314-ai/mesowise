@@ -1,10 +1,37 @@
-import { Check, Sparkles, X } from 'lucide-react';
-import { useState } from 'react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowRightLeft,
+  ArrowUp,
+  Check,
+  Minus,
+  Plus,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { ALL_MUSCLES, MUSCLE_LABELS } from '../data/constants';
 import { MESO_TEMPLATES } from '../data/templates';
-import { MesoTemplate, MuscleGroup, MusclePriority } from '../types/models';
+import { assessExerciseSafety } from '../engine/injuryAdvisor';
+import {
+  AthleteProfile,
+  ExerciseDefinition,
+  MesoTemplate,
+  MuscleGroup,
+  MusclePriority,
+  PainEvent,
+  TemplateDay,
+} from '../types/models';
+import { ExercisePickerModal } from './ExercisePickerModal';
+import { SafetyBadge, SfrBadge } from './SafetyBadge';
 
 interface MesoBuilderModalProps {
+  allExercises: ExerciseDefinition[];
+  profile: AthleteProfile;
+  painHistory: PainEvent[];
   onCreate: (
     template: MesoTemplate,
     name: string,
@@ -16,7 +43,29 @@ interface MesoBuilderModalProps {
 
 const PRIORITY_CYCLE: MusclePriority[] = ['grow', 'maintain', 'low'];
 
-export function MesoBuilderModal({ onCreate, onClose }: MesoBuilderModalProps) {
+function cloneDays(days: TemplateDay[]): TemplateDay[] {
+  return days.map((d) => ({
+    ...d,
+    slots: d.slots.map((s) => ({
+      ...s,
+      repRange: s.repRange ? { ...s.repRange } : undefined,
+    })),
+  }));
+}
+
+export function MesoBuilderModal({
+  allExercises,
+  profile,
+  painHistory,
+  onCreate,
+  onClose,
+}: MesoBuilderModalProps) {
+  const byId = useMemo(
+    () => new Map(allExercises.map((e) => [e.id, e])),
+    [allExercises]
+  );
+
+  const [step, setStep] = useState<1 | 2>(1);
   const [templateId, setTemplateId] = useState<string>(MESO_TEMPLATES[0].id);
   const selected = MESO_TEMPLATES.find((t) => t.id === templateId) ?? MESO_TEMPLATES[0];
 
@@ -25,12 +74,23 @@ export function MesoBuilderModal({ onCreate, onClose }: MesoBuilderModalProps) {
   const [priorities, setPriorities] = useState<Partial<Record<MuscleGroup, MusclePriority>>>(
     selected.defaultPriorities
   );
+  const [customDays, setCustomDays] = useState<TemplateDay[]>(() =>
+    cloneDays(selected.days)
+  );
+  const [activeDayIdx, setActiveDayIdx] = useState<number>(0);
+  const [pickerTarget, setPickerTarget] = useState<
+    | { mode: 'add'; dayIdx: number }
+    | { mode: 'swap'; dayIdx: number; slotIdx: number }
+    | null
+  >(null);
 
   const handleSelectTemplate = (tpl: MesoTemplate) => {
     setTemplateId(tpl.id);
     setName(tpl.name);
     setTotalWeeks(tpl.recommendedWeeks);
     setPriorities({ ...tpl.defaultPriorities });
+    setCustomDays(cloneDays(tpl.days));
+    setActiveDayIdx(0);
   };
 
   const cyclePriority = (m: MuscleGroup) => {
@@ -39,16 +99,162 @@ export function MesoBuilderModal({ onCreate, onClose }: MesoBuilderModalProps) {
     setPriorities((prev) => ({ ...prev, [m]: next }));
   };
 
+  const safeDayIdx = Math.min(activeDayIdx, Math.max(0, customDays.length - 1));
+  const currentDay = customDays[safeDayIdx];
+
+  const weeklyMuscleSets = useMemo(() => {
+    const counts = new Map<MuscleGroup, number>();
+    for (const day of customDays) {
+      for (const slot of day.slots) {
+        counts.set(slot.muscle, (counts.get(slot.muscle) ?? 0) + slot.sets);
+      }
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+  }, [customDays]);
+
+  const totalExercisesCount = useMemo(
+    () => customDays.reduce((sum, d) => sum + d.slots.length, 0),
+    [customDays]
+  );
+
+  const handleAddDay = () => {
+    if (customDays.length >= 6) return;
+    const nextNum = customDays.length + 1;
+    setCustomDays((prev) => [
+      ...prev,
+      {
+        dayName: `Day ${nextNum} — Custom`,
+        focusSummary: 'Custom training day',
+        slots: [],
+      },
+    ]);
+    setActiveDayIdx(customDays.length);
+  };
+
+  const handleRemoveDay = (dayIdx: number) => {
+    if (customDays.length <= 2) return;
+    setCustomDays((prev) => prev.filter((_, idx) => idx !== dayIdx));
+    setActiveDayIdx((prev) => Math.max(0, Math.min(prev, customDays.length - 2)));
+  };
+
+  const updateDayName = (dayIdx: number, nextName: string) => {
+    setCustomDays((prev) =>
+      prev.map((d, idx) => (idx === dayIdx ? { ...d, dayName: nextName } : d))
+    );
+  };
+
+  const adjustSlotSets = (dayIdx: number, slotIdx: number, delta: -1 | 1) => {
+    setCustomDays((prev) =>
+      prev.map((d, dIdx) =>
+        dIdx !== dayIdx
+          ? d
+          : {
+              ...d,
+              slots: d.slots.map((s, sIdx) =>
+                sIdx !== slotIdx
+                  ? s
+                  : { ...s, sets: Math.max(1, Math.min(5, s.sets + delta)) }
+              ),
+            }
+      )
+    );
+  };
+
+  const moveSlot = (dayIdx: number, slotIdx: number, delta: -1 | 1) => {
+    setCustomDays((prev) =>
+      prev.map((d, dIdx) => {
+        if (dIdx !== dayIdx) return d;
+        const targetIdx = slotIdx + delta;
+        if (targetIdx < 0 || targetIdx >= d.slots.length) return d;
+        const nextSlots = [...d.slots];
+        const [moved] = nextSlots.splice(slotIdx, 1);
+        nextSlots.splice(targetIdx, 0, moved);
+        return { ...d, slots: nextSlots };
+      })
+    );
+  };
+
+  const removeSlot = (dayIdx: number, slotIdx: number) => {
+    setCustomDays((prev) =>
+      prev.map((d, dIdx) =>
+        dIdx !== dayIdx
+          ? d
+          : { ...d, slots: d.slots.filter((_, sIdx) => sIdx !== slotIdx) }
+      )
+    );
+  };
+
+  const handlePickerSelect = (exercise: ExerciseDefinition) => {
+    if (!pickerTarget) return;
+    if (pickerTarget.mode === 'add') {
+      setCustomDays((prev) =>
+        prev.map((d, dIdx) =>
+          dIdx !== pickerTarget.dayIdx
+            ? d
+            : {
+                ...d,
+                slots: [
+                  ...d.slots,
+                  {
+                    exerciseId: exercise.id,
+                    muscle: exercise.primaryMuscle,
+                    sets: 3,
+                    progressionType: 'double',
+                  },
+                ],
+              }
+        )
+      );
+    } else {
+      setCustomDays((prev) =>
+        prev.map((d, dIdx) =>
+          dIdx !== pickerTarget.dayIdx
+            ? d
+            : {
+                ...d,
+                slots: d.slots.map((s, sIdx) =>
+                  sIdx !== pickerTarget.slotIdx
+                    ? s
+                    : {
+                        ...s,
+                        exerciseId: exercise.id,
+                        muscle: exercise.primaryMuscle,
+                      }
+                ),
+              }
+        )
+      );
+    }
+    setPickerTarget(null);
+  };
+
+  const handleSubmit = () => {
+    const validDays = customDays.filter((d) => d.slots.length > 0);
+    if (validDays.length === 0) return;
+
+    const builtTemplate: MesoTemplate = {
+      ...selected,
+      name: name.trim() || selected.name,
+      daysPerWeek: validDays.length,
+      recommendedWeeks: totalWeeks,
+      defaultPriorities: priorities,
+      days: validDays,
+    };
+    onCreate(builtTemplate, name.trim() || selected.name, totalWeeks, priorities);
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center">
-      <div className="flex max-h-[90vh] w-full max-w-[460px] flex-col rounded-t-3xl border border-[#1E2635] bg-[#141923] shadow-2xl sm:rounded-3xl">
+      <div className="flex max-h-[92vh] w-full max-w-[460px] flex-col rounded-t-3xl border border-[#1E2635] bg-[#141923] shadow-2xl sm:rounded-3xl">
         <div className="flex items-center justify-between border-b border-[#1E2635] px-5 py-4">
           <div>
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-400">
               <Sparkles className="h-3.5 w-3.5" />
-              Mesocycle Builder
+              Mesocycle Builder • Step {step} of 2
             </div>
-            <h3 className="text-base font-bold text-white">Start New Training Block</h3>
+            <h3 className="text-base font-bold text-white">
+              {step === 1 ? 'Template, Length & Priorities' : 'Customize Days & Exercises'}
+            </h3>
           </div>
           <button
             type="button"
@@ -60,118 +266,360 @@ export function MesoBuilderModal({ onCreate, onClose }: MesoBuilderModalProps) {
           </button>
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto p-4">
-          <div className="space-y-2">
-            <label className="text-xs font-semibold text-slate-300">Select Template</label>
-            {MESO_TEMPLATES.map((tpl) => {
-              const active = tpl.id === templateId;
-              return (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  onClick={() => handleSelectTemplate(tpl)}
-                  className={`w-full rounded-2xl border p-3 text-left ${
-                    active
-                      ? 'border-emerald-500 bg-emerald-500/12'
-                      : 'border-slate-800 bg-[#0B0E14]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold text-white">{tpl.name}</span>
-                    <span className="text-[11px] font-semibold text-slate-400">
-                      {tpl.daysPerWeek}d/wk
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs text-slate-400">{tpl.subtitle}</p>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="space-y-3 rounded-2xl border border-slate-800 bg-[#0B0E14] p-3.5">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-400">
-                Block Name
-              </label>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="h-10 w-full rounded-xl border border-slate-700 bg-[#141923] px-3 text-sm text-white focus:border-emerald-500 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <div className="mb-1.5 flex items-center justify-between text-xs">
-                <span className="text-slate-400">Length (includes final Deload)</span>
-                <span className="font-bold text-emerald-300 tabular-nums">{totalWeeks} weeks</span>
-              </div>
-              <div className="grid grid-cols-5 gap-1.5">
-                {[4, 5, 6, 7, 8].map((w) => (
-                  <button
-                    key={w}
-                    type="button"
-                    onClick={() => setTotalWeeks(w)}
-                    className={`h-10 rounded-xl border text-xs font-bold tabular-nums ${
-                      totalWeeks === w
-                        ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
-                        : 'border-slate-700 bg-[#141923] text-slate-300'
-                    }`}
-                  >
-                    {w}w
-                  </button>
-                ))}
-              </div>
-              <p className="mt-2 text-[11px] text-slate-400">
-                Tip: 4–5 weeks (3–4 build + 1 deload) is optimal for Masters tendon recovery.
-              </p>
-            </div>
-          </div>
-
-          <div>
-            <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-300">
-                Muscle Priorities (tap to cycle)
-              </span>
-              <span className="text-[11px] text-slate-500">
-                Low priority skipped on Deload
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {ALL_MUSCLES.map((m) => {
-                const prio = priorities[m] ?? 'maintain';
-                const tone =
-                  prio === 'grow'
-                    ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
-                    : prio === 'maintain'
-                      ? 'border-slate-700 bg-[#0B0E14] text-slate-300'
-                      : 'border-slate-800 bg-slate-900/50 text-slate-500';
+        {step === 1 ? (
+          <div className="flex-1 space-y-4 overflow-y-auto p-4">
+            <div className="space-y-2">
+              <label className="text-xs font-semibold text-slate-300">Select Template</label>
+              {MESO_TEMPLATES.map((tpl) => {
+                const active = tpl.id === templateId;
                 return (
                   <button
-                    key={m}
+                    key={tpl.id}
                     type="button"
-                    onClick={() => cyclePriority(m)}
-                    className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${tone}`}
+                    onClick={() => handleSelectTemplate(tpl)}
+                    className={`w-full rounded-2xl border p-3 text-left ${
+                      active
+                        ? 'border-emerald-500 bg-emerald-500/12'
+                        : 'border-slate-800 bg-[#0B0E14]'
+                    }`}
                   >
-                    {MUSCLE_LABELS[m]}: {prio}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-white">{tpl.name}</span>
+                      <span className="text-[11px] font-semibold text-slate-400">
+                        {tpl.daysPerWeek}d/wk
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-400">{tpl.subtitle}</p>
                   </button>
                 );
               })}
             </div>
+
+            <div className="space-y-3 rounded-2xl border border-slate-800 bg-[#0B0E14] p-3.5">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-400">
+                  Block Name
+                </label>
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-slate-700 bg-[#141923] px-3 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-xs">
+                  <span className="text-slate-400">Length (includes final Deload)</span>
+                  <span className="font-bold text-emerald-300 tabular-nums">
+                    {totalWeeks} weeks
+                  </span>
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {[4, 5, 6, 7, 8].map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => setTotalWeeks(w)}
+                      className={`h-10 rounded-xl border text-xs font-bold tabular-nums ${
+                        totalWeeks === w
+                          ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                          : 'border-slate-700 bg-[#141923] text-slate-300'
+                      }`}
+                    >
+                      {w}w
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-2 text-[11px] text-slate-400">
+                  Tip: 4–5 weeks (3–4 build + 1 deload) is optimal for Masters tendon recovery.
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-300">
+                  Muscle Priorities (tap to cycle)
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  Low priority skipped on Deload
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {ALL_MUSCLES.map((m) => {
+                  const prio = priorities[m] ?? 'maintain';
+                  const tone =
+                    prio === 'grow'
+                      ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
+                      : prio === 'maintain'
+                        ? 'border-slate-700 bg-[#0B0E14] text-slate-300'
+                        : 'border-slate-800 bg-slate-900/50 text-slate-500';
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => cyclePriority(m)}
+                      className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${tone}`}
+                    >
+                      {MUSCLE_LABELS[m]}: {prio}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="flex-1 space-y-3.5 overflow-y-auto p-4">
+            {/* Day Tabs + Add Day */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              {customDays.map((day, idx) => {
+                const active = idx === safeDayIdx;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setActiveDayIdx(idx)}
+                    className={`shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
+                      active
+                        ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
+                        : 'border-slate-800 bg-[#0B0E14] text-slate-400'
+                    }`}
+                  >
+                    Day {idx + 1} ({day.slots.length})
+                  </button>
+                );
+              })}
+              {customDays.length < 6 && (
+                <button
+                  type="button"
+                  onClick={handleAddDay}
+                  className="flex shrink-0 items-center gap-1 rounded-xl border border-dashed border-slate-700 bg-[#0B0E14] px-2.5 py-1.5 text-xs font-semibold text-emerald-300"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Day
+                </button>
+              )}
+            </div>
+
+            {currentDay && (
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    aria-label="Day name"
+                    value={currentDay.dayName}
+                    onChange={(e) => updateDayName(safeDayIdx, e.target.value)}
+                    className="h-10 flex-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-sm font-semibold text-white focus:border-emerald-500 focus:outline-none"
+                  />
+                  {customDays.length > 2 && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveDay(safeDayIdx)}
+                      aria-label="Remove day"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-[#0B0E14] text-slate-400 hover:border-rose-500/40 hover:text-rose-400"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+
+                {currentDay.slots.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-700 bg-[#0B0E14] p-5 text-center text-xs text-slate-400">
+                    No exercises on this day yet. Tap &ldquo;Add Exercise&rdquo; below to build your split.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {currentDay.slots.map((slot, slotIdx) => {
+                      const def = byId.get(slot.exerciseId);
+                      const safety = def
+                        ? assessExerciseSafety(def, profile, painHistory)
+                        : null;
+                      return (
+                        <div
+                          key={`${slot.exerciseId}-${slotIdx}`}
+                          className="rounded-2xl border border-[#1E2635] bg-[#0B0E14] p-3"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
+                                {MUSCLE_LABELS[slot.muscle]}
+                              </div>
+                              <div className="truncate text-sm font-bold text-white">
+                                {def?.name ?? slot.exerciseId}
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={slotIdx === 0}
+                                onClick={() => moveSlot(safeDayIdx, slotIdx, -1)}
+                                aria-label="Move exercise up"
+                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-800 bg-[#141923] text-slate-400 disabled:opacity-30"
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={slotIdx === currentDay.slots.length - 1}
+                                onClick={() => moveSlot(safeDayIdx, slotIdx, 1)}
+                                aria-label="Move exercise down"
+                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-800 bg-[#141923] text-slate-400 disabled:opacity-30"
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPickerTarget({
+                                    mode: 'swap',
+                                    dayIdx: safeDayIdx,
+                                    slotIdx,
+                                  })
+                                }
+                                aria-label="Swap exercise"
+                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700 bg-[#141923] text-emerald-300"
+                              >
+                                <ArrowRightLeft className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeSlot(safeDayIdx, slotIdx)}
+                                aria-label="Remove exercise"
+                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-800 bg-[#141923] text-slate-400 hover:text-rose-400"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {def && <SfrBadge score={def.sfrScore} />}
+                              {safety && <SafetyBadge level={safety.level} />}
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[11px] text-slate-400">Start Sets:</span>
+                              <button
+                                type="button"
+                                onClick={() => adjustSlotSets(safeDayIdx, slotIdx, -1)}
+                                aria-label="Decrease starting sets"
+                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700 bg-[#141923] text-slate-200"
+                              >
+                                <Minus className="h-3.5 w-3.5" />
+                              </button>
+                              <span className="w-5 text-center text-xs font-bold text-white tabular-nums">
+                                {slot.sets}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => adjustSlotSets(safeDayIdx, slotIdx, 1)}
+                                aria-label="Increase starting sets"
+                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700 bg-[#141923] text-slate-200"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setPickerTarget({ mode: 'add', dayIdx: safeDayIdx })}
+                  className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-emerald-500/45 bg-emerald-500/10 text-xs font-bold text-emerald-300"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add Exercise to Day {safeDayIdx + 1}
+                </button>
+              </div>
+            )}
+
+            {/* Weekly Direct Volume Preview */}
+            {weeklyMuscleSets.length > 0 && (
+              <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3">
+                <div className="mb-1.5 text-[11px] font-semibold text-slate-400">
+                  Week 1 Starting Direct Sets Preview
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {weeklyMuscleSets.map(([m, sets]) => (
+                    <span
+                      key={m}
+                      className="rounded-full border border-slate-700 bg-[#141923] px-2.5 py-0.5 text-[11px] text-slate-200 tabular-nums"
+                    >
+                      {MUSCLE_LABELS[m]}: <strong className="text-emerald-300">{sets}</strong>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="border-t border-[#1E2635] p-4">
-          <button
-            type="button"
-            onClick={() => onCreate(selected, name, totalWeeks, priorities)}
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 text-sm font-bold text-slate-950"
-          >
-            <Check className="h-4 w-4" />
-            Create Mesocycle
-          </button>
+          {step === 1 ? (
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setStep(2)}
+                className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl border border-emerald-500/45 bg-emerald-500/12 text-xs font-bold text-emerald-300"
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+                Customize Days
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={totalExercisesCount === 0}
+                onClick={handleSubmit}
+                className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl bg-emerald-500 text-sm font-bold text-slate-950 disabled:opacity-40"
+              >
+                <Check className="h-4 w-4" />
+                Create Block
+              </button>
+            </div>
+          ) : (
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className="flex h-12 items-center justify-center gap-1 rounded-2xl border border-slate-700 bg-[#0B0E14] px-4 text-xs font-bold text-slate-200"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                Back
+              </button>
+              <button
+                type="button"
+                disabled={totalExercisesCount === 0}
+                onClick={handleSubmit}
+                className="flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-500 text-sm font-bold text-slate-950 disabled:opacity-40"
+              >
+                <Check className="h-4 w-4" />
+                Create Custom Mesocycle
+              </button>
+            </div>
+          )}
         </div>
       </div>
+
+      {pickerTarget && (
+        <ExercisePickerModal
+          allExercises={allExercises}
+          profile={profile}
+          painHistory={painHistory}
+          subtitle={
+            pickerTarget.mode === 'add'
+              ? `Day ${pickerTarget.dayIdx + 1} Builder`
+              : `Replace Slot in Day ${pickerTarget.dayIdx + 1}`
+          }
+          title={pickerTarget.mode === 'add' ? 'Add Exercise' : 'Swap Exercise'}
+          onSelect={handlePickerSelect}
+          onClose={() => setPickerTarget(null)}
+        />
+      )}
     </div>
   );
 }

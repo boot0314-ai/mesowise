@@ -1,11 +1,12 @@
-import { ArrowRight, CheckCircle2, Clock, Flame, Trophy, X } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Clock, Flame, Sparkles, Trophy, X } from 'lucide-react';
 import { MUSCLE_LABELS } from '../data/constants';
-import { SessionSummaryStats } from '../engine/analytics';
+import { SessionSummaryStats, StimulusQualityReport } from '../engine/analytics';
 import { MuscleGroup, WeightUnit } from '../types/models';
 
 interface WorkoutSummaryModalProps {
   dayName: string;
   stats: SessionSummaryStats;
+  stimulus?: StimulusQualityReport | null;
   unit: WeightUnit;
   canAdvanceWeek: boolean;
   nextWeekNumber: number;
@@ -17,6 +18,7 @@ interface WorkoutSummaryModalProps {
 export function WorkoutSummaryModal({
   dayName,
   stats,
+  stimulus,
   unit,
   canAdvanceWeek,
   nextWeekNumber,
@@ -80,6 +82,41 @@ export function WorkoutSummaryModal({
             </div>
           </div>
         </div>
+
+        {stimulus && stimulus.totalCompletedSets > 0 && (
+          <div className="mt-3 rounded-2xl border border-emerald-500/30 bg-[#0B0E14] p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+                <Sparkles className="h-3.5 w-3.5" />
+                Stimulus Quality (RIR Efficiency)
+              </div>
+              <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-xs font-bold text-emerald-300 tabular-nums">
+                {stimulus.efficiencyPct}%
+              </span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300 tabular-nums">
+              <span>
+                <strong>{stimulus.stimulatingSets}</strong>/{stimulus.totalCompletedSets}{' '}
+                stimulating sets (≤3 RIR)
+              </span>
+              {stimulus.avgRir !== null && (
+                <span>
+                  Avg RIR: <strong>{stimulus.avgRir}</strong>
+                </span>
+              )}
+              {stimulus.techniqueCounts.myoRep > 0 && (
+                <span className="text-violet-300">
+                  {stimulus.techniqueCounts.myoRep} Myo-Rep
+                </span>
+              )}
+              {stimulus.techniqueCounts.lengthenedPartial > 0 && (
+                <span className="text-violet-300">
+                  {stimulus.techniqueCounts.lengthenedPartial} Partial
+                </span>
+              )}
+            </div>
+          </div>
+        )}
 
         {stats.prsHit.length > 0 && (
           <div className="mt-4 rounded-2xl border border-amber-500/40 bg-amber-500/12 p-3.5">

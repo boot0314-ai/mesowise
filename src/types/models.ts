@@ -46,6 +46,8 @@ export type MuscleGroup =
 
 export type ProgressionType = 'double' | 'weight' | 'rep' | 'none';
 
+export type SetTechnique = 'straight' | 'myo_rep' | 'lengthened_partial' | 'drop_set';
+
 export type AxialLoadLevel = 'none' | 'low' | 'moderate' | 'high';
 
 export type MusclePriority = 'grow' | 'maintain' | 'low';
@@ -103,6 +105,7 @@ export interface SetLog {
   setNumber: number;
   isWarmup?: boolean;
   isDownSet?: boolean;
+  technique?: SetTechnique;
   side?: 'both' | 'left' | 'right';
   targetWeight: number;
   targetRepsMin: number;
@@ -127,6 +130,8 @@ export interface MuscleGroupFeedback {
   workload: 0 | 1 | 2 | 3;
   jointPainMax: number;
   painJoint?: JointRegion;
+  /** Silbernagel 24-hour pain-monitoring check: false flags a next-day flare-up */
+  settledWithin24h?: boolean;
   /** Liftosaur v4.1 normalized feedback scale (-2 to +2) */
   v4Rating: -2 | -1 | 0 | 1 | 2;
   /** Resulting weekly set adjustment */

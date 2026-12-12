@@ -13,6 +13,7 @@ import {
   Flame,
   History,
   Plus,
+  Settings2,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -32,10 +33,18 @@ import { PlateCalculatorModal } from '../components/PlateCalculatorModal';
 import { SafetyBadge, SfrBadge } from '../components/SafetyBadge';
 import { SwapDrawer } from '../components/SwapDrawer';
 import { WorkoutSummaryModal } from '../components/WorkoutSummaryModal';
-import { EQUIPMENT_LABELS, MUSCLE_LABELS } from '../data/constants';
-import { getExercisePRs, getSessionSummaryStats } from '../engine/analytics';
+import { EQUIPMENT_LABELS, JOINT_LABELS, MUSCLE_LABELS } from '../data/constants';
+import { JOINT_PREHAB_PROTOCOLS } from '../data/prehab';
+import {
+  calculateStimulusQuality,
+  getExercisePRs,
+  getSessionSummaryStats,
+} from '../engine/analytics';
 import { buildRecoverySession } from '../engine/deload';
-import { shouldSuggestDeloadOrRecovery } from '../engine/feedback';
+import {
+  checkMuscleRecoverySpacing,
+  shouldSuggestDeloadOrRecovery,
+} from '../engine/feedback';
 import {
   assessExerciseSafety,
   generateSessionBriefing,
@@ -56,10 +65,45 @@ import {
   Mesocycle,
   MuscleGroup,
   PainEvent,
+  ProgressionType,
   SessionExercise,
   SetLog,
+  SetTechnique,
   WorkoutSession,
 } from '../types/models';
+
+const TECHNIQUE_CYCLE: SetTechnique[] = [
+  'straight',
+  'myo_rep',
+  'lengthened_partial',
+  'drop_set',
+];
+
+const TECHNIQUE_LABELS: Record<SetTechnique, string> = {
+  straight: 'Straight',
+  myo_rep: 'Myo-Rep',
+  lengthened_partial: 'Partial',
+  drop_set: 'Drop',
+};
+
+const PROGRESSION_META: Record<ProgressionType, { label: string; hint: string }> = {
+  double: {
+    label: 'Double',
+    hint: 'Hit rep ceiling first, then bump weight (tendon-safe default).',
+  },
+  weight: {
+    label: 'Load First',
+    hint: 'Add weight each week whenever RIR & pain stay in range.',
+  },
+  rep: {
+    label: 'Reps Only',
+    hint: 'Hold load constant and build reps (ideal during joint rehab).',
+  },
+  none: {
+    label: 'Maintain',
+    hint: 'Hold load and rep targets steady across weeks.',
+  },
+};
 
 interface WorkoutScreenProps {
   meso: Mesocycle | null;
@@ -111,8 +155,11 @@ export function WorkoutScreen({
   }, [meso]);
 
   const [briefingOpen, setBriefingOpen] = useState<boolean>(true);
+  const [prehabOpen, setPrehabOpen] = useState<boolean>(true);
+  const [checkedPrehab, setCheckedPrehab] = useState<Record<string, boolean>>({});
   const [expandedWarmups, setExpandedWarmups] = useState<Record<string, boolean>>({});
   const [editingNoteForId, setEditingNoteForId] = useState<string | null>(null);
+  const [settingsForExId, setSettingsForExId] = useState<string | null>(null);
   const [confirmRemoveExId, setConfirmRemoveExId] = useState<string | null>(null);
   const [swapTarget, setSwapTarget] = useState<{
     sessionExerciseId: string;
@@ -169,6 +216,26 @@ export function WorkoutScreen({
     return needsJointWarmingReorder(activeSession, allExercises, profile);
   }, [activeSession, allExercises, profile]);
 
+  const spacingAlerts = useMemo(() => {
+    if (!activeSession || !meso) return [];
+    return checkMuscleRecoverySpacing(activeSession, meso, profile);
+  }, [activeSession, meso, profile]);
+
+  const relevantPrehabProtocols = useMemo(() => {
+    if (!activeSession) return [];
+    const flagged = new Set<JointRegion>();
+    for (const ex of activeSession.exercises) {
+      const def = byId.get(ex.exerciseId);
+      if (!def) continue;
+      for (const joint of Object.keys(def.jointStress) as JointRegion[]) {
+        if ((def.jointStress[joint] ?? 0) >= 1 && profile.joints[joint]?.status !== 'healthy') {
+          flagged.add(joint);
+        }
+      }
+    }
+    return Array.from(flagged).map((j) => JOINT_PREHAB_PROTOCOLS[j]);
+  }, [activeSession, byId, profile.joints]);
+
   const sessionStats = useMemo(() => {
     if (!activeSession) return null;
     return getSessionSummaryStats(activeSession, allExercises, allMesocycles);
@@ -183,6 +250,11 @@ export function WorkoutScreen({
     if (!summarySession) return null;
     return getSessionSummaryStats(summarySession, allExercises, allMesocycles);
   }, [summarySession, allExercises, allMesocycles]);
+
+  const summaryStimulus = useMemo(() => {
+    if (!summarySession) return null;
+    return calculateStimulusQuality([summarySession]);
+  }, [summarySession]);
 
   if (!meso || !activeSession) {
     return (
@@ -779,8 +851,124 @@ export function WorkoutScreen({
           </button>
 
           {briefingOpen &&
-            (briefing.items.length > 0 || briefing.deloadPrompt || reorderHint.recommended) && (
+            (briefing.items.length > 0 ||
+              briefing.deloadPrompt ||
+              reorderHint.recommended ||
+              spacingAlerts.length > 0 ||
+              relevantPrehabProtocols.length > 0) && (
               <div className="space-y-2 border-t border-[#1E2635] px-4 py-3">
+                {spacingAlerts.length > 0 && (
+                  <div className="rounded-xl border border-amber-500/40 bg-amber-500/12 p-3 text-xs text-amber-100">
+                    <div className="flex items-center gap-1.5 font-bold text-amber-300">
+                      <Clock className="h-4 w-4" />
+                      Recovery Spacing Check (48–72h)
+                    </div>
+                    <ul className="mt-1 space-y-1 text-slate-200">
+                      {spacingAlerts.map((al) => (
+                        <li key={al.muscle}>
+                          <strong>{MUSCLE_LABELS[al.muscle]}:</strong> {al.message}
+                        </li>
+                      ))}
+                    </ul>
+                    {!activeSession.stiffToday && (
+                      <button
+                        type="button"
+                        onClick={toggleStiffToday}
+                        className="mt-2 rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-bold text-slate-950"
+                      >
+                        Enable Stiff Today (+1 RIR Buffer)
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {relevantPrehabProtocols.length > 0 && (
+                  <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/8 p-3 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setPrehabOpen((o) => !o)}
+                      className="flex w-full items-center justify-between text-left"
+                    >
+                      <div className="flex items-center gap-1.5 font-bold text-emerald-300">
+                        <ShieldCheck className="h-4 w-4" />
+                        Pre-Session Joint Pre-Hab (2–3 min)
+                      </div>
+                      <span className="text-[11px] text-emerald-200/80">
+                        {prehabOpen ? 'Hide' : 'Show'}
+                      </span>
+                    </button>
+
+                    {prehabOpen && (
+                      <div className="mt-2 space-y-2.5">
+                        {relevantPrehabProtocols.map((proto) => (
+                          <div
+                            key={proto.joint}
+                            className="rounded-lg border border-slate-800 bg-[#0B0E14] p-2.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-white">
+                                {JOINT_LABELS[proto.joint]}: {proto.title}
+                              </span>
+                              <span className="shrink-0 text-[10px] font-semibold text-emerald-300">
+                                ~{proto.durationMin}m
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-slate-400">{proto.summary}</p>
+                            <div className="mt-2 space-y-1.5">
+                              {proto.drills.map((drill, dIdx) => {
+                                const key = `${proto.joint}-${dIdx}`;
+                                const done = Boolean(checkedPrehab[key]);
+                                return (
+                                  <button
+                                    key={key}
+                                    type="button"
+                                    onClick={() =>
+                                      setCheckedPrehab((prev) => ({
+                                        ...prev,
+                                        [key]: !prev[key],
+                                      }))
+                                    }
+                                    className={`flex w-full items-start gap-2 rounded-lg border px-2 py-1.5 text-left transition ${
+                                      done
+                                        ? 'border-emerald-500/40 bg-emerald-500/10'
+                                        : 'border-slate-800 bg-[#141923]'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                        done
+                                          ? 'border-emerald-400 bg-emerald-500 text-slate-950'
+                                          : 'border-slate-600 bg-[#0B0E14]'
+                                      }`}
+                                    >
+                                      {done && <Check className="h-3 w-3" />}
+                                    </span>
+                                    <div className="min-w-0">
+                                      <div
+                                        className={`text-[11px] font-semibold ${
+                                          done ? 'text-slate-400 line-through' : 'text-slate-200'
+                                        }`}
+                                      >
+                                        {drill.name} —{' '}
+                                        <span className="text-emerald-300">
+                                          {drill.prescription}
+                                        </span>
+                                      </div>
+                                      <div className="text-[10px] text-slate-500">
+                                        {drill.mechanism}
+                                      </div>
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {reorderHint.recommended && (
                   <div className="rounded-xl border border-sky-500/35 bg-sky-500/12 p-3 text-xs text-sky-100">
                     <div className="flex items-center gap-1.5 font-bold text-sky-300">
@@ -918,6 +1106,20 @@ export function WorkoutScreen({
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
+                      onClick={() =>
+                        setSettingsForExId((prev) => (prev === ex.id ? null : ex.id))
+                      }
+                      aria-label={`Progression settings for ${def.name}`}
+                      className={`flex h-9 w-8 items-center justify-center rounded-xl border ${
+                        settingsForExId === ex.id
+                          ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
+                          : 'border-slate-800 bg-[#0B0E14] text-slate-300 hover:border-emerald-500/40'
+                      }`}
+                    >
+                      <Settings2 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setHistoryExercise(def)}
                       aria-label={`History for ${def.name}`}
                       className="flex h-9 w-8 items-center justify-center rounded-xl border border-slate-800 bg-[#0B0E14] text-slate-300 hover:border-emerald-500/40"
@@ -966,7 +1168,147 @@ export function WorkoutScreen({
                   <span className="rounded-full border border-slate-700 bg-[#0B0E14] px-2 py-0.5 text-[11px] text-slate-300 tabular-nums">
                     {ex.targetMinReps}–{ex.targetMaxReps} reps
                   </span>
+                  <span className="rounded-full border border-slate-800 bg-[#0B0E14] px-2 py-0.5 text-[10px] font-medium text-slate-400">
+                    {PROGRESSION_META[ex.progressionType].label} • ±{ex.increment} {profile.unit}
+                  </span>
                 </div>
+
+                {/* Inline Exercise Progression Settings Drawer */}
+                {settingsForExId === ex.id && (
+                  <div className="mt-2.5 space-y-2.5 rounded-2xl border border-emerald-500/35 bg-[#0B0E14] p-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-emerald-300">
+                        Progression & Rep Settings
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSettingsForExId(null)}
+                        aria-label="Close exercise settings"
+                        className="text-slate-400 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div>
+                      <div className="mb-1 text-[11px] text-slate-400">Progression Model</div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {(['double', 'weight', 'rep', 'none'] as ProgressionType[]).map(
+                          (pt) => (
+                            <button
+                              key={pt}
+                              type="button"
+                              onClick={() =>
+                                updateExercise(ex.id, (cur) => ({
+                                  ...cur,
+                                  progressionType: pt,
+                                }))
+                              }
+                              className={`h-8 rounded-lg border text-[11px] font-semibold ${
+                                ex.progressionType === pt
+                                  ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                                  : 'border-slate-700 bg-[#141923] text-slate-300'
+                              }`}
+                            >
+                              {PROGRESSION_META[pt].label}
+                            </button>
+                          )
+                        )}
+                      </div>
+                      <p className="mt-1 text-[10px] text-slate-400">
+                        {PROGRESSION_META[ex.progressionType].hint}
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">
+                          Min Reps
+                        </label>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={4}
+                          max={25}
+                          value={ex.targetMinReps}
+                          onChange={(e) => {
+                            const val = Math.max(4, Math.min(25, Number(e.target.value) || 6));
+                            const nextMax = Math.max(val, ex.targetMaxReps);
+                            updateExercise(ex.id, (cur) => ({
+                              ...cur,
+                              targetMinReps: val,
+                              targetMaxReps: nextMax,
+                              sets: cur.sets.map((s) =>
+                                s.completed || s.isWarmup
+                                  ? s
+                                  : { ...s, targetRepsMin: val, targetRepsMax: nextMax }
+                              ),
+                            }));
+                          }}
+                          aria-label="Minimum target reps"
+                          className="h-8 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-center text-xs font-bold text-white tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">
+                          Max Reps
+                        </label>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={ex.targetMinReps}
+                          max={35}
+                          value={ex.targetMaxReps}
+                          onChange={(e) => {
+                            const val = Math.max(
+                              ex.targetMinReps,
+                              Math.min(35, Number(e.target.value) || ex.targetMinReps + 2)
+                            );
+                            updateExercise(ex.id, (cur) => ({
+                              ...cur,
+                              targetMaxReps: val,
+                              sets: cur.sets.map((s) =>
+                                s.completed || s.isWarmup ? s : { ...s, targetRepsMax: val }
+                              ),
+                            }));
+                          }}
+                          aria-label="Maximum target reps"
+                          className="h-8 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-center text-xs font-bold text-white tabular-nums"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="mb-1 text-[11px] text-slate-400">
+                        Load Increment ({profile.unit})
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {(profile.unit === 'lb'
+                          ? [1, 2.5, 5, 10, 12.5]
+                          : [0.5, 1, 1.25, 2.5, 5]
+                        ).map((inc) => (
+                          <button
+                            key={inc}
+                            type="button"
+                            onClick={() =>
+                              updateExercise(ex.id, (cur) => ({
+                                ...cur,
+                                increment: inc,
+                              }))
+                            }
+                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold tabular-nums ${
+                              ex.increment === inc
+                                ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                                : 'border-slate-700 bg-[#141923] text-slate-300'
+                            }`}
+                          >
+                            ±{inc}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Last Session & All-Time PR strip */}
                 {prs.lastSession && (
@@ -1040,6 +1382,13 @@ export function WorkoutScreen({
                 {safety.finisherTip && (
                   <p className="mt-1 text-[11px] text-emerald-300/90">
                     {safety.finisherTip}
+                  </p>
+                )}
+
+                {def.unilateral && (
+                  <p className="mt-1 text-[11px] text-sky-300/90">
+                    <span className="font-semibold text-sky-200">Unilateral:</span> Start with
+                    your weaker or rehabbing limb first and match those reps on the stronger side.
                   </p>
                 )}
 
@@ -1150,6 +1499,33 @@ export function WorkoutScreen({
                             × {set.targetRepsMin}–{set.targetRepsMax} @ {set.targetRir} RIR
                           </span>
                           <div className="flex items-center gap-1">
+                            {(() => {
+                              const activeTech: SetTechnique =
+                                set.technique ?? (set.isDownSet ? 'drop_set' : 'straight');
+                              const nextTech =
+                                TECHNIQUE_CYCLE[
+                                  (TECHNIQUE_CYCLE.indexOf(activeTech) + 1) %
+                                    TECHNIQUE_CYCLE.length
+                                ];
+                              const techTone =
+                                activeTech === 'straight'
+                                  ? 'border-slate-800 bg-slate-900 text-slate-400'
+                                  : activeTech === 'drop_set'
+                                    ? 'border-sky-500/45 bg-sky-500/15 text-sky-200'
+                                    : 'border-violet-500/45 bg-violet-500/15 text-violet-200';
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateSet(ex.id, set.id, { technique: nextTech })
+                                  }
+                                  aria-label={`Set ${idx + 1} technique: ${TECHNIQUE_LABELS[activeTech]}`}
+                                  className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${techTone}`}
+                                >
+                                  {TECHNIQUE_LABELS[activeTech]}
+                                </button>
+                              );
+                            })()}
                             {def.unilateral && (
                               <button
                                 type="button"
@@ -1629,6 +2005,7 @@ export function WorkoutScreen({
         <WorkoutSummaryModal
           dayName={summarySession.dayName}
           stats={summaryStats}
+          stimulus={summaryStimulus}
           unit={profile.unit}
           canAdvanceWeek={allWeekCompleted && meso.currentWeek < meso.totalWeeks}
           nextWeekNumber={meso.currentWeek + 1}

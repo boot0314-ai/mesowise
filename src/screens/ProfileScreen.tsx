@@ -184,7 +184,7 @@ export function ProfileScreen({
   const flaggedJoints = ALL_JOINTS.filter((j) => profile.joints[j].status !== 'healthy');
 
   return (
-    <div className="space-y-4 pb-28">
+    <div className="space-y-4 pb-40">
       {/* Pixel 8 Pro PWA Install Card */}
       <div className="rounded-3xl border border-emerald-500/35 bg-[#141923] p-4">
         <div className="flex items-start gap-3">

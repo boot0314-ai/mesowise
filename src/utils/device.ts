@@ -17,6 +17,7 @@ let activeSentinel: WakeLockSentinelLike | null = null;
  */
 export async function requestWakeLock(): Promise<boolean> {
   try {
+    if (activeSentinel && !activeSentinel.released) return true;
     const nav = navigator as Navigator & {
       wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
     };
@@ -131,4 +132,72 @@ export function usePwaInstall() {
     isInstalled,
     promptInstall,
   };
+}
+
+/**
+ * Automatically acquires and re-acquires Screen Wake Lock after Android tab/screen resume.
+ */
+export function useAutoWakeLock(enabled: boolean): void {
+  useEffect(() => {
+    if (!enabled) {
+      void releaseWakeLock();
+      return;
+    }
+
+    void requestWakeLock();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void requestWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      void releaseWakeLock();
+    };
+  }, [enabled]);
+}
+
+/**
+ * Tracks live browser connectivity for offline gym training indicator.
+ */
+export function useOnlineStatus(): boolean {
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  return isOnline;
+}
+
+/**
+ * Listens for service worker updates dispatched from main.tsx so users can refresh safely between sets.
+ */
+export function useSwUpdateAvailable(): {
+  updateReady: boolean;
+  applyUpdate: () => void;
+} {
+  const [updateReady, setUpdateReady] = useState(false);
+
+  useEffect(() => {
+    const onUpdate = () => setUpdateReady(true);
+    window.addEventListener('mesowise-sw-update', onUpdate);
+    return () => window.removeEventListener('mesowise-sw-update', onUpdate);
+  }, []);
+
+  const applyUpdate = () => {
+    window.location.reload();
+  };
+
+  return { updateReady, applyUpdate };
 }

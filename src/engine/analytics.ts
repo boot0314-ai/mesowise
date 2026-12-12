@@ -1,13 +1,19 @@
-import { MUSCLE_LABELS } from '../data/constants';
+import { ALL_JOINTS, ALL_MUSCLES, JOINT_LABELS, MUSCLE_LABELS } from '../data/constants';
 import {
   AgeTier,
+  AthleteProfile,
   ExerciseDefinition,
+  JointRegion,
+  JointStatus,
   Mesocycle,
   MuscleGroup,
+  PainEvent,
   SetLog,
+  VolumeLandmarks,
   WeightUnit,
   WorkoutSession,
 } from '../types/models';
+import { getAdaptedLandmarks } from './landmarks';
 
 export interface PlateBreakdown {
   barWeight: number;
@@ -81,6 +87,36 @@ export interface MastersNutritionTargets {
   hydrationLiters: number;
   creatineNote: string;
   anabolicNote: string;
+}
+
+export interface EffectiveVolumeRow {
+  muscle: MuscleGroup;
+  directSets: number;
+  indirectSets: number;
+  effectiveSets: number;
+  landmarks: VolumeLandmarks;
+  status: 'below_mev' | 'optimal' | 'near_mrv' | 'over_mrv';
+}
+
+export interface StimulusQualityReport {
+  totalCompletedSets: number;
+  stimulatingSets: number;
+  effectiveStimulusUnits: number;
+  efficiencyPct: number;
+  avgRir: number | null;
+  techniqueCounts: {
+    myoRep: number;
+    lengthenedPartial: number;
+    dropSet: number;
+  };
+}
+
+export interface JointGraduationSuggestion {
+  joint: JointRegion;
+  currentStatus: JointStatus;
+  suggestedStatus: JointStatus;
+  painFreeSessions: number;
+  rationale: string;
 }
 
 /**
@@ -548,6 +584,14 @@ export function exportWorkoutsToCsv(
           const w = set.weight ?? 0;
           const r = set.reps ?? 0;
           const e1rm = calculateE1RM(w, r);
+          const setTypeLabel =
+            set.technique === 'myo_rep'
+              ? 'MyoRep'
+              : set.technique === 'lengthened_partial'
+                ? 'LengthenedPartial'
+                : set.technique === 'drop_set' || set.isDownSet
+                  ? 'DropSet'
+                  : 'Working';
           rows.push(
             [
               dateStr,
@@ -557,7 +601,7 @@ export function exportWorkoutsToCsv(
               exName,
               muscleLabel,
               set.setNumber,
-              set.isDownSet ? 'DownSet' : 'Working',
+              setTypeLabel,
               w,
               unit,
               r,
@@ -575,4 +619,203 @@ export function exportWorkoutsToCsv(
   }
 
   return rows.join('\n');
+}
+
+/**
+ * Pelland / Schoenfeld / RP Fractional Volume Model:
+ * Primary muscle receives 1.0 set per working set; each synergist muscle receives 0.5 fractional set.
+ */
+export function calculateWeeklyEffectiveVolume(
+  sessions: WorkoutSession[],
+  allExercises: ExerciseDefinition[],
+  profile: AthleteProfile
+): EffectiveVolumeRow[] {
+  const byId = new Map(allExercises.map((e) => [e.id, e]));
+  const direct = new Map<MuscleGroup, number>();
+  const indirect = new Map<MuscleGroup, number>();
+
+  for (const sess of sessions) {
+    for (const ex of sess.exercises) {
+      direct.set(ex.muscle, (direct.get(ex.muscle) ?? 0) + ex.numSets);
+      const def = byId.get(ex.exerciseId);
+      if (def) {
+        for (const sec of def.secondaryMuscles) {
+          if (sec !== ex.muscle) {
+            indirect.set(sec, (indirect.get(sec) ?? 0) + ex.numSets * 0.5);
+          }
+        }
+      }
+    }
+  }
+
+  const rows: EffectiveVolumeRow[] = [];
+  for (const muscle of ALL_MUSCLES) {
+    const d = direct.get(muscle) ?? 0;
+    const ind = Number((indirect.get(muscle) ?? 0).toFixed(1));
+    if (d === 0 && ind === 0) continue;
+
+    const eff = Number((d + ind).toFixed(1));
+    const landmarks = getAdaptedLandmarks(muscle, profile);
+
+    let status: EffectiveVolumeRow['status'] = 'optimal';
+    if (eff > landmarks.mrv) status = 'over_mrv';
+    else if (eff >= landmarks.mrv - 1.5) status = 'near_mrv';
+    else if (eff < landmarks.mev) status = 'below_mev';
+
+    rows.push({
+      muscle,
+      directSets: d,
+      indirectSets: ind,
+      effectiveSets: eff,
+      landmarks,
+      status,
+    });
+  }
+
+  return rows;
+}
+
+/**
+ * Robinson et al. (2024) Proximity-to-Failure Stimulus Efficiency Model:
+ * Scores completed working sets by RIR proximity (0-1 RIR = 1.0, 2 RIR = 0.92, 3 RIR = 0.82,
+ * 4 RIR = 0.55, 5+ RIR = 0.35), highlighting how many sets truly drove hypertrophy.
+ */
+export function calculateStimulusQuality(
+  sessions: WorkoutSession[]
+): StimulusQualityReport {
+  let totalCompletedSets = 0;
+  let stimulatingSets = 0;
+  let effectiveUnits = 0;
+  let rirSum = 0;
+  let rirCount = 0;
+  let myoRep = 0;
+  let lengthenedPartial = 0;
+  let dropSet = 0;
+
+  for (const sess of sessions) {
+    for (const ex of sess.exercises) {
+      for (const s of ex.sets) {
+        if (s.isWarmup || !s.completed) continue;
+        totalCompletedSets += 1;
+
+        const rir = s.rir ?? s.targetRir;
+        rirSum += rir;
+        rirCount += 1;
+
+        if (rir <= 3) stimulatingSets += 1;
+
+        let weight =
+          rir <= 1 ? 1.0 : rir === 2 ? 0.92 : rir === 3 ? 0.82 : rir === 4 ? 0.55 : 0.35;
+
+        if (s.technique === 'myo_rep') {
+          myoRep += 1;
+          weight = Math.min(1.0, weight + 0.08);
+        } else if (s.technique === 'lengthened_partial') {
+          lengthenedPartial += 1;
+          weight = Math.min(1.0, weight + 0.06);
+        } else if (s.technique === 'drop_set' || s.isDownSet) {
+          dropSet += 1;
+        }
+
+        effectiveUnits += weight;
+      }
+    }
+  }
+
+  return {
+    totalCompletedSets,
+    stimulatingSets,
+    effectiveStimulusUnits: Number(effectiveUnits.toFixed(1)),
+    efficiencyPct:
+      totalCompletedSets > 0
+        ? Math.round((effectiveUnits / totalCompletedSets) * 100)
+        : 0,
+    avgRir: rirCount > 0 ? Number((rirSum / rirCount).toFixed(1)) : null,
+    techniqueCounts: {
+      myoRep,
+      lengthenedPartial,
+      dropSet,
+    },
+  };
+}
+
+const GRADUATION_NEXT: Partial<Record<JointStatus, JointStatus>> = {
+  avoid: 'recovering',
+  recovering: 'sensitive',
+  sensitive: 'healthy',
+};
+
+/**
+ * Return-to-Training Rehab Ladder:
+ * Suggests graduating a flagged joint down one severity tier when the athlete logs
+ * >= 3 recent completed sessions loading that joint cleanly (<= 1/10 pain, no 24h flare-ups).
+ */
+export function getJointGraduationCandidates(
+  profile: AthleteProfile,
+  mesocycles: Mesocycle[],
+  allExercises: ExerciseDefinition[],
+  painHistory: PainEvent[] = []
+): JointGraduationSuggestion[] {
+  const byId = new Map(allExercises.map((e) => [e.id, e]));
+  const suggestions: JointGraduationSuggestion[] = [];
+
+  const completedSessions = mesocycles
+    .flatMap((m) => m.sessions)
+    .filter((s) => s.status === 'completed' && !s.isDeload)
+    .sort(
+      (a, b) =>
+        new Date(a.completedAt ?? a.startedAt ?? 0).getTime() -
+        new Date(b.completedAt ?? b.startedAt ?? 0).getTime()
+    );
+
+  for (const joint of ALL_JOINTS) {
+    const entry = profile.joints[joint];
+    if (!entry || entry.status === 'healthy') continue;
+    const nextStatus = GRADUATION_NEXT[entry.status];
+    if (!nextStatus) continue;
+
+    // Check recent high pain history for this joint
+    const recentPain = painHistory.filter(
+      (ev) => ev.joint === joint && ev.painScore >= 3
+    );
+
+    let streak = 0;
+    for (let i = completedSessions.length - 1; i >= 0; i--) {
+      const sess = completedSessions[i];
+      let loadedJoint = false;
+      let hadPain = false;
+
+      for (const ex of sess.exercises) {
+        const def = byId.get(ex.exerciseId);
+        const stress = def?.jointStress[joint] ?? 0;
+        if (stress >= 1) {
+          loadedJoint = true;
+          if (ex.sets.some((s) => !s.isWarmup && s.completed && s.painScore >= 2)) {
+            hadPain = true;
+          }
+        }
+      }
+
+      const fbFlared = Object.values(sess.feedback).some(
+        (fb) =>
+          fb.painJoint === joint &&
+          (fb.jointPainMax >= 2 || fb.settledWithin24h === false)
+      );
+
+      if (hadPain || fbFlared) break;
+      if (loadedJoint) streak += 1;
+    }
+
+    if (streak >= 3 && recentPain.length === 0) {
+      suggestions.push({
+        joint,
+        currentStatus: entry.status,
+        suggestedStatus: nextStatus,
+        painFreeSessions: streak,
+        rationale: `${JOINT_LABELS[joint]} completed ${streak} consecutive pain-free sessions (0–1/10, no 24h flares). Ready to progress from ${entry.status} → ${nextStatus}.`,
+      });
+    }
+  }
+
+  return suggestions;
 }

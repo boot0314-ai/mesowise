@@ -2,6 +2,11 @@ import {
   Activity,
   AlertTriangle,
   ArrowRightLeft,
+  Award,
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  Gauge,
   Scale,
   ShieldCheck,
   Sparkles,
@@ -15,12 +20,15 @@ import { JOINT_LABELS, JOINT_STATUS_LABELS, MUSCLE_LABELS } from '../data/consta
 import {
   analyzeStructuralBalance,
   calculateMastersNutritionTargets,
+  calculateStimulusQuality,
+  calculateWeeklyEffectiveVolume,
   getExerciseHistory,
+  getJointGraduationCandidates,
   getWeeklyMesoTrend,
 } from '../engine/analytics';
 import { shouldSuggestDeloadOrRecovery } from '../engine/feedback';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from '../engine/injuryAdvisor';
-import { getAdaptedLandmarks, getMaxSessionSetsPerMuscle } from '../engine/landmarks';
+import { getMaxSessionSetsPerMuscle } from '../engine/landmarks';
 import {
   AthleteProfile,
   ExerciseDefinition,
@@ -41,6 +49,58 @@ interface CoachScreenProps {
   onTriggerEarlyDeload: () => void;
   onRemovePainEvent: (painId: string) => void;
 }
+
+const SCIENCE_PLAYBOOK: { id: string; title: string; summary: string; detail: string }[] = [
+  {
+    id: 'rir',
+    title: '1. Proximity to Failure & RIR Efficiency (Robinson et al., 2024)',
+    summary: '1–3 RIR captures 82–100% of hypertrophy stimulus at a fraction of joint/CNS wear.',
+    detail:
+      'MesoWise ramps mesocycles from 3 RIR down to 1 RIR (or 0 RIR when joint-safe floor is off) and scores every completed working set on Robinson et al. stimulus efficiency. Stopping 1–2 reps shy of failure preserves technique and tendon health across 4–6 weeks without sacrificing muscle growth.',
+  },
+  {
+    id: 'fractional',
+    title: '2. Direct + 0.5× Fractional Synergist Volume (Pelland / RP)',
+    summary: 'Compound presses count 0.5× for front delts & triceps; rows count 0.5× for biceps & rear delts.',
+    detail:
+      'Counting only direct sets hides indirect stress on smaller tendons like elbows and anterior deltoids. MesoWise tracks both direct sets and 0.5× synergist volume against your age- and joint-adapted MEV, MAV, and MRV landmarks.',
+  },
+  {
+    id: 'sfr',
+    title: '3. Stimulus-to-Fatigue Ratio (SFR) & Axial Load Budgeting',
+    summary: 'Prioritizes stable, chest-supported & cable movements over high-compression grinds.',
+    detail:
+      'Every exercise in the 84-movement library is scored 1–10 on SFR and tagged for spinal/axial load and per-joint stress (0–3). When adding weekly sets, MesoWise allocates sets to your highest-SFR, lowest-pain slots first.',
+  },
+  {
+    id: 'rom',
+    title: '4. Lengthened Tension vs. Pain-Free Active ROM',
+    summary: 'Deep controlled stretches when healthy; stop 10–15° shy of pinching when flagged.',
+    detail:
+      'Stretch-mediated hypertrophy (e.g., seated leg curls, incline curls, deep controlled pec stretches) accelerates growth on healthy joints. When a joint is flagged sensitive or recovering, MesoWise swaps in pain-free active ROM guidance and slower 3s eccentrics.',
+  },
+  {
+    id: 'pain',
+    title: '5. Silbernagel 0–10 + 24-Hour Pain-Monitoring Model',
+    summary: 'Green (0–2) progresses, Amber (3–4) shifts reps/tempo, Red (5+) swaps, >24h flare trims volume.',
+    detail:
+      'Rehab science shows mild discomfort (≤2/10) that settles within 24 hours is safe during tendon remodeling. Persistent >24h next-day stiffness or 5+/10 sharp pain automatically drops weekly sets (-1) and suggests joint-friendly swaps.',
+  },
+  {
+    id: 'tendon',
+    title: '6. Tendon Consolidation, Pre-Warm Order & Isometric Analgesia',
+    summary: 'Curls before presses, 2–3 min pre-hab isometrics (Rio / McGill), and set-wide rep consolidation.',
+    detail:
+      'Collagen remodels slower than muscle fibers after age 45–50. MesoWise recommends warming joints with isolation work first, surfaces Rio patellar isometrics & McGill spine primers for flagged joints, and waits until all working sets consolidate near the rep ceiling before bumping weight.',
+  },
+  {
+    id: 'masters',
+    title: '7. Masters Anabolic Resistance, 48–72h Spacing & Deload Cadence',
+    summary: 'Higher per-meal leucine (~0.42–0.50 g/kg × 4), ≥48h recovery spacing, and 4–5w blocks.',
+    detail:
+      'Aging skeletal muscle requires larger per-meal protein boluses and longer collagen turnaround between sessions hitting the same muscle. MesoWise alerts you if a muscle was trained <48h ago and automates proactive 4–5 week deloads.',
+  },
+];
 
 export function CoachScreen({
   meso,
@@ -88,6 +148,8 @@ export function CoachScreen({
   }, [allMesocycles, meso, currentWeekSessions, byId]);
 
   const [selectedChartExId, setSelectedChartExId] = useState<string>('');
+  const [volumeMode, setVolumeMode] = useState<'effective' | 'direct'>('effective');
+  const [openPlaybookId, setOpenPlaybookId] = useState<string | null>(null);
   const activeChartExId =
     selectedChartExId && trackedExercises.some((e) => e.id === selectedChartExId)
       ? selectedChartExId
@@ -118,20 +180,22 @@ export function CoachScreen({
     return calculateMastersNutritionTargets(bw, profile.unit, profile.ageTier);
   }, [profile.bodyweight, profile.unit, profile.ageTier]);
 
-  // Weekly volume per trained muscle
-  const volumeRows = useMemo(() => {
-    const counts = new Map<MuscleGroup, number>();
-    for (const sess of currentWeekSessions) {
-      for (const ex of sess.exercises) {
-        counts.set(ex.muscle, (counts.get(ex.muscle) ?? 0) + ex.numSets);
-      }
-    }
-    return Array.from(counts.entries()).map(([muscle, sets]) => ({
-      muscle,
-      sets,
-      landmarks: getAdaptedLandmarks(muscle, profile),
-    }));
-  }, [currentWeekSessions, profile]);
+  // Weekly volume per trained muscle (Direct + 0.5× Fractional Synergists)
+  const effectiveVolumeRows = useMemo(
+    () => calculateWeeklyEffectiveVolume(currentWeekSessions, allExercises, profile),
+    [currentWeekSessions, allExercises, profile]
+  );
+
+  const weeklyStimulus = useMemo(
+    () => calculateStimulusQuality(currentWeekSessions),
+    [currentWeekSessions]
+  );
+
+  const graduationCandidates = useMemo(
+    () =>
+      getJointGraduationCandidates(profile, allMesocycles, allExercises, painHistory),
+    [profile, allMesocycles, allExercises, painHistory]
+  );
 
   const { avgSfr, swapOpportunities } = useMemo(() => {
     let sfrSum = 0;
@@ -216,7 +280,7 @@ export function CoachScreen({
   );
 
   return (
-    <div className="space-y-4 pb-28">
+    <div className="space-y-4 pb-40">
       {/* Hero Summary */}
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4">
         <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400">
@@ -298,6 +362,71 @@ export function CoachScreen({
         </div>
       )}
 
+      {/* Stimulus Quality & RIR Efficiency (Robinson et al., 2024) */}
+      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <Gauge className="h-4 w-4 text-emerald-400" />
+            Stimulus Quality &amp; RIR Efficiency
+          </div>
+          {weeklyStimulus.totalCompletedSets > 0 && (
+            <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-bold text-emerald-300 tabular-nums">
+              {weeklyStimulus.efficiencyPct}% efficient
+            </span>
+          )}
+        </div>
+
+        {weeklyStimulus.totalCompletedSets === 0 ? (
+          <p className="text-xs text-slate-400">
+            Log working sets with RIR in Week {meso?.currentWeek ?? 1} to score proximity-to-failure stimulus quality (0–3 RIR).
+          </p>
+        ) : (
+          <>
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2.5">
+                <div className="text-[10px] text-slate-400">Stimulating (≤3 RIR)</div>
+                <div className="mt-0.5 text-sm font-bold text-emerald-300 tabular-nums">
+                  {weeklyStimulus.stimulatingSets}/{weeklyStimulus.totalCompletedSets}
+                </div>
+              </div>
+              <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2.5">
+                <div className="text-[10px] text-slate-400">Avg Working RIR</div>
+                <div className="mt-0.5 text-sm font-bold text-white tabular-nums">
+                  {weeklyStimulus.avgRir ?? '—'}
+                </div>
+              </div>
+              <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2.5">
+                <div className="text-[10px] text-slate-400">Effective Units</div>
+                <div className="mt-0.5 text-sm font-bold text-sky-300 tabular-nums">
+                  {weeklyStimulus.effectiveStimulusUnits}
+                </div>
+              </div>
+            </div>
+            {(weeklyStimulus.techniqueCounts.myoRep > 0 ||
+              weeklyStimulus.techniqueCounts.lengthenedPartial > 0 ||
+              weeklyStimulus.techniqueCounts.dropSet > 0) && (
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                {weeklyStimulus.techniqueCounts.myoRep > 0 && (
+                  <span className="rounded-full border border-violet-500/35 bg-violet-500/15 px-2.5 py-0.5 font-semibold text-violet-200 tabular-nums">
+                    {weeklyStimulus.techniqueCounts.myoRep} Myo-Rep
+                  </span>
+                )}
+                {weeklyStimulus.techniqueCounts.lengthenedPartial > 0 && (
+                  <span className="rounded-full border border-violet-500/35 bg-violet-500/15 px-2.5 py-0.5 font-semibold text-violet-200 tabular-nums">
+                    {weeklyStimulus.techniqueCounts.lengthenedPartial} Lengthened Partial
+                  </span>
+                )}
+                {weeklyStimulus.techniqueCounts.dropSet > 0 && (
+                  <span className="rounded-full border border-sky-500/35 bg-sky-500/15 px-2.5 py-0.5 font-semibold text-sky-200 tabular-nums">
+                    {weeklyStimulus.techniqueCounts.dropSet} Drop Sets
+                  </span>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
       {/* Structural Balance Audit */}
       {structuralBalance.pushPullStatus !== 'insufficient_data' && (
         <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
@@ -358,6 +487,38 @@ export function CoachScreen({
           <Activity className="h-4 w-4 text-emerald-400" />
           Coach Recommendations
         </div>
+
+        {graduationCandidates.map((cand) => (
+          <div
+            key={cand.joint}
+            className="rounded-2xl border border-emerald-500/45 bg-emerald-500/12 p-3.5 text-xs"
+          >
+            <div className="flex items-center gap-1.5 font-bold text-emerald-300">
+              <Award className="h-4 w-4" />
+              Return-to-Training Milestone: {JOINT_LABELS[cand.joint]}
+            </div>
+            <p className="mt-1 text-slate-200">{cand.rationale}</p>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateProfile({
+                  ...profile,
+                  joints: {
+                    ...profile.joints,
+                    [cand.joint]: {
+                      ...profile.joints[cand.joint],
+                      status: cand.suggestedStatus,
+                    },
+                  },
+                })
+              }
+              className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-slate-950"
+            >
+              Graduate {JOINT_LABELS[cand.joint]}: {JOINT_STATUS_LABELS[cand.currentStatus]} →{' '}
+              {JOINT_STATUS_LABELS[cand.suggestedStatus]}
+            </button>
+          </div>
+        ))}
 
         {deloadAdvice && (
           <div className="rounded-2xl border border-amber-500/45 bg-amber-500/12 p-3.5 text-xs">
@@ -489,64 +650,114 @@ export function CoachScreen({
         <p className="text-[11px] text-slate-400">{nutrition.creatineNote}</p>
       </div>
 
-      {/* Weekly Volume Landmarks */}
-      {volumeRows.length > 0 && (
+      {/* Weekly Volume Landmarks (Direct + 0.5x Fractional Synergists) */}
+      {effectiveVolumeRows.length > 0 && (
         <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
-          <div>
-            <h2 className="text-sm font-bold text-white">
-              Adapted Weekly Volume Landmarks
-            </h2>
-            <p className="text-[11px] text-slate-400">
-              Scaled for your age tier & active joint statuses (MEV → MAV → MRV sets/week).
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-white">
+                Adapted Weekly Volume Landmarks
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                {volumeMode === 'effective'
+                  ? 'Direct (1.0×) + Synergist (0.5×) effective sets vs. adapted MEV → MRV.'
+                  : 'Direct primary sets only vs. your age & joint-adapted MEV → MRV.'}
+              </p>
+            </div>
+            <div className="flex rounded-xl border border-slate-800 bg-[#0B0E14] p-0.5 text-[10px] font-bold">
+              <button
+                type="button"
+                onClick={() => setVolumeMode('effective')}
+                className={`rounded-lg px-2 py-1 transition ${
+                  volumeMode === 'effective'
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'text-slate-400'
+                }`}
+              >
+                Effective (1+0.5×)
+              </button>
+              <button
+                type="button"
+                onClick={() => setVolumeMode('direct')}
+                className={`rounded-lg px-2 py-1 transition ${
+                  volumeMode === 'direct'
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'text-slate-400'
+                }`}
+              >
+                Direct Only
+              </button>
+            </div>
           </div>
 
           <div className="space-y-3">
-            {volumeRows.map(({ muscle, sets, landmarks }) => {
-              const maxBar = Math.max(landmarks.mrv + 2, sets);
-              const pct = Math.min(100, (sets / maxBar) * 100);
-              const mevPct = (landmarks.mev / maxBar) * 100;
-              const mrvPct = (landmarks.mrv / maxBar) * 100;
+            {effectiveVolumeRows
+              .filter((r) => (volumeMode === 'direct' ? r.directSets > 0 : true))
+              .map(({ muscle, directSets, indirectSets, effectiveSets, landmarks }) => {
+                const shownSets =
+                  volumeMode === 'effective' ? effectiveSets : directSets;
+                const maxBar = Math.max(landmarks.mrv + 2, shownSets);
+                const directPct = Math.min(100, (directSets / maxBar) * 100);
+                const indirectPct =
+                  volumeMode === 'effective'
+                    ? Math.min(100 - directPct, (indirectSets / maxBar) * 100)
+                    : 0;
+                const mevPct = (landmarks.mev / maxBar) * 100;
+                const mrvPct = (landmarks.mrv / maxBar) * 100;
 
-              const statusColor =
-                sets > landmarks.mrv
-                  ? 'bg-rose-500'
-                  : sets >= landmarks.mev
-                    ? 'bg-emerald-500'
-                    : 'bg-amber-400';
+                const statusColor =
+                  shownSets > landmarks.mrv
+                    ? 'bg-rose-500'
+                    : shownSets >= landmarks.mev
+                      ? 'bg-emerald-500'
+                      : 'bg-amber-400';
 
-              return (
-                <div key={muscle} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-white">
-                      {MUSCLE_LABELS[muscle]}
-                    </span>
-                    <span className="text-slate-300 tabular-nums">
-                      <strong>{sets}</strong> sets{' '}
-                      <span className="text-slate-500">
-                        (MEV {landmarks.mev} • MAV {landmarks.mav} • MRV {landmarks.mrv})
+                return (
+                  <div key={muscle} className="space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+                      <span className="font-semibold text-white">
+                        {MUSCLE_LABELS[muscle]}
                       </span>
-                    </span>
+                      <span className="text-slate-300 tabular-nums">
+                        <strong>{shownSets}</strong>{' '}
+                        {volumeMode === 'effective' && indirectSets > 0 ? (
+                          <span className="text-[11px] text-emerald-300/90">
+                            ({directSets}+{indirectSets})
+                          </span>
+                        ) : (
+                          'sets'
+                        )}{' '}
+                        <span className="text-slate-500">
+                          (MEV {landmarks.mev} • MAV {landmarks.mav} • MRV {landmarks.mrv})
+                        </span>
+                      </span>
+                    </div>
+                    <div className="relative flex h-2.5 w-full overflow-hidden rounded-full bg-[#0B0E14]">
+                      <div
+                        className={`h-full transition-all ${statusColor}`}
+                        style={{ width: `${directPct}%` }}
+                      />
+                      {indirectPct > 0 && (
+                        <div
+                          className="h-full bg-emerald-400/45 transition-all"
+                          style={{ width: `${indirectPct}%` }}
+                          title={`Indirect synergist sets: +${indirectSets}`}
+                        />
+                      )}
+                      <div
+                        className="absolute top-0 h-full w-0.5 bg-slate-400/70"
+                        style={{ left: `${mevPct}%` }}
+                        title={`MEV ${landmarks.mev}`}
+                      />
+                      <div
+                        className="absolute top-0 h-full w-0.5 bg-rose-400/80"
+                        style={{ left: `${mrvPct}%` }}
+                        title={`MRV ${landmarks.mrv}`}
+                      />
+                    </div>
                   </div>
-                  <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-[#0B0E14]">
-                    <div
-                      className={`h-full rounded-full transition-all ${statusColor}`}
-                      style={{ width: `${pct}%` }}
-                    />
-                    <div
-                      className="absolute top-0 h-full w-0.5 bg-slate-400/70"
-                      style={{ left: `${mevPct}%` }}
-                      title={`MEV ${landmarks.mev}`}
-                    />
-                    <div
-                      className="absolute top-0 h-full w-0.5 bg-rose-400/80"
-                      style={{ left: `${mrvPct}%` }}
-                      title={`MRV ${landmarks.mrv}`}
-                    />
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })}
           </div>
         </div>
       )}
@@ -611,6 +822,52 @@ export function CoachScreen({
             ))}
           </div>
         )}
+      </div>
+
+      {/* Expandable Evidence-Based Hypertrophy Science Playbook */}
+      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-2.5">
+        <div className="flex items-center gap-2 text-sm font-bold text-white">
+          <BookOpen className="h-4 w-4 text-emerald-400" />
+          Evidence-Based Hypertrophy Science Playbook
+        </div>
+        <p className="text-[11px] text-slate-400">
+          The 7 peer-reviewed exercise science &amp; rehab principles powering MesoWise&apos;s coaching engine.
+        </p>
+
+        <div className="space-y-1.5">
+          {SCIENCE_PLAYBOOK.map((pillar) => {
+            const open = openPlaybookId === pillar.id;
+            return (
+              <div
+                key={pillar.id}
+                className="rounded-2xl border border-slate-800 bg-[#0B0E14] overflow-hidden"
+              >
+                <button
+                  type="button"
+                  onClick={() => setOpenPlaybookId(open ? null : pillar.id)}
+                  className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white">{pillar.title}</div>
+                    <div className="mt-0.5 text-[11px] text-slate-400">
+                      {pillar.summary}
+                    </div>
+                  </div>
+                  {open ? (
+                    <ChevronUp className="h-4 w-4 shrink-0 text-emerald-400" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 shrink-0 text-slate-500" />
+                  )}
+                </button>
+                {open && (
+                  <div className="border-t border-slate-800 px-3.5 py-2.5 text-xs leading-relaxed text-slate-300">
+                    {pillar.detail}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
     </div>
   );

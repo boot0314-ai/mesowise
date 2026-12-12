@@ -3,7 +3,9 @@ import {
   BookOpen,
   Calendar,
   Dumbbell,
+  RefreshCw,
   User,
+  WifiOff,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { MesoBuilderModal } from './components/MesoBuilderModal';
@@ -42,6 +44,9 @@ import {
   releaseWakeLock,
   requestWakeLock,
   triggerRestCompleteFeedback,
+  useAutoWakeLock,
+  useOnlineStatus,
+  useSwUpdateAvailable,
 } from './utils/device';
 
 type TabId = 'workout' | 'meso' | 'coach' | 'library' | 'profile';
@@ -52,8 +57,11 @@ export function App() {
   const [selectedWorkoutSessionId, setSelectedWorkoutSessionId] = useState<string | null>(null);
   const [showMesoBuilder, setShowMesoBuilder] = useState(false);
 
-  // Wake Lock state
+  // Wake Lock state (auto-reacquires on Android Chrome visibilitychange)
   const [wakeLockEnabled, setWakeLockEnabled] = useState(false);
+  useAutoWakeLock(wakeLockEnabled);
+  const isOnline = useOnlineStatus();
+  const { updateReady, applyUpdate } = useSwUpdateAvailable();
 
   // Wall-clock timestamp-accurate rest timer (immune to Android Chrome background throttling)
   const [restEndTimeMs, setRestEndTimeMs] = useState<number | null>(null);
@@ -532,6 +540,26 @@ export function App() {
 
   return (
     <div className="mx-auto min-h-screen w-full max-w-[460px] bg-[#0B0E14] px-3.5 pt-3">
+      {(!isOnline || updateReady) && (
+        <div className="mb-3 space-y-2">
+          {!isOnline && (
+            <div className="flex items-center justify-center gap-1.5 rounded-2xl border border-amber-500/35 bg-amber-500/12 px-3 py-1.5 text-[11px] font-semibold text-amber-200">
+              <WifiOff className="h-3.5 w-3.5" />
+              Offline Mode — All workouts saving locally on device
+            </div>
+          )}
+          {updateReady && (
+            <button
+              type="button"
+              onClick={applyUpdate}
+              className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-emerald-500/45 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-300"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              New MesoWise Update Ready — Tap to Refresh
+            </button>
+          )}
+        </div>
+      )}
       {activeTab === 'workout' && (
         <WorkoutScreen
           meso={activeMeso}
@@ -691,6 +719,9 @@ export function App() {
 
       {showMesoBuilder && (
         <MesoBuilderModal
+          allExercises={allExercises}
+          profile={appState.profile}
+          painHistory={appState.painHistory}
           onCreate={handleCreateMeso}
           onClose={() => setShowMesoBuilder(false)}
         />

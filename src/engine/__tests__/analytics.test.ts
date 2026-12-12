@@ -8,9 +8,12 @@ import {
   calculateE1RM,
   calculateMastersNutritionTargets,
   calculatePlatesPerSide,
+  calculateStimulusQuality,
+  calculateWeeklyEffectiveVolume,
   exportWorkoutsToCsv,
   getExerciseHistory,
   getExercisePRs,
+  getJointGraduationCandidates,
   getSessionSummaryStats,
   getWeeklyMesoTrend,
 } from '../analytics';
@@ -168,5 +171,111 @@ describe('Analytics, Plate Calculator, Structural Balance & CSV Export', () => {
     expect(validateAppState(legacyV1)).toBe(true);
     const restored = importStateJson(JSON.stringify({ version: 1, data: legacyV1 }));
     expect(restored.exerciseNotes).toEqual({});
+  });
+
+  it('computes direct (1.0x) + synergist (0.5x) fractional weekly effective volume', () => {
+    const profile = createDefaultProfile();
+    const meso = createMesocycleFromTemplate(
+      MESO_TEMPLATES.find((t) => t.id === 'masters-upper-lower-4')!,
+      { totalWeeks: 5 },
+      BUILTIN_EXERCISES,
+      profile
+    );
+    const rows = calculateWeeklyEffectiveVolume(meso.sessions, BUILTIN_EXERCISES, profile);
+    const chestRow = rows.find((r) => r.muscle === 'chest')!;
+    const tricepsRow = rows.find((r) => r.muscle === 'triceps')!;
+    const bicepsRow = rows.find((r) => r.muscle === 'biceps')!;
+
+    expect(chestRow.directSets).toBeGreaterThan(0);
+    // Chest presses contribute 0.5x fractional indirect sets to triceps
+    expect(tricepsRow.indirectSets).toBeGreaterThan(0);
+    expect(tricepsRow.effectiveSets).toBeCloseTo(
+      tricepsRow.directSets + tricepsRow.indirectSets,
+      1
+    );
+    // Rows/pulldowns contribute 0.5x fractional indirect sets to biceps
+    expect(bicepsRow.indirectSets).toBeGreaterThan(0);
+  });
+
+  it('scores Robinson et al. (2024) RIR proximity-to-failure stimulus quality & technique tags', () => {
+    const profile = createDefaultProfile();
+    const meso = createMesocycleFromTemplate(
+      MESO_TEMPLATES[0],
+      { totalWeeks: 5 },
+      BUILTIN_EXERCISES,
+      profile
+    );
+    const sess = meso.sessions[0];
+    const sets = sess.exercises[0].sets.filter((s) => !s.isWarmup);
+    sets[0].completed = true;
+    sets[0].rir = 1;
+    sets[0].technique = 'myo_rep';
+    sets[1].completed = true;
+    sets[1].rir = 2;
+    sets[1].technique = 'lengthened_partial';
+    if (sets[2]) {
+      sets[2].completed = true;
+      sets[2].rir = 5; // non-stimulating junk set
+    }
+
+    const report = calculateStimulusQuality([sess]);
+    expect(report.totalCompletedSets).toBe(sets.length >= 3 ? 3 : 2);
+    expect(report.stimulatingSets).toBe(2);
+    expect(report.techniqueCounts.myoRep).toBe(1);
+    expect(report.techniqueCounts.lengthenedPartial).toBe(1);
+    expect(report.efficiencyPct).toBeGreaterThan(70);
+    expect(report.efficiencyPct).toBeLessThan(100);
+  });
+
+  it('recommends return-to-training joint graduation after 3 pain-free sessions and blocks on recent pain', () => {
+    const profile = createDefaultProfile();
+    profile.joints.knee = { status: 'recovering', notes: 'Patellar tendinopathy', painBaseline: 2 };
+    const meso = createMesocycleFromTemplate(
+      MESO_TEMPLATES[0],
+      { totalWeeks: 5 },
+      BUILTIN_EXERCISES,
+      profile
+    );
+    // Find a leg session loading knee (stress >= 1) and clone 3 completed pain-free sessions
+    const legSession = meso.sessions[1];
+    const cleanSessions = [1, 2, 3].map((idx) => ({
+      ...legSession,
+      id: `clean-leg-${idx}`,
+      status: 'completed' as const,
+      completedAt: `2026-12-0${idx}T10:00:00.000Z`,
+      exercises: legSession.exercises.map((ex) => ({
+        ...ex,
+        sets: ex.sets.map((s) => ({
+          ...s,
+          completed: true,
+          painScore: 0,
+          weight: 120,
+          reps: 12,
+        })),
+      })),
+    }));
+    meso.sessions = cleanSessions;
+
+    const candidates = getJointGraduationCandidates(profile, [meso], BUILTIN_EXERCISES, []);
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].joint).toBe('knee');
+    expect(candidates[0].currentStatus).toBe('recovering');
+    expect(candidates[0].suggestedStatus).toBe('sensitive');
+    expect(candidates[0].painFreeSessions).toBe(3);
+
+    // Recent >=3/10 pain event blocks graduation
+    const blocked = getJointGraduationCandidates(profile, [meso], BUILTIN_EXERCISES, [
+      {
+        id: 'p1',
+        timestamp: '2026-12-03T11:00:00.000Z',
+        exerciseId: 'leg_press_45',
+        exerciseName: '45° Leg Press',
+        joint: 'knee',
+        painScore: 4,
+        weight: 180,
+        reps: 12,
+      },
+    ]);
+    expect(blocked).toHaveLength(0);
   });
 });

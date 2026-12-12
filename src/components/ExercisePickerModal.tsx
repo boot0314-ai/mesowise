@@ -20,6 +20,8 @@ interface ExercisePickerModalProps {
   allExercises: ExerciseDefinition[];
   profile: AthleteProfile;
   painHistory: PainEvent[];
+  title?: string;
+  subtitle?: string;
   onSelect: (exercise: ExerciseDefinition) => void;
   onClose: () => void;
 }
@@ -28,6 +30,8 @@ export function ExercisePickerModal({
   allExercises,
   profile,
   painHistory,
+  title = 'Choose Exercise',
+  subtitle = 'Add To Active Session',
   onSelect,
   onClose,
 }: ExercisePickerModalProps) {
@@ -59,9 +63,9 @@ export function ExercisePickerModal({
         <div className="flex items-center justify-between border-b border-[#1E2635] px-5 py-4">
           <div>
             <div className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-              Add To Active Session
+              {subtitle}
             </div>
-            <h3 className="text-base font-bold text-white">Choose Exercise</h3>
+            <h3 className="text-base font-bold text-white">{title}</h3>
           </div>
           <button
             type="button"

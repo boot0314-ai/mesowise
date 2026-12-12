@@ -308,9 +308,13 @@ export function generateNextMesocycle(
       };
     });
 
+  const blockMatch = completedMeso.name.match(/Block\s+(\d+)/i);
+  const nextBlockNum = blockMatch ? Number(blockMatch[1]) + 1 : 2;
+  const baseName = completedMeso.name.replace(/\s*[—-]\s*Block\s+\d+$/i, '').trim() || template.name;
+
   return {
     id: mesoId,
-    name: `${template.name} — Block 2`,
+    name: `${baseName} — Block ${nextBlockNum}`,
     templateId: completedMeso.templateId,
     totalWeeks: completedMeso.totalWeeks,
     currentWeek: 1,
