@@ -286,6 +286,7 @@ export function generateNextMesocycle(
           sets: [...warmups, ...working],
           swappedFromId,
           swapReason,
+          supersetGroup: prevEx.supersetGroup,
           coachNote:
             seededWeight > 0
               ? `New meso Week 1 seeded at 87.5% of previous peak (${seededWeight} ${profile.unit}) @ ${week1Rir} RIR.`

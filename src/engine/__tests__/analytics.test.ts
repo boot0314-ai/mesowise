@@ -2,20 +2,30 @@ import { describe, expect, it } from 'vitest';
 import { createDefaultProfile } from '../../data/constants';
 import { BUILTIN_EXERCISES } from '../../data/exercises';
 import { MESO_TEMPLATES } from '../../data/templates';
-import { importStateJson, validateAppState } from '../../storage/db';
 import {
+  exportMesoToShareCode,
+  importStateJson,
+  parseTemplateFromShareCode,
+  validateAppState,
+} from '../../storage/db';
+import {
+  analyzeBodyweightTrend,
   analyzeStructuralBalance,
+  areExercisesAntagonistSafe,
   calculateE1RM,
   calculateMastersNutritionTargets,
   calculatePlatesPerSide,
   calculateStimulusQuality,
   calculateWeeklyEffectiveVolume,
+  evaluateReadiness,
   exportWorkoutsToCsv,
   getExerciseHistory,
   getExercisePRs,
   getJointGraduationCandidates,
   getSessionSummaryStats,
+  getTrainingConsistencyCalendar,
   getWeeklyMesoTrend,
+  scoreReadiness,
 } from '../analytics';
 import { advanceToNextWeek, createMesocycleFromTemplate } from '../mesoGenerator';
 
@@ -277,5 +287,109 @@ describe('Analytics, Plate Calculator, Structural Balance & CSV Export', () => {
       },
     ]);
     expect(blocked).toHaveLength(0);
+  });
+
+  it('analyzes bodyweight trends, unit conversions, and lean bulk vs cut pacing', () => {
+    const leanBulk = analyzeBodyweightTrend(
+      [
+        { id: '1', date: '2026-11-29', weight: 185.0, unit: 'lb' },
+        { id: '2', date: '2026-12-06', weight: 185.7, unit: 'lb' },
+        { id: '3', date: '2026-12-13', weight: 186.4, unit: 'lb' },
+      ],
+      'lb'
+    );
+    expect(leanBulk.latestWeight).toBe(186.4);
+    expect(leanBulk.paceStatus).toBe('lean_bulk');
+    expect(leanBulk.points).toHaveLength(3);
+
+    const cutInKg = analyzeBodyweightTrend(
+      [
+        { id: '1', date: '2026-11-29', weight: 190, unit: 'lb' },
+        { id: '2', date: '2026-12-06', weight: 189, unit: 'lb' },
+        { id: '3', date: '2026-12-13', weight: 188, unit: 'lb' },
+      ],
+      'kg'
+    );
+    expect(cutInKg.latestWeight).toBeCloseTo(85.3, 1);
+    expect(cutInKg.paceStatus).toBe('optimal_cut');
+  });
+
+  it('builds 8-week training consistency heatmap, evaluates readiness, and validates antagonist supersets', () => {
+    const profile = createDefaultProfile();
+    const meso = createMesocycleFromTemplate(
+      MESO_TEMPLATES[0],
+      { totalWeeks: 5 },
+      BUILTIN_EXERCISES,
+      profile
+    );
+    const nowMs = new Date('2026-12-13T18:00:00.000Z').getTime();
+    meso.sessions[0].status = 'completed';
+    meso.sessions[0].completedAt = '2026-12-06T12:00:00.000Z';
+    meso.sessions[0].exercises[0].sets[0].completed = true;
+    meso.sessions[0].exercises[0].sets[0].weight = 140;
+    meso.sessions[0].exercises[0].sets[0].reps = 10;
+
+    meso.sessions[1].status = 'completed';
+    meso.sessions[1].completedAt = '2026-12-12T12:00:00.000Z';
+
+    const cal = getTrainingConsistencyCalendar([meso], 8, nowMs);
+    expect(cal.days).toHaveLength(56);
+    expect(cal.totalWorkouts).toBe(2);
+    expect(cal.activeWeeksStreak).toBeGreaterThanOrEqual(2);
+
+    const lowEval = evaluateReadiness(scoreReadiness('low', 'low', 'normal'));
+    expect(lowEval.recommendStiffMode).toBe(true);
+    expect(lowEval.recommendRecoveryDay).toBe(true);
+
+    const primedEval = evaluateReadiness(scoreReadiness('great', 'great', 'great'));
+    expect(primedEval.level).toBe('primed');
+    expect(primedEval.recommendStiffMode).toBe(false);
+
+    const chestPress = BUILTIN_EXERCISES.find((e) => e.id === 'machine_chest_press')!;
+    const row = BUILTIN_EXERCISES.find((e) => e.id === 'chest_supported_machine_row')!;
+    const inclinePress = BUILTIN_EXERCISES.find((e) => e.id === 'machine_incline_press')!;
+
+    expect(areExercisesAntagonistSafe(chestPress, row).goodPair).toBe(true);
+    expect(areExercisesAntagonistSafe(chestPress, inclinePress).goodPair).toBe(false);
+  });
+
+  it('exports and imports privacy-safe split codes preserving supersets without leaking weights or notes', () => {
+    const profile = createDefaultProfile();
+    const meso = createMesocycleFromTemplate(
+      MESO_TEMPLATES[0],
+      { name: 'My Masters Split — Block 2', totalWeeks: 5 },
+      BUILTIN_EXERCISES,
+      profile
+    );
+    // Attach private weight, setup note, and superset group A
+    meso.sessions[0].exercises[0].supersetGroup = 'A';
+    meso.sessions[0].exercises[1].supersetGroup = 'A';
+    meso.sessions[0].exercises[0].setupNotes = 'PRIVATE_SEAT_PIN_7';
+    meso.sessions[0].exercises[0].sets[0].weight = 275;
+    meso.sessions[0].exercises[0].sets[0].completed = true;
+
+    const code = exportMesoToShareCode(meso);
+    expect(code.startsWith('MESOWISE_SPLIT:')).toBe(true);
+    expect(code).not.toContain('PRIVATE_SEAT_PIN_7');
+    expect(code).not.toContain('275');
+
+    const imported = parseTemplateFromShareCode(code);
+    expect(imported.name).toBe('My Masters Split');
+    expect(imported.days.length).toBe(4);
+    expect(imported.days[0].slots[0].supersetGroup).toBe('A');
+    expect(imported.days[0].slots[1].supersetGroup).toBe('A');
+
+    // Verify superset group survives meso creation & week advancement
+    const recreated = createMesocycleFromTemplate(
+      imported,
+      { totalWeeks: 5 },
+      BUILTIN_EXERCISES,
+      profile
+    );
+    expect(recreated.sessions[0].exercises[0].supersetGroup).toBe('A');
+    const week2 = advanceToNextWeek(recreated, BUILTIN_EXERCISES, profile);
+    const w2Day0 = week2.sessions.find((s) => s.weekNumber === 2 && s.dayIndex === 0)!;
+    expect(w2Day0.exercises[0].supersetGroup).toBe('A');
+    expect(w2Day0.exercises[1].supersetGroup).toBe('A');
   });
 });

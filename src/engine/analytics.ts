@@ -2,12 +2,15 @@ import { ALL_JOINTS, ALL_MUSCLES, JOINT_LABELS, MUSCLE_LABELS } from '../data/co
 import {
   AgeTier,
   AthleteProfile,
+  BodyweightEntry,
   ExerciseDefinition,
   JointRegion,
   JointStatus,
   Mesocycle,
   MuscleGroup,
   PainEvent,
+  ReadinessLevel,
+  SessionReadiness,
   SetLog,
   VolumeLandmarks,
   WeightUnit,
@@ -117,6 +120,49 @@ export interface JointGraduationSuggestion {
   suggestedStatus: JointStatus;
   painFreeSessions: number;
   rationale: string;
+}
+
+export interface BodyweightTrendReport {
+  latestWeight: number | null;
+  sevenDayAvg: number | null;
+  weeklyPctChange: number | null;
+  paceStatus:
+    | 'insufficient'
+    | 'lean_bulk'
+    | 'fast_gain'
+    | 'maintenance'
+    | 'optimal_cut'
+    | 'rapid_cut';
+  paceLabel: string;
+  points: { label: string; value: number }[];
+}
+
+export interface ConsistencyDayCell {
+  date: string;
+  status: 'empty' | 'completed' | 'deload' | 'pr';
+  sessionCount: number;
+}
+
+export interface ConsistencyCalendarReport {
+  days: ConsistencyDayCell[];
+  totalWorkouts: number;
+  activeWeeksStreak: number;
+  workoutsLast30Days: number;
+}
+
+export interface ReadinessEvaluation {
+  score: number;
+  level: 'primed' | 'normal' | 'low';
+  label: string;
+  recommendation: string;
+  recommendStiffMode: boolean;
+  recommendRecoveryDay: boolean;
+}
+
+export interface SupersetPairCheck {
+  goodPair: boolean;
+  label: string;
+  note: string;
 }
 
 /**
@@ -818,4 +864,344 @@ export function getJointGraduationCandidates(
   }
 
   return suggestions;
+}
+
+/**
+ * Converts bodyweight entries to the active unit, computes 7-day rolling average
+ * and weekly % rate of change for lean hypertrophy bulk / cut pacing.
+ */
+export function analyzeBodyweightTrend(
+  entries: BodyweightEntry[],
+  targetUnit: WeightUnit
+): BodyweightTrendReport {
+  if (!entries || entries.length === 0) {
+    return {
+      latestWeight: null,
+      sevenDayAvg: null,
+      weeklyPctChange: null,
+      paceStatus: 'insufficient',
+      paceLabel: 'Log 2+ weigh-ins to track weekly rate of change',
+      points: [],
+    };
+  }
+
+  const normalized = entries
+    .filter((e) => Number.isFinite(e.weight) && e.weight > 0)
+    .map((e) => {
+      const converted =
+        e.unit === targetUnit
+          ? e.weight
+          : e.unit === 'lb'
+            ? e.weight / 2.20462262
+            : e.weight * 2.20462262;
+      return {
+        date: e.date,
+        ms: new Date(e.date).getTime(),
+        weight: Number(converted.toFixed(1)),
+      };
+    })
+    .filter((e) => Number.isFinite(e.ms))
+    .sort((a, b) => a.ms - b.ms);
+
+  if (normalized.length === 0) {
+    return {
+      latestWeight: null,
+      sevenDayAvg: null,
+      weeklyPctChange: null,
+      paceStatus: 'insufficient',
+      paceLabel: 'Log 2+ weigh-ins to track weekly rate of change',
+      points: [],
+    };
+  }
+
+  const latest = normalized[normalized.length - 1];
+  const sevenDaysMs = 7 * 24 * 3600000;
+  // Strictly < 7 days gives a true 7-day rolling window (days 0..6) disjoint from >= 7 days prior
+  const recent7 = normalized.filter((e) => latest.ms - e.ms < sevenDaysMs);
+  const sevenDayAvg = Number(
+    (recent7.reduce((sum, e) => sum + e.weight, 0) / recent7.length).toFixed(1)
+  );
+
+  // Compare latest 7-day average against a disjoint prior baseline (>= 7 days earlier)
+  const priorWindow = normalized.filter((e) => latest.ms - e.ms >= sevenDaysMs);
+  let weeklyPctChange: number | null = null;
+  if (priorWindow.length > 0) {
+    const baseline = priorWindow[priorWindow.length - 1];
+    const weeksSpan = Math.max(0.5, (latest.ms - baseline.ms) / sevenDaysMs);
+    const pct = ((sevenDayAvg - baseline.weight) / baseline.weight) * 100;
+    weeklyPctChange = Number((pct / weeksSpan).toFixed(2));
+  } else if (normalized.length >= 2) {
+    const first = normalized[0];
+    const spanDays = Math.max(1, (latest.ms - first.ms) / (24 * 3600000));
+    const weeksSpan = Math.max(0.5, spanDays / 7);
+    const pct = ((latest.weight - first.weight) / first.weight) * 100;
+    weeklyPctChange = Number((pct / weeksSpan).toFixed(2));
+  }
+
+  let paceStatus: BodyweightTrendReport['paceStatus'] = 'insufficient';
+  let paceLabel = 'Log weigh-ins across 1–2 weeks to calibrate pace';
+
+  if (weeklyPctChange !== null) {
+    if (weeklyPctChange > 0.6) {
+      paceStatus = 'fast_gain';
+      paceLabel = `+${weeklyPctChange}%/wk — Fast surplus (consider trimming ~150 kcal to keep gains lean)`;
+    } else if (weeklyPctChange >= 0.2) {
+      paceStatus = 'lean_bulk';
+      paceLabel = `+${weeklyPctChange}%/wk — Ideal lean hypertrophy surplus (0.2–0.5%/wk)`;
+    } else if (weeklyPctChange > -0.25) {
+      paceStatus = 'maintenance';
+      paceLabel = `${weeklyPctChange >= 0 ? '+' : ''}${weeklyPctChange}%/wk — Maintenance / Recomposition zone`;
+    } else if (weeklyPctChange >= -0.85) {
+      paceStatus = 'optimal_cut';
+      paceLabel = `${weeklyPctChange}%/wk — Muscle-sparing fat loss pace (-0.25 to -0.8%/wk)`;
+    } else {
+      paceStatus = 'rapid_cut';
+      paceLabel = `${weeklyPctChange}%/wk — Rapid deficit (protect recovery & joints, keep protein high)`;
+    }
+  }
+
+  const points = normalized.slice(-12).map((e) => ({
+    label: e.date.slice(5), // MM-DD
+    value: e.weight,
+  }));
+
+  return {
+    latestWeight: latest.weight,
+    sevenDayAvg,
+    weeklyPctChange,
+    paceStatus,
+    paceLabel,
+    points,
+  };
+}
+
+/**
+ * Builds an 8-week (56-day) training consistency heatmap calendar & active weekly streak.
+ */
+export function getTrainingConsistencyCalendar(
+  mesocycles: Mesocycle[],
+  weeksBack = 8,
+  nowMs: number = Date.now()
+): ConsistencyCalendarReport {
+  const totalDays = Math.max(14, weeksBack * 7);
+  const byDate = new Map<string, { completed: number; deload: number; pr: boolean }>();
+
+  const completedSessions = mesocycles
+    .flatMap((m) => m.sessions)
+    .filter((s) => s.status === 'completed');
+
+  // Track chronological best e1RM per exercise to highlight PR sessions
+  const sortedChron = [...completedSessions].sort(
+    (a, b) =>
+      new Date(a.completedAt ?? a.startedAt ?? 0).getTime() -
+      new Date(b.completedAt ?? b.startedAt ?? 0).getTime()
+  );
+  const runningBest = new Map<string, number>();
+
+  for (const sess of sortedChron) {
+    const rawIso = sess.completedAt ?? sess.startedAt;
+    if (!rawIso) continue;
+    const dateKey = rawIso.slice(0, 10);
+    const cur = byDate.get(dateKey) ?? { completed: 0, deload: 0, pr: false };
+
+    let hitPr = false;
+    for (const ex of sess.exercises) {
+      let bestHere = 0;
+      for (const s of ex.sets) {
+        if (!s.isWarmup && s.completed && s.weight && s.reps) {
+          const e1 = calculateE1RM(s.weight, s.reps);
+          if (e1 > bestHere) bestHere = e1;
+        }
+      }
+      if (bestHere > 0) {
+        const prev = runningBest.get(ex.exerciseId) ?? 0;
+        if (prev > 0 && bestHere > prev) {
+          hitPr = true;
+        }
+        if (bestHere > prev) {
+          runningBest.set(ex.exerciseId, bestHere);
+        }
+      }
+    }
+
+    if (sess.isDeload || sess.isRecoverySession) cur.deload += 1;
+    else cur.completed += 1;
+    if (hitPr) cur.pr = true;
+    byDate.set(dateKey, cur);
+  }
+
+  const endDay = new Date(nowMs);
+  endDay.setUTCHours(12, 0, 0, 0);
+  const days: ConsistencyDayCell[] = [];
+  let workoutsLast30Days = 0;
+
+  for (let i = totalDays - 1; i >= 0; i--) {
+    const d = new Date(endDay.getTime() - i * 24 * 3600000);
+    const dateStr = d.toISOString().slice(0, 10);
+    const info = byDate.get(dateStr);
+    const count = info ? info.completed + info.deload : 0;
+    if (i < 30) workoutsLast30Days += count;
+
+    let status: ConsistencyDayCell['status'] = 'empty';
+    if (info) {
+      if (info.pr) status = 'pr';
+      else if (info.completed > 0) status = 'completed';
+      else if (info.deload > 0) status = 'deload';
+    }
+    days.push({ date: dateStr, status, sessionCount: count });
+  }
+
+  // Count consecutive 7-day rolling weeks with >= 1 completed session
+  let activeWeeksStreak = 0;
+  for (let w = 0; w < weeksBack; w++) {
+    const sliceEnd = days.length - w * 7;
+    const sliceStart = Math.max(0, sliceEnd - 7);
+    const hasSession = days.slice(sliceStart, sliceEnd).some((c) => c.sessionCount > 0);
+    if (hasSession) {
+      activeWeeksStreak += 1;
+    } else if (w > 0) {
+      break;
+    }
+  }
+
+  return {
+    days,
+    totalWorkouts: completedSessions.length,
+    activeWeeksStreak,
+    workoutsLast30Days,
+  };
+}
+
+const READINESS_POINTS: Record<ReadinessLevel, number> = {
+  great: 2,
+  normal: 1,
+  low: 0,
+};
+
+export function scoreReadiness(
+  sleep: ReadinessLevel,
+  energy: ReadinessLevel,
+  joints: ReadinessLevel
+): SessionReadiness {
+  return {
+    sleep,
+    energy,
+    joints,
+    score: READINESS_POINTS[sleep] + READINESS_POINTS[energy] + READINESS_POINTS[joints],
+  };
+}
+
+export function evaluateReadiness(readiness: SessionReadiness): ReadinessEvaluation {
+  const { score, joints } = readiness;
+  if (score <= 1) {
+    return {
+      score,
+      level: 'low',
+      label: 'Beat Up — Recovery Priority',
+      recommendation:
+        'Very low readiness today. Switch to a Recovery Day (50% sets, 70% load @ 4 RIR) or enable +1 RIR buffer to protect joints.',
+      recommendStiffMode: true,
+      recommendRecoveryDay: true,
+    };
+  }
+  if (score <= 2 || joints === 'low') {
+    return {
+      score,
+      level: 'low',
+      label: 'Stiff / Fatigued (+1 RIR Recommended)',
+      recommendation:
+        'Joints or energy feel sluggish. Enable Stiff Today (+1 RIR) — you keep ~95% hypertrophy stimulus while cutting tendon strain.',
+      recommendStiffMode: true,
+      recommendRecoveryDay: false,
+    };
+  }
+  if (score >= 5) {
+    return {
+      score,
+      level: 'primed',
+      label: 'Primed — Full Green Light',
+      recommendation:
+        'Sleep, energy, and joints feel crisp. Great day to push clean technique and chase rep/load progression.',
+      recommendStiffMode: false,
+      recommendRecoveryDay: false,
+    };
+  }
+  return {
+    score,
+    level: 'normal',
+    label: 'Normal Readiness',
+    recommendation: 'Train as prescribed at your target RIR with controlled eccentrics.',
+    recommendStiffMode: false,
+    recommendRecoveryDay: false,
+  };
+}
+
+const ANTAGONIST_PAIRS: [MuscleGroup, MuscleGroup][] = [
+  ['chest', 'back_lats'],
+  ['chest', 'back_upper'],
+  ['chest', 'rear_delts'],
+  ['front_delts', 'back_lats'],
+  ['front_delts', 'back_upper'],
+  ['biceps', 'triceps'],
+  ['quads', 'hamstrings'],
+  ['quads', 'calves'],
+  ['hamstrings', 'calves'],
+  ['side_delts', 'calves'],
+  ['side_delts', 'abs'],
+  ['biceps', 'calves'],
+  ['triceps', 'abs'],
+];
+
+/**
+ * Evaluates whether pairing two exercises in a superset is antagonist / non-competing
+ * (saves 25-35% session time without sacrificing hypertrophy stimulus).
+ */
+export function areExercisesAntagonistSafe(
+  a: Pick<ExerciseDefinition, 'primaryMuscle' | 'secondaryMuscles' | 'axialLoad'>,
+  b: Pick<ExerciseDefinition, 'primaryMuscle' | 'secondaryMuscles' | 'axialLoad'>
+): SupersetPairCheck {
+  if (a.primaryMuscle === b.primaryMuscle) {
+    return {
+      goodPair: false,
+      label: 'Same Muscle (Compound Set)',
+      note: 'Both target the same muscle — expect heavy local fatigue and rep drop-off vs. antagonist pairing.',
+    };
+  }
+  if (a.axialLoad === 'high' && b.axialLoad === 'high') {
+    return {
+      goodPair: false,
+      label: 'High Axial Overlap',
+      note: 'Pairing two heavy spinal-loading lifts taxes the lower back and cardiovascular system.',
+    };
+  }
+
+  const isAntagonist = ANTAGONIST_PAIRS.some(
+    ([m1, m2]) =>
+      (a.primaryMuscle === m1 && b.primaryMuscle === m2) ||
+      (a.primaryMuscle === m2 && b.primaryMuscle === m1)
+  );
+  if (isAntagonist) {
+    return {
+      goodPair: true,
+      label: 'Ideal Antagonist Pair',
+      note: 'Non-competing muscles let one side recover while you train the other — cuts workout time ~30% with full growth.',
+    };
+  }
+
+  const sharesSynergist =
+    a.secondaryMuscles.includes(b.primaryMuscle) ||
+    b.secondaryMuscles.includes(a.primaryMuscle);
+  if (sharesSynergist) {
+    return {
+      goodPair: false,
+      label: 'Synergist Overlap',
+      note: 'One exercise pre-fatigues a synergist of the other — keep rest slightly longer if grip or arms tire.',
+    };
+  }
+
+  return {
+    goodPair: true,
+    label: 'Non-Competing Pair',
+    note: 'Independent muscle groups — efficient time-saving superset with minimal fatigue crossover.',
+  };
 }

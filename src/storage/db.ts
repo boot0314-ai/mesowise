@@ -1,5 +1,5 @@
 import { createDefaultProfile } from '../data/constants';
-import { AppState } from '../types/models';
+import { AppState, Mesocycle, MesoTemplate, TemplateDay } from '../types/models';
 
 const DB_NAME = 'mesowise-db';
 const DB_VERSION = 1;
@@ -15,6 +15,8 @@ export function createInitialAppState(): AppState {
     activeMesoId: null,
     painHistory: [],
     exerciseNotes: {},
+    bodyweightLog: [],
+    savedTemplates: [],
   };
 }
 
@@ -78,6 +80,8 @@ function normalizeAppState(state: AppState): AppState {
   return {
     ...state,
     exerciseNotes: state.exerciseNotes ?? {},
+    bodyweightLog: Array.isArray(state.bodyweightLog) ? state.bodyweightLog : [],
+    savedTemplates: Array.isArray(state.savedTemplates) ? state.savedTemplates : [],
   };
 }
 
@@ -154,4 +158,148 @@ export function importStateJson(json: string): AppState {
     throw new Error('Invalid MesoWise backup JSON format.');
   }
   return normalizeAppState(candidate);
+}
+
+const SHARE_PREFIX = 'MESOWISE_SPLIT:';
+
+function utf8ToBase64(str: string): string {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  bytes.forEach((b) => {
+    binary += String.fromCharCode(b);
+  });
+  return btoa(binary);
+}
+
+function base64ToUtf8(b64: string): string {
+  const binary = atob(b64);
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+/**
+ * Extracts a clean, privacy-safe shareable split code from a mesocycle
+ * (days, exercise IDs, starting sets, priorities, superset groups — ZERO personal weights, notes, or injuries).
+ */
+export function exportMesoToShareCode(meso: Mesocycle): string {
+  const latestByDay = new Map<number, Mesocycle['sessions'][number]>();
+  for (const sess of meso.sessions) {
+    if (sess.isDeload) continue;
+    const prev = latestByDay.get(sess.dayIndex);
+    if (!prev || sess.weekNumber > prev.weekNumber) {
+      latestByDay.set(sess.dayIndex, sess);
+    }
+  }
+  const sourceSessions =
+    latestByDay.size > 0
+      ? Array.from(latestByDay.values()).sort((a, b) => a.dayIndex - b.dayIndex)
+      : meso.sessions.filter((s) => s.weekNumber === meso.currentWeek);
+
+  const days: TemplateDay[] = sourceSessions.map((sess) => ({
+    dayName: sess.dayName.replace(/\s*\(Deload\)$/, ''),
+    focusSummary: `${sess.exercises.length} exercises`,
+    slots: sess.exercises.map((ex) => ({
+      exerciseId: ex.exerciseId,
+      muscle: ex.muscle,
+      sets: Math.max(1, Math.min(5, ex.startNumSets || ex.numSets)),
+      progressionType: ex.progressionType,
+      repRange: { min: ex.targetMinReps, max: ex.targetMaxReps },
+      ...(ex.supersetGroup ? { supersetGroup: ex.supersetGroup } : {}),
+    })),
+  }));
+
+  const cleanTemplate: MesoTemplate = {
+    id: `shared-${Date.now()}`,
+    name: meso.name.replace(/\s*[—-]\s*Block\s+\d+$/i, '').trim() || 'Shared MesoWise Split',
+    subtitle: `Shared ${days.length}-day hypertrophy split`,
+    daysPerWeek: days.length,
+    recommendedWeeks: meso.totalWeeks,
+    olderLifterFriendly: true,
+    description: 'Imported shareable split (auto-adapted to your joint profile & gym gear).',
+    defaultPriorities: { ...meso.musclePriorities },
+    days,
+  };
+
+  const payload = JSON.stringify({
+    app: 'MesoWiseTemplate',
+    version: 1,
+    template: cleanTemplate,
+  });
+
+  return `${SHARE_PREFIX}${utf8ToBase64(payload)}`;
+}
+
+/**
+ * Parses either a `MESOWISE_SPLIT:<base64>` code or raw template JSON into a validated MesoTemplate.
+ */
+export function parseTemplateFromShareCode(rawInput: string): MesoTemplate {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    throw new Error('Paste a MesoWise split code first.');
+  }
+
+  let jsonText = trimmed;
+  if (trimmed.startsWith(SHARE_PREFIX)) {
+    const encoded = trimmed.slice(SHARE_PREFIX.length).replace(/\s+/g, '');
+    try {
+      jsonText = base64ToUtf8(encoded);
+    } catch {
+      throw new Error('Could not decode split code. Make sure the full code was copied.');
+    }
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    throw new Error('Invalid split code format.');
+  }
+
+  const candidate =
+    parsed && typeof parsed === 'object' && 'template' in parsed
+      ? (parsed as { template: unknown }).template
+      : parsed;
+
+  if (!candidate || typeof candidate !== 'object') {
+    throw new Error('Split payload is missing template data.');
+  }
+
+  const tpl = candidate as Partial<MesoTemplate>;
+  if (typeof tpl.name !== 'string' || !Array.isArray(tpl.days) || tpl.days.length === 0) {
+    throw new Error('Split template must include a name and at least one training day.');
+  }
+
+  const validDays = tpl.days.filter(
+    (d): d is TemplateDay =>
+      Boolean(d) &&
+      typeof d.dayName === 'string' &&
+      Array.isArray(d.slots) &&
+      d.slots.length > 0 &&
+      d.slots.every(
+        (s) =>
+          typeof s.exerciseId === 'string' &&
+          typeof s.muscle === 'string' &&
+          typeof s.sets === 'number'
+      )
+  );
+
+  if (validDays.length === 0) {
+    throw new Error('Split template has no valid training days with exercises.');
+  }
+
+  return {
+    id: `imported-${Date.now()}`,
+    name: tpl.name.trim() || 'Imported Split',
+    subtitle: tpl.subtitle || `Imported ${validDays.length}-day split`,
+    daysPerWeek: validDays.length,
+    recommendedWeeks:
+      typeof tpl.recommendedWeeks === 'number'
+        ? Math.max(4, Math.min(8, Math.round(tpl.recommendedWeeks)))
+        : 5,
+    olderLifterFriendly: tpl.olderLifterFriendly ?? true,
+    description:
+      tpl.description || 'Imported split adapted automatically to your joints and equipment.',
+    defaultPriorities: tpl.defaultPriorities ?? {},
+    days: validDays,
+  };
 }

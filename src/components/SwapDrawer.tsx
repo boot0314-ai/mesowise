@@ -1,7 +1,7 @@
-import { ArrowRightLeft, ShieldCheck, X } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowRightLeft, Search, ShieldCheck, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { EQUIPMENT_LABELS, JOINT_LABELS, MUSCLE_LABELS } from '../data/constants';
-import { recommendJointFriendlySwaps } from '../engine/injuryAdvisor';
+import { assessExerciseSafety, recommendJointFriendlySwaps } from '../engine/injuryAdvisor';
 import {
   AthleteProfile,
   ExerciseDefinition,
@@ -10,13 +10,15 @@ import {
 } from '../types/models';
 import { SafetyBadge, SfrBadge } from './SafetyBadge';
 
+export type SwapScope = 'session' | 'week';
+
 interface SwapDrawerProps {
   currentExercise: ExerciseDefinition;
   allExercises: ExerciseDefinition[];
   profile: AthleteProfile;
   painHistory: PainEvent[];
   initialPainJoint?: JointRegion;
-  onSelectSwap: (replacement: ExerciseDefinition, reason: string) => void;
+  onSelectSwap: (replacement: ExerciseDefinition, reason: string, scope: SwapScope) => void;
   onClose: () => void;
 }
 
@@ -30,23 +32,57 @@ export function SwapDrawer({
   onClose,
 }: SwapDrawerProps) {
   const [focusJoint, setFocusJoint] = useState<JointRegion | undefined>(initialPainJoint);
+  const [scope, setScope] = useState<SwapScope>('session');
+  const [query, setQuery] = useState('');
 
   const flaggedJoints = (Object.keys(profile.joints) as JointRegion[]).filter(
     (j) => profile.joints[j].status !== 'healthy'
   );
 
-  const candidates = recommendJointFriendlySwaps(
-    currentExercise,
-    allExercises,
-    profile,
-    focusJoint,
-    8,
-    painHistory
+  const recommendedCandidates = useMemo(
+    () =>
+      recommendJointFriendlySwaps(
+        currentExercise,
+        allExercises,
+        profile,
+        focusJoint,
+        8,
+        painHistory
+      ),
+    [currentExercise, allExercises, profile, focusJoint, painHistory]
   );
+
+  const displayedCandidates = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return recommendedCandidates;
+
+    return allExercises
+      .filter(
+        (ex) =>
+          ex.id !== currentExercise.id &&
+          (ex.name.toLowerCase().includes(q) ||
+            MUSCLE_LABELS[ex.primaryMuscle].toLowerCase().includes(q) ||
+            EQUIPMENT_LABELS[ex.equipment].toLowerCase().includes(q))
+      )
+      .map((ex) => {
+        const safety = assessExerciseSafety(ex, profile, painHistory);
+        return {
+          exercise: ex,
+          safety,
+          score: ex.sfrScore * 10,
+          rationale:
+            ex.primaryMuscle === currentExercise.primaryMuscle
+              ? `Direct ${MUSCLE_LABELS[ex.primaryMuscle]} alternative (SFR ${ex.sfrScore}/10).`
+              : `Custom library swap (${MUSCLE_LABELS[ex.primaryMuscle]}, SFR ${ex.sfrScore}/10).`,
+        };
+      })
+      .sort((a, b) => b.exercise.sfrScore - a.exercise.sfrScore)
+      .slice(0, 20);
+  }, [query, recommendedCandidates, allExercises, currentExercise, profile, painHistory]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-xs sm:items-center">
-      <div className="flex max-h-[86vh] w-full max-w-[460px] flex-col rounded-t-3xl border border-[#1E2635] bg-[#141923] shadow-2xl sm:rounded-3xl">
+      <div className="flex max-h-[88vh] w-full max-w-[460px] flex-col rounded-t-3xl border border-[#1E2635] bg-[#141923] shadow-2xl sm:rounded-3xl">
         <div className="flex items-start justify-between border-b border-[#1E2635] px-5 py-4">
           <div className="pr-3">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
@@ -57,7 +93,7 @@ export function SwapDrawer({
               Replace {currentExercise.name}
             </h3>
             <p className="text-xs text-slate-400">
-              Ranked by joint safety, Stimulus-to-Fatigue Ratio, and your available gym gear.
+              Ranked by joint safety &amp; SFR — or search any exercise in your library.
             </p>
           </div>
           <button
@@ -70,57 +106,100 @@ export function SwapDrawer({
           </button>
         </div>
 
-        {(flaggedJoints.length > 0 || initialPainJoint) && (
-          <div className="border-b border-[#1E2635] px-5 py-2.5">
-            <div className="mb-1.5 text-[11px] font-medium text-slate-400">
-              Prioritize relieving joint:
-            </div>
-            <div className="flex flex-wrap gap-1.5">
+        {/* Swap Scope + Search */}
+        <div className="space-y-2.5 border-b border-[#1E2635] px-4 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-slate-400">Apply Swap To:</span>
+            <div className="flex rounded-xl border border-slate-800 bg-[#0B0E14] p-0.5 text-[11px] font-semibold">
               <button
                 type="button"
-                onClick={() => setFocusJoint(undefined)}
-                className={`rounded-full px-3 py-1 text-xs font-medium border ${
-                  !focusJoint
-                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                    : 'border-slate-700 bg-slate-800/70 text-slate-300'
+                onClick={() => setScope('session')}
+                className={`rounded-lg px-2.5 py-1 transition ${
+                  scope === 'session'
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'text-slate-400'
                 }`}
               >
-                All Joints
+                This Day Only
               </button>
-              {Array.from(
-                new Set([
-                  ...(initialPainJoint ? [initialPainJoint] : []),
-                  ...flaggedJoints,
-                ])
-              ).map((joint) => (
+              <button
+                type="button"
+                onClick={() => setScope('week')}
+                className={`rounded-lg px-2.5 py-1 transition ${
+                  scope === 'week'
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'text-slate-400'
+                }`}
+              >
+                Entire Active Week
+              </button>
+            </div>
+          </div>
+
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+            <input
+              type="text"
+              placeholder="Search all 84+ exercises or machines..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label="Search replacement exercise"
+              className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          {!query.trim() && (flaggedJoints.length > 0 || initialPainJoint) && (
+            <div>
+              <div className="mb-1 text-[11px] font-medium text-slate-400">
+                Prioritize relieving joint:
+              </div>
+              <div className="flex flex-wrap gap-1.5">
                 <button
-                  key={joint}
                   type="button"
-                  onClick={() => setFocusJoint(joint)}
-                  className={`rounded-full px-3 py-1 text-xs font-medium border ${
-                    focusJoint === joint
+                  onClick={() => setFocusJoint(undefined)}
+                  className={`rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                    !focusJoint
                       ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
                       : 'border-slate-700 bg-slate-800/70 text-slate-300'
                   }`}
                 >
-                  {JOINT_LABELS[joint]}
+                  All Joints
                 </button>
-              ))}
+                {Array.from(
+                  new Set([
+                    ...(initialPainJoint ? [initialPainJoint] : []),
+                    ...flaggedJoints,
+                  ])
+                ).map((joint) => (
+                  <button
+                    key={joint}
+                    type="button"
+                    onClick={() => setFocusJoint(joint)}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                      focusJoint === joint
+                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                        : 'border-slate-700 bg-slate-800/70 text-slate-300'
+                    }`}
+                  >
+                    {JOINT_LABELS[joint]}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
         <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
-          {candidates.length === 0 ? (
+          {displayedCandidates.length === 0 ? (
             <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-4 text-center text-sm text-slate-400">
-              No safe swaps matched your current equipment filter. Enable more equipment in Profile or add a custom machine in Exercise Library.
+              No matching exercises found. Try clearing your search or enabling more equipment in Profile.
             </div>
           ) : (
-            candidates.map((cand) => (
+            displayedCandidates.map((cand) => (
               <button
                 key={cand.exercise.id}
                 type="button"
-                onClick={() => onSelectSwap(cand.exercise, cand.rationale)}
+                onClick={() => onSelectSwap(cand.exercise, cand.rationale, scope)}
                 className="w-full rounded-2xl border border-[#1E2635] bg-[#0B0E14] p-3.5 text-left transition hover:border-emerald-500/45 active:scale-[0.99]"
               >
                 <div className="flex items-start justify-between gap-2">

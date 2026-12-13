@@ -48,6 +48,24 @@ export type ProgressionType = 'double' | 'weight' | 'rep' | 'none';
 
 export type SetTechnique = 'straight' | 'myo_rep' | 'lengthened_partial' | 'drop_set';
 
+export type ReadinessLevel = 'great' | 'normal' | 'low';
+
+export interface SessionReadiness {
+  sleep: ReadinessLevel;
+  energy: ReadinessLevel;
+  joints: ReadinessLevel;
+  /** 0 (lowest) to 6 (highest) */
+  score: number;
+}
+
+export interface BodyweightEntry {
+  id: string;
+  /** ISO date string YYYY-MM-DD */
+  date: string;
+  weight: number;
+  unit: WeightUnit;
+}
+
 export type AxialLoadLevel = 'none' | 'low' | 'moderate' | 'high';
 
 export type MusclePriority = 'grow' | 'maintain' | 'low';
@@ -96,6 +114,8 @@ export interface AthleteProfile {
   autoDownSetMode: boolean;
   includeWarmups: boolean;
   defaultRestSec: number;
+  /** Whether the rest timer plays an audible chime (default true; vibration stays active). */
+  restSoundEnabled?: boolean;
   deloadConfig: DeloadConfig;
   onboardingComplete: boolean;
 }
@@ -157,6 +177,8 @@ export interface SessionExercise {
   coachNote?: string;
   eccentricOverride?: string;
   setupNotes?: string;
+  /** Optional antagonist superset pair identifier (e.g. 'A', 'B') */
+  supersetGroup?: string;
 }
 
 export interface WorkoutSession {
@@ -168,6 +190,7 @@ export interface WorkoutSession {
   isDeload: boolean;
   isRecoverySession: boolean;
   stiffToday?: boolean;
+  readiness?: SessionReadiness;
   targetRir: number;
   status: 'planned' | 'in_progress' | 'completed';
   startedAt?: string;
@@ -207,6 +230,8 @@ export interface AppState {
   activeMesoId: string | null;
   painHistory: PainEvent[];
   exerciseNotes?: Record<string, string>;
+  bodyweightLog?: BodyweightEntry[];
+  savedTemplates?: MesoTemplate[];
 }
 
 export interface TemplateExerciseSlot {
@@ -215,6 +240,7 @@ export interface TemplateExerciseSlot {
   sets: number;
   progressionType: ProgressionType;
   repRange?: { min: number; max: number };
+  supersetGroup?: string;
 }
 
 export interface TemplateDay {

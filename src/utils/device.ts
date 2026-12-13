@@ -42,9 +42,9 @@ export async function releaseWakeLock(): Promise<void> {
 }
 
 /**
- * Triggers vibration + synthesized Web Audio double-chime when rest timer finishes.
+ * Triggers vibration + optional synthesized Web Audio double-chime when rest timer finishes.
  */
-export function triggerRestCompleteFeedback(): void {
+export function triggerRestCompleteFeedback(soundEnabled = true): void {
   try {
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
       navigator.vibrate([200, 100, 200]);
@@ -52,6 +52,8 @@ export function triggerRestCompleteFeedback(): void {
   } catch {
     // Ignore vibration denial
   }
+
+  if (!soundEnabled) return;
 
   try {
     const AudioCtx =
@@ -83,6 +85,36 @@ export function triggerRestCompleteFeedback(): void {
     }, 800);
   } catch {
     // Audio playback may be blocked if no prior gesture
+  }
+}
+
+/**
+ * Plays a gentle short tick for eccentric tempo pacer phase transitions.
+ */
+export function playTempoTick(highPitch = false): void {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(highPitch ? 780 : 440, now);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.08, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.1);
+    setTimeout(() => {
+      void ctx.close();
+    }, 200);
+  } catch {
+    // Ignore audio denial
   }
 }
 

@@ -7,8 +7,7 @@ import {
   User,
   WifiOff,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { MesoBuilderModal } from './components/MesoBuilderModal';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { RestTimerBar } from './components/RestTimerBar';
 import { BUILTIN_EXERCISES } from './data/exercises';
 import { MESO_TEMPLATES } from './data/templates';
@@ -17,11 +16,7 @@ import { assessExerciseSafety } from './engine/injuryAdvisor';
 import { advanceToNextWeek, createMesocycleFromTemplate } from './engine/mesoGenerator';
 import { convertWeight } from './engine/progression';
 import { getAgeAdjustedRepRange } from './engine/rirAndMeso';
-import { CoachScreen } from './screens/CoachScreen';
-import { LibraryScreen } from './screens/LibraryScreen';
-import { MesoScreen } from './screens/MesoScreen';
 import { OnboardingScreen } from './screens/OnboardingScreen';
-import { ProfileScreen } from './screens/ProfileScreen';
 import { WorkoutScreen } from './screens/WorkoutScreen';
 import {
   createInitialAppState,
@@ -31,6 +26,7 @@ import {
 import {
   AppState,
   AthleteProfile,
+  BodyweightEntry,
   ExerciseDefinition,
   Mesocycle,
   MesoTemplate,
@@ -49,7 +45,34 @@ import {
   useSwUpdateAvailable,
 } from './utils/device';
 
+// Lazy-load non-initial screens & builder to shrink cold-start JS bundle on Pixel 8 Pro
+const MesoScreen = lazy(() =>
+  import('./screens/MesoScreen').then((m) => ({ default: m.MesoScreen }))
+);
+const CoachScreen = lazy(() =>
+  import('./screens/CoachScreen').then((m) => ({ default: m.CoachScreen }))
+);
+const LibraryScreen = lazy(() =>
+  import('./screens/LibraryScreen').then((m) => ({ default: m.LibraryScreen }))
+);
+const ProfileScreen = lazy(() =>
+  import('./screens/ProfileScreen').then((m) => ({ default: m.ProfileScreen }))
+);
+const MesoBuilderModal = lazy(() =>
+  import('./components/MesoBuilderModal').then((m) => ({
+    default: m.MesoBuilderModal,
+  }))
+);
+
 type TabId = 'workout' | 'meso' | 'coach' | 'library' | 'profile';
+
+function TabLoadingFallback() {
+  return (
+    <div className="flex min-h-[50vh] items-center justify-center text-xs text-slate-400">
+      Loading view...
+    </div>
+  );
+}
 
 export function App() {
   const [appState, setAppState] = useState<AppState | null>(null);
@@ -67,7 +90,10 @@ export function App() {
   const [restEndTimeMs, setRestEndTimeMs] = useState<number | null>(null);
   const [pausedRemainingSec, setPausedRemainingSec] = useState<number | null>(null);
   const [restTotal, setRestTotal] = useState<number>(120);
+  const [restLabel, setRestLabel] = useState<string>('Rest Timer');
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
+
+  const restSoundEnabled = appState?.profile.restSoundEnabled !== false;
 
   // Load persisted state from IndexedDB / localStorage
   useEffect(() => {
@@ -89,7 +115,7 @@ export function App() {
       const now = Date.now();
       setNowTick(now);
       if (now >= restEndTimeMs) {
-        triggerRestCompleteFeedback();
+        triggerRestCompleteFeedback(restSoundEnabled);
         setRestEndTimeMs(null);
       }
     };
@@ -104,7 +130,7 @@ export function App() {
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [restEndTimeMs, pausedRemainingSec]);
+  }, [restEndTimeMs, pausedRemainingSec, restSoundEnabled]);
 
   const restRemaining: number | null =
     pausedRemainingSec !== null
@@ -115,10 +141,11 @@ export function App() {
 
   const restPaused = pausedRemainingSec !== null;
 
-  const startRestTimer = (seconds: number) => {
+  const startRestTimer = (seconds: number, label = 'Rest Timer') => {
     const safeSec = Math.max(10, Math.round(seconds));
     const now = Date.now();
     setRestTotal(safeSec);
+    setRestLabel(label);
     setPausedRemainingSec(null);
     setNowTick(now);
     setRestEndTimeMs(now + safeSec * 1000);
@@ -183,6 +210,20 @@ export function App() {
       const ok = await requestWakeLock();
       setWakeLockEnabled(ok || !wakeLockEnabled);
     }
+  };
+
+  const handleToggleRestSound = () => {
+    setAppState((prev) =>
+      prev
+        ? {
+            ...prev,
+            profile: {
+              ...prev.profile,
+              restSoundEnabled: prev.profile.restSoundEnabled === false,
+            },
+          }
+        : prev
+    );
   };
 
   const handleCompleteOnboarding = (
@@ -295,6 +336,32 @@ export function App() {
     setActiveTab('workout');
   };
 
+  const handleImportSharedTemplate = (template: MesoTemplate) => {
+    const newMeso = createMesocycleFromTemplate(
+      template,
+      {
+        name: template.name,
+        totalWeeks: template.recommendedWeeks,
+        musclePriorities: template.defaultPriorities,
+      },
+      allExercises,
+      appState.profile,
+      appState.painHistory
+    );
+    setAppState((prev) =>
+      prev
+        ? {
+            ...prev,
+            savedTemplates: [template, ...(prev.savedTemplates ?? [])],
+            mesocycles: [newMeso, ...prev.mesocycles],
+            activeMesoId: newMeso.id,
+          }
+        : prev
+    );
+    setSelectedWorkoutSessionId(null);
+    setActiveTab('workout');
+  };
+
   const handleDeleteMesocycle = (mesoId: string) => {
     setAppState((prev) => {
       if (!prev) return prev;
@@ -381,6 +448,38 @@ export function App() {
         mesocycles: updatedMesos,
       };
     });
+  };
+
+  const handleLogBodyweight = (weight: number, date?: string) => {
+    const isoDate = date ?? new Date().toISOString().slice(0, 10);
+    setAppState((prev) => {
+      if (!prev) return prev;
+      const existing = prev.bodyweightLog ?? [];
+      const entry: BodyweightEntry = {
+        id: `bw-${Date.now()}`,
+        date: isoDate,
+        weight: Number(weight.toFixed(1)),
+        unit: prev.profile.unit,
+      };
+      // Replace any entry from the exact same date to keep daily log clean
+      const filtered = existing.filter((e) => e.date !== isoDate);
+      return {
+        ...prev,
+        profile: { ...prev.profile, bodyweight: entry.weight },
+        bodyweightLog: [...filtered, entry],
+      };
+    });
+  };
+
+  const handleDeleteBodyweightEntry = (entryId: string) => {
+    setAppState((prev) =>
+      prev
+        ? {
+            ...prev,
+            bodyweightLog: (prev.bodyweightLog ?? []).filter((e) => e.id !== entryId),
+          }
+        : prev
+    );
   };
 
   const handleUpdateExerciseNote = (exerciseId: string, note: string) => {
@@ -560,6 +659,7 @@ export function App() {
           )}
         </div>
       )}
+
       {activeTab === 'workout' && (
         <WorkoutScreen
           meso={activeMeso}
@@ -571,8 +671,10 @@ export function App() {
           selectedSessionId={selectedWorkoutSessionId}
           onSelectSessionId={setSelectedWorkoutSessionId}
           wakeLockEnabled={wakeLockEnabled}
+          soundEnabled={restSoundEnabled}
           onToggleWakeLock={() => void handleToggleWakeLock()}
           onUpdateSession={handleUpdateSession}
+          onApplyGlobalSwap={handleApplyGlobalSwap}
           onUpdateExerciseNote={handleUpdateExerciseNote}
           onRecordPainEvent={(ev: PainEvent) =>
             setAppState((prev) =>
@@ -585,100 +687,128 @@ export function App() {
         />
       )}
 
-      {activeTab === 'meso' && (
-        <MesoScreen
-          meso={activeMeso}
-          allMesocycles={appState.mesocycles}
-          profile={appState.profile}
-          allExercises={allExercises}
-          onAdvanceWeek={handleAdvanceWeek}
-          onStartNextMeso={handleStartNextMeso}
-          onOpenMesoBuilder={() => setShowMesoBuilder(true)}
-          onSelectMeso={(id) => {
-            setAppState((prev) => (prev ? { ...prev, activeMesoId: id } : prev));
-            setSelectedWorkoutSessionId(null);
-          }}
-          onDeleteMeso={handleDeleteMesocycle}
-          onJumpToWorkout={(sessionId) => {
-            if (sessionId) setSelectedWorkoutSessionId(sessionId);
-            setActiveTab('workout');
-          }}
-        />
-      )}
+      <Suspense fallback={<TabLoadingFallback />}>
+        {activeTab === 'meso' && (
+          <MesoScreen
+            meso={activeMeso}
+            allMesocycles={appState.mesocycles}
+            profile={appState.profile}
+            allExercises={allExercises}
+            onAdvanceWeek={handleAdvanceWeek}
+            onStartNextMeso={handleStartNextMeso}
+            onOpenMesoBuilder={() => setShowMesoBuilder(true)}
+            onImportSharedTemplate={handleImportSharedTemplate}
+            onSelectMeso={(id) => {
+              setAppState((prev) => (prev ? { ...prev, activeMesoId: id } : prev));
+              setSelectedWorkoutSessionId(null);
+            }}
+            onDeleteMeso={handleDeleteMesocycle}
+            onJumpToWorkout={(sessionId) => {
+              if (sessionId) setSelectedWorkoutSessionId(sessionId);
+              setActiveTab('workout');
+            }}
+          />
+        )}
 
-      {activeTab === 'coach' && (
-        <CoachScreen
-          meso={activeMeso}
-          allMesocycles={appState.mesocycles}
-          profile={appState.profile}
-          allExercises={allExercises}
-          painHistory={appState.painHistory}
-          onUpdateProfile={handleUpdateProfile}
-          onApplyGlobalSwap={handleApplyGlobalSwap}
-          onTriggerEarlyDeload={() => {
-            handleAdvanceWeek(true);
-            setActiveTab('workout');
-          }}
-          onRemovePainEvent={(painId) =>
-            setAppState((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    painHistory: prev.painHistory.filter((p) => p.id !== painId),
-                  }
-                : prev
-            )
-          }
-        />
-      )}
+        {activeTab === 'coach' && (
+          <CoachScreen
+            meso={activeMeso}
+            allMesocycles={appState.mesocycles}
+            profile={appState.profile}
+            allExercises={allExercises}
+            painHistory={appState.painHistory}
+            bodyweightLog={appState.bodyweightLog ?? []}
+            onLogBodyweight={handleLogBodyweight}
+            onDeleteBodyweightEntry={handleDeleteBodyweightEntry}
+            onUpdateProfile={handleUpdateProfile}
+            onApplyGlobalSwap={handleApplyGlobalSwap}
+            onTriggerEarlyDeload={() => {
+              handleAdvanceWeek(true);
+              setActiveTab('workout');
+            }}
+            onRemovePainEvent={(painId) =>
+              setAppState((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      painHistory: prev.painHistory.filter((p) => p.id !== painId),
+                    }
+                  : prev
+              )
+            }
+          />
+        )}
 
-      {activeTab === 'library' && (
-        <LibraryScreen
-          allExercises={allExercises}
-          allMesocycles={appState.mesocycles}
-          hasActiveMeso={activeMeso !== null}
-          profile={appState.profile}
-          painHistory={appState.painHistory}
-          exerciseNotes={appState.exerciseNotes ?? {}}
-          onUpdateExerciseNote={handleUpdateExerciseNote}
-          onAddCustomExercise={(ex) =>
-            setAppState((prev) =>
-              prev
-                ? { ...prev, customExercises: [...prev.customExercises, ex] }
-                : prev
-            )
-          }
-          onDeleteCustomExercise={(id) =>
-            setAppState((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    customExercises: prev.customExercises.filter((e) => e.id !== id),
-                  }
-                : prev
-            )
-          }
-          onAddToWorkout={handleAddExerciseToActiveWorkout}
-        />
-      )}
+        {activeTab === 'library' && (
+          <LibraryScreen
+            allExercises={allExercises}
+            allMesocycles={appState.mesocycles}
+            hasActiveMeso={activeMeso !== null}
+            profile={appState.profile}
+            painHistory={appState.painHistory}
+            exerciseNotes={appState.exerciseNotes ?? {}}
+            onUpdateExerciseNote={handleUpdateExerciseNote}
+            onAddCustomExercise={(ex) =>
+              setAppState((prev) =>
+                prev
+                  ? { ...prev, customExercises: [...prev.customExercises, ex] }
+                  : prev
+              )
+            }
+            onUpdateCustomExercise={(ex) =>
+              setAppState((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      customExercises: prev.customExercises.map((item) =>
+                        item.id === ex.id ? ex : item
+                      ),
+                    }
+                  : prev
+              )
+            }
+            onDeleteCustomExercise={(id) =>
+              setAppState((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      customExercises: prev.customExercises.filter((e) => e.id !== id),
+                    }
+                  : prev
+              )
+            }
+            onAddToWorkout={handleAddExerciseToActiveWorkout}
+          />
+        )}
 
-      {activeTab === 'profile' && (
-        <ProfileScreen
-          appState={appState}
-          allExercises={allExercises}
-          onUpdateProfile={handleUpdateProfile}
-          onImportState={(imported) => {
-            setAppState(imported);
-            setSelectedWorkoutSessionId(null);
-          }}
-          onResetAll={() => {
-            void releaseWakeLock();
-            skipRestTimer();
-            setSelectedWorkoutSessionId(null);
-            setAppState(createInitialAppState());
-          }}
-        />
-      )}
+        {activeTab === 'profile' && (
+          <ProfileScreen
+            appState={appState}
+            allExercises={allExercises}
+            onUpdateProfile={handleUpdateProfile}
+            onImportState={(imported) => {
+              setAppState(imported);
+              setSelectedWorkoutSessionId(null);
+            }}
+            onResetAll={() => {
+              void releaseWakeLock();
+              skipRestTimer();
+              setSelectedWorkoutSessionId(null);
+              setAppState(createInitialAppState());
+            }}
+          />
+        )}
+
+        {showMesoBuilder && (
+          <MesoBuilderModal
+            allExercises={allExercises}
+            profile={appState.profile}
+            painHistory={appState.painHistory}
+            onCreate={handleCreateMeso}
+            onClose={() => setShowMesoBuilder(false)}
+          />
+        )}
+      </Suspense>
 
       {/* Sticky Rest Timer */}
       {restRemaining !== null && (
@@ -686,6 +816,9 @@ export function App() {
           remainingSec={restRemaining}
           totalSec={restTotal}
           paused={restPaused}
+          label={restLabel}
+          soundEnabled={restSoundEnabled}
+          onToggleSound={handleToggleRestSound}
           onAdjust={adjustRestTimer}
           onTogglePause={togglePauseRestTimer}
           onSkip={skipRestTimer}
@@ -716,16 +849,6 @@ export function App() {
           })}
         </div>
       </nav>
-
-      {showMesoBuilder && (
-        <MesoBuilderModal
-          allExercises={allExercises}
-          profile={appState.profile}
-          painHistory={appState.painHistory}
-          onCreate={handleCreateMeso}
-          onClose={() => setShowMesoBuilder(false)}
-        />
-      )}
     </div>
   );
 }

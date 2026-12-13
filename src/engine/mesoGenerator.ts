@@ -116,6 +116,7 @@ export function createMesocycleFromTemplate(
         sets,
         swappedFromId,
         swapReason,
+        supersetGroup: slot.supersetGroup,
         eccentricOverride: chosenSafety.level !== 'safe' ? chosenSafety.tempoCue : undefined,
         coachNote:
           swapReason ??

@@ -1,18 +1,29 @@
 import {
   ArrowRight,
   Calendar,
+  Check,
   CheckCircle2,
+  Copy,
   FastForward,
   Layers,
+  Link2,
   Plus,
   RefreshCw,
+  Share2,
   Trash2,
+  Upload,
+  X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { MUSCLE_LABELS } from '../data/constants';
-import { MESO_TEMPLATES } from '../data/templates';
 import { getWeekTargetRir, isDeloadWeek } from '../engine/rirAndMeso';
-import { AthleteProfile, ExerciseDefinition, Mesocycle } from '../types/models';
+import { exportMesoToShareCode, parseTemplateFromShareCode } from '../storage/db';
+import {
+  AthleteProfile,
+  ExerciseDefinition,
+  Mesocycle,
+  MesoTemplate,
+} from '../types/models';
 
 interface MesoScreenProps {
   meso: Mesocycle | null;
@@ -22,6 +33,7 @@ interface MesoScreenProps {
   onAdvanceWeek: (forceDeload?: boolean) => void;
   onStartNextMeso: (completedMeso: Mesocycle) => void;
   onOpenMesoBuilder: () => void;
+  onImportSharedTemplate: (template: MesoTemplate) => void;
   onSelectMeso: (mesoId: string) => void;
   onDeleteMeso: (mesoId: string) => void;
   onJumpToWorkout: (sessionId?: string) => void;
@@ -35,12 +47,18 @@ export function MesoScreen({
   onAdvanceWeek,
   onStartNextMeso,
   onOpenMesoBuilder,
+  onImportSharedTemplate,
   onSelectMeso,
   onDeleteMeso,
   onJumpToWorkout,
 }: MesoScreenProps) {
   const [viewingWeek, setViewingWeek] = useState<number>(meso?.currentWeek ?? 1);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [showShareModal, setShowShareModal] = useState<boolean>(false);
+  const [copiedCode, setCopiedCode] = useState<boolean>(false);
+  const [showImportModal, setShowImportModal] = useState<boolean>(false);
+  const [importCode, setImportCode] = useState<string>('');
+  const [importError, setImportError] = useState<string | null>(null);
 
   useEffect(() => {
     if (meso) {
@@ -48,25 +66,125 @@ export function MesoScreen({
     }
   }, [meso?.id, meso?.currentWeek]);
 
-  const byId = new Map(allExercises.map((e) => [e.id, e]));
+  const byId = useMemo(
+    () => new Map(allExercises.map((e) => [e.id, e])),
+    [allExercises]
+  );
+
+  const shareCode = useMemo(() => {
+    if (!meso || !showShareModal) return '';
+    return exportMesoToShareCode(meso);
+  }, [meso, showShareModal]);
+
+  const parsedImportPreview = useMemo(() => {
+    if (!importCode.trim()) return null;
+    try {
+      return parseTemplateFromShareCode(importCode);
+    } catch {
+      return null;
+    }
+  }, [importCode]);
+
+  const handleCopyShareCode = async () => {
+    if (!shareCode) return;
+    try {
+      await navigator.clipboard.writeText(shareCode);
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      setCopiedCode(false);
+    }
+  };
+
+  const handleNativeShare = async () => {
+    if (!shareCode || !meso || !('share' in navigator)) return;
+    try {
+      await navigator.share({
+        title: `MesoWise Split: ${meso.name}`,
+        text: `Import my MesoWise hypertrophy split (open Meso tab → Import Split):\n\n${shareCode}`,
+      });
+    } catch {
+      // User cancelled share sheet
+    }
+  };
+
+  const handleConfirmImport = () => {
+    try {
+      const tpl = parseTemplateFromShareCode(importCode);
+      setImportError(null);
+      setImportCode('');
+      setShowImportModal(false);
+      onImportSharedTemplate(tpl);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Invalid split code.');
+    }
+  };
 
   if (!meso) {
     return (
-      <div className="space-y-4 pb-24">
+      <div className="space-y-4 pb-40">
         <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-6 text-center">
           <Layers className="mx-auto h-10 w-10 text-emerald-400" />
           <h2 className="mt-3 text-lg font-bold text-white">Build Your First Mesocycle</h2>
           <p className="mt-1 text-xs text-slate-400">
             Structure 4–8 weeks of progressive overload ending in an automated deload.
           </p>
-          <button
-            type="button"
-            onClick={onOpenMesoBuilder}
-            className="mt-4 h-11 rounded-xl bg-emerald-500 px-5 text-sm font-bold text-slate-950"
-          >
-            Open Meso Builder
-          </button>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenMesoBuilder}
+              className="h-11 rounded-xl bg-emerald-500 px-5 text-sm font-bold text-slate-950"
+            >
+              Open Meso Builder
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowImportModal(true)}
+              className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-slate-700 bg-[#0B0E14] px-4 text-xs font-bold text-slate-200"
+            >
+              <Upload className="h-4 w-4 text-emerald-400" />
+              Import Shared Split
+            </button>
+          </div>
         </div>
+
+        {showImportModal && (
+          <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center">
+            <div className="w-full max-w-[460px] rounded-t-3xl border border-[#1E2635] bg-[#141923] p-5 shadow-2xl sm:rounded-3xl">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-white">Import Shared Split</h3>
+                <button
+                  type="button"
+                  onClick={() => setShowImportModal(false)}
+                  aria-label="Close import modal"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-slate-300"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <textarea
+                rows={4}
+                value={importCode}
+                onChange={(e) => {
+                  setImportCode(e.target.value);
+                  setImportError(null);
+                }}
+                placeholder="Paste MESOWISE_SPLIT:... code here"
+                className="mt-3 w-full rounded-xl border border-slate-700 bg-[#0B0E14] p-3 text-xs text-white focus:border-emerald-500 focus:outline-none"
+              />
+              {importError && (
+                <p className="mt-1.5 text-xs text-rose-400">{importError}</p>
+              )}
+              <button
+                type="button"
+                onClick={handleConfirmImport}
+                className="mt-3 h-11 w-full rounded-xl bg-emerald-500 text-xs font-bold text-slate-950"
+              >
+                Import &amp; Launch Split
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -87,31 +205,57 @@ export function MesoScreen({
   const canLaunchNextMeso =
     isFinalWeek && currentSessions.every((s) => s.status === 'completed');
 
-  const tpl =
-    MESO_TEMPLATES.find((t) => t.id === meso.templateId) ?? MESO_TEMPLATES[0];
+  const actualDaysPerWeek = currentSessions.length;
 
   return (
     <div className="space-y-4 pb-40">
       {/* Meso Header */}
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4">
         <div className="flex items-start justify-between gap-2">
-          <div>
+          <div className="min-w-0">
             <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
               Active Mesocycle
             </div>
             <h1 className="mt-0.5 text-lg font-bold text-white">{meso.name}</h1>
-            <p className="text-xs text-slate-400">
-              {tpl.daysPerWeek} days/wk • Week {meso.currentWeek} of {meso.totalWeeks}
+            <p className="text-xs text-slate-400 tabular-nums">
+              {actualDaysPerWeek} {actualDaysPerWeek === 1 ? 'day' : 'days'}/wk • Week{' '}
+              {meso.currentWeek} of {meso.totalWeeks}
             </p>
           </div>
 
           <button
             type="button"
             onClick={onOpenMesoBuilder}
-            className="flex h-10 items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 text-xs font-bold text-emerald-300"
+            className="flex h-10 shrink-0 items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 text-xs font-bold text-emerald-300"
           >
             <Plus className="h-4 w-4" />
             New Meso
+          </button>
+        </div>
+
+        {/* Share / Import Split Bar */}
+        <div className="mt-3 flex gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setCopiedCode(false);
+              setShowShareModal(true);
+            }}
+            className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-[#0B0E14] text-xs font-semibold text-slate-200 hover:border-emerald-500/40"
+          >
+            <Share2 className="h-3.5 w-3.5 text-emerald-400" />
+            Share Split
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setImportError(null);
+              setShowImportModal(true);
+            }}
+            className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-[#0B0E14] text-xs font-semibold text-slate-200 hover:border-sky-500/40"
+          >
+            <Upload className="h-3.5 w-3.5 text-sky-400" />
+            Import Split
           </button>
         </div>
 
@@ -268,9 +412,17 @@ export function MesoScreen({
                       key={ex.id}
                       className="flex items-center justify-between gap-2 rounded-lg border border-slate-800/80 bg-[#0B0E14] px-2.5 py-1.5 text-[11px]"
                     >
-                      <span className="truncate font-medium text-slate-200">
-                        {def?.name ?? ex.exerciseId}
-                      </span>
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        {ex.supersetGroup && (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-violet-500/20 px-1.5 py-0.5 text-[9px] font-bold text-violet-200">
+                            <Link2 className="h-2.5 w-2.5" />
+                            {ex.supersetGroup}
+                          </span>
+                        )}
+                        <span className="truncate font-medium text-slate-200">
+                          {def?.name ?? ex.exerciseId}
+                        </span>
+                      </div>
                       <span className="shrink-0 text-slate-400 tabular-nums">{logSummary}</span>
                     </div>
                   );
@@ -354,6 +506,127 @@ export function MesoScreen({
                 </button>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Share Split Modal */}
+      {showShareModal && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center">
+          <div className="w-full max-w-[460px] rounded-t-3xl border border-[#1E2635] bg-[#141923] p-5 shadow-2xl sm:rounded-3xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                  Privacy-Safe Template Export
+                </div>
+                <h3 className="mt-0.5 text-base font-bold text-white">Share Your Split</h3>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Shares days, exercises, sets &amp; supersets only — zero weights, injuries, or personal logs.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowShareModal(false)}
+                aria-label="Close share modal"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-slate-300"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <textarea
+              readOnly
+              rows={4}
+              value={shareCode}
+              aria-label="Shareable split code"
+              className="mt-3 w-full rounded-xl border border-slate-700 bg-[#0B0E14] p-3 font-mono text-[11px] text-emerald-300 focus:outline-none"
+            />
+
+            <div className="mt-3 flex gap-2">
+              <button
+                type="button"
+                onClick={() => void handleCopyShareCode()}
+                className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 text-xs font-bold text-slate-950"
+              >
+                {copiedCode ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                {copiedCode ? 'Copied to Clipboard!' : 'Copy Split Code'}
+              </button>
+              {typeof navigator !== 'undefined' && 'share' in navigator && (
+                <button
+                  type="button"
+                  onClick={() => void handleNativeShare()}
+                  className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-[#0B0E14] px-4 text-xs font-bold text-white"
+                >
+                  <Share2 className="h-4 w-4 text-emerald-400" />
+                  Send
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Import Split Modal */}
+      {showImportModal && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center">
+          <div className="w-full max-w-[460px] rounded-t-3xl border border-[#1E2635] bg-[#141923] p-5 shadow-2xl sm:rounded-3xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider text-sky-400">
+                  Import Friend&apos;s Template
+                </div>
+                <h3 className="mt-0.5 text-base font-bold text-white">Import Shared Split</h3>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  MesoWise automatically adapts imported exercises to your joint injuries &amp; gym gear.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                aria-label="Close import modal"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-slate-300"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <textarea
+              rows={4}
+              value={importCode}
+              onChange={(e) => {
+                setImportCode(e.target.value);
+                setImportError(null);
+              }}
+              placeholder="Paste MESOWISE_SPLIT:... code here"
+              aria-label="Paste shared split code"
+              className="mt-3 w-full rounded-xl border border-slate-700 bg-[#0B0E14] p-3 font-mono text-[11px] text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+            />
+
+            {parsedImportPreview && (
+              <div className="mt-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3 text-xs">
+                <div className="font-bold text-emerald-300">
+                  Ready to Import: {parsedImportPreview.name}
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-300 tabular-nums">
+                  {parsedImportPreview.days.length} days/wk •{' '}
+                  {parsedImportPreview.days.reduce((s, d) => s + d.slots.length, 0)} exercises •{' '}
+                  {parsedImportPreview.recommendedWeeks} weeks
+                </div>
+              </div>
+            )}
+
+            {importError && (
+              <p className="mt-2 text-xs font-medium text-rose-400">{importError}</p>
+            )}
+
+            <button
+              type="button"
+              onClick={handleConfirmImport}
+              className="mt-4 flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500 text-xs font-bold text-slate-950"
+            >
+              <Upload className="h-4 w-4" />
+              Launch Joint-Adapted Mesocycle
+            </button>
           </div>
         </div>
       )}

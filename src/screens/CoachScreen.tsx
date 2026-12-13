@@ -4,9 +4,11 @@ import {
   ArrowRightLeft,
   Award,
   BookOpen,
+  CalendarDays,
   ChevronDown,
   ChevronUp,
   Gauge,
+  Plus,
   Scale,
   ShieldCheck,
   Sparkles,
@@ -18,12 +20,14 @@ import { useMemo, useState } from 'react';
 import { SimpleBarChart, SimpleLineChart } from '../components/SimpleCharts';
 import { JOINT_LABELS, JOINT_STATUS_LABELS, MUSCLE_LABELS } from '../data/constants';
 import {
+  analyzeBodyweightTrend,
   analyzeStructuralBalance,
   calculateMastersNutritionTargets,
   calculateStimulusQuality,
   calculateWeeklyEffectiveVolume,
   getExerciseHistory,
   getJointGraduationCandidates,
+  getTrainingConsistencyCalendar,
   getWeeklyMesoTrend,
 } from '../engine/analytics';
 import { shouldSuggestDeloadOrRecovery } from '../engine/feedback';
@@ -31,6 +35,7 @@ import { assessExerciseSafety, recommendJointFriendlySwaps } from '../engine/inj
 import { getMaxSessionSetsPerMuscle } from '../engine/landmarks';
 import {
   AthleteProfile,
+  BodyweightEntry,
   ExerciseDefinition,
   JointRegion,
   Mesocycle,
@@ -44,6 +49,9 @@ interface CoachScreenProps {
   profile: AthleteProfile;
   allExercises: ExerciseDefinition[];
   painHistory: PainEvent[];
+  bodyweightLog: BodyweightEntry[];
+  onLogBodyweight: (weight: number, date?: string) => void;
+  onDeleteBodyweightEntry: (entryId: string) => void;
   onUpdateProfile: (profile: AthleteProfile) => void;
   onApplyGlobalSwap: (oldExerciseId: string, replacement: ExerciseDefinition, reason: string) => void;
   onTriggerEarlyDeload: () => void;
@@ -108,6 +116,9 @@ export function CoachScreen({
   profile,
   allExercises,
   painHistory,
+  bodyweightLog,
+  onLogBodyweight,
+  onDeleteBodyweightEntry,
   onUpdateProfile,
   onApplyGlobalSwap,
   onTriggerEarlyDeload,
@@ -150,6 +161,9 @@ export function CoachScreen({
   const [selectedChartExId, setSelectedChartExId] = useState<string>('');
   const [volumeMode, setVolumeMode] = useState<'effective' | 'direct'>('effective');
   const [openPlaybookId, setOpenPlaybookId] = useState<string | null>(null);
+  const [weighInInput, setWeighInInput] = useState<string>(
+    String(profile.bodyweight ?? (profile.unit === 'lb' ? 185 : 84))
+  );
   const activeChartExId =
     selectedChartExId && trackedExercises.some((e) => e.id === selectedChartExId)
       ? selectedChartExId
@@ -179,6 +193,16 @@ export function CoachScreen({
     const bw = profile.bodyweight ?? (profile.unit === 'lb' ? 185 : 84);
     return calculateMastersNutritionTargets(bw, profile.unit, profile.ageTier);
   }, [profile.bodyweight, profile.unit, profile.ageTier]);
+
+  const bwTrend = useMemo(
+    () => analyzeBodyweightTrend(bodyweightLog, profile.unit),
+    [bodyweightLog, profile.unit]
+  );
+
+  const consistency = useMemo(
+    () => getTrainingConsistencyCalendar(allMesocycles, 8),
+    [allMesocycles]
+  );
 
   // Weekly volume per trained muscle (Direct + 0.5× Fractional Synergists)
   const effectiveVolumeRows = useMemo(
@@ -309,6 +333,83 @@ export function CoachScreen({
             <div className="mt-0.5 text-lg font-bold text-white tabular-nums">
               {painHistory.length}
             </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 8-Week Training Consistency Calendar & Streaks */}
+      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <CalendarDays className="h-4 w-4 text-emerald-400" />
+            8-Week Consistency Calendar
+          </div>
+          <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300 tabular-nums">
+            {consistency.activeWeeksStreak}w streak
+          </span>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2">
+            <div className="text-[10px] text-slate-400">Total Workouts</div>
+            <div className="mt-0.5 text-sm font-bold text-white tabular-nums">
+              {consistency.totalWorkouts}
+            </div>
+          </div>
+          <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2">
+            <div className="text-[10px] text-slate-400">Last 30 Days</div>
+            <div className="mt-0.5 text-sm font-bold text-emerald-300 tabular-nums">
+              {consistency.workoutsLast30Days}
+            </div>
+          </div>
+          <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2">
+            <div className="text-[10px] text-slate-400">Active Streak</div>
+            <div className="mt-0.5 text-sm font-bold text-sky-300 tabular-nums">
+              {consistency.activeWeeksStreak} wk{consistency.activeWeeksStreak === 1 ? '' : 's'}
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-14 gap-1 rounded-2xl border border-slate-800 bg-[#0B0E14] p-2.5">
+          {consistency.days.map((day) => {
+            const cellTone =
+              day.status === 'pr'
+                ? 'bg-emerald-400 ring-1 ring-amber-400'
+                : day.status === 'completed'
+                  ? 'bg-emerald-500/80'
+                  : day.status === 'deload'
+                    ? 'bg-sky-500/75'
+                    : 'bg-slate-800/80';
+            return (
+              <div
+                key={day.date}
+                title={`${day.date}: ${
+                  day.status === 'empty'
+                    ? 'Rest'
+                    : day.status === 'pr'
+                      ? 'Workout + PR!'
+                      : day.status === 'deload'
+                        ? 'Deload / Recovery'
+                        : 'Completed Workout'
+                }`}
+                className={`aspect-square w-full rounded-[4px] ${cellTone}`}
+              />
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+          <span>Oldest (8w ago) → Today</span>
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2.5 w-2.5 rounded-[3px] bg-emerald-500/80" /> Workout
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2.5 w-2.5 rounded-[3px] bg-emerald-400 ring-1 ring-amber-400" /> PR
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2.5 w-2.5 rounded-[3px] bg-sky-500/75" /> Deload
+            </span>
           </div>
         </div>
       </div>
@@ -598,6 +699,84 @@ export function CoachScreen({
             </li>
           </ul>
         </div>
+      </div>
+
+      {/* Bodyweight Trend & Lean Bulk / Cut Pacing */}
+      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <Scale className="h-4 w-4 text-emerald-400" />
+            Bodyweight &amp; Lean Gain Tracker
+          </div>
+          {bwTrend.sevenDayAvg !== null && (
+            <span className="shrink-0 whitespace-nowrap rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300 tabular-nums">
+              7d avg: {bwTrend.sevenDayAvg} {profile.unit}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <input
+            type="number"
+            inputMode="decimal"
+            step="0.1"
+            value={weighInInput}
+            onChange={(e) => setWeighInInput(e.target.value)}
+            aria-label={`Log today's bodyweight in ${profile.unit}`}
+            placeholder={`Weight (${profile.unit})`}
+            className="h-10 flex-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-sm font-bold text-white tabular-nums focus:border-emerald-500 focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              const v = Number(weighInInput);
+              if (Number.isFinite(v) && v > 0) {
+                onLogBodyweight(v);
+              }
+            }}
+            className="flex h-10 shrink-0 items-center gap-1 rounded-xl bg-emerald-500 px-3.5 text-xs font-bold text-slate-950"
+          >
+            <Plus className="h-4 w-4" />
+            Log Weigh-In
+          </button>
+        </div>
+
+        <p
+          className={`rounded-xl border px-3 py-2 text-[11px] font-medium ${
+            bwTrend.paceStatus === 'lean_bulk' || bwTrend.paceStatus === 'optimal_cut'
+              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+              : bwTrend.paceStatus === 'fast_gain' || bwTrend.paceStatus === 'rapid_cut'
+                ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                : 'border-slate-800 bg-[#0B0E14] text-slate-300'
+          }`}
+        >
+          {bwTrend.paceLabel}
+        </p>
+
+        {bwTrend.points.length >= 2 && (
+          <SimpleLineChart points={bwTrend.points} unit={profile.unit} />
+        )}
+
+        {bodyweightLog.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {bodyweightLog.slice(-4).reverse().map((entry) => (
+              <span
+                key={entry.id}
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-[#0B0E14] px-2.5 py-1 text-[11px] text-slate-300 tabular-nums"
+              >
+                {entry.date.slice(5)}: <strong>{entry.weight}</strong> {entry.unit}
+                <button
+                  type="button"
+                  onClick={() => onDeleteBodyweightEntry(entry.id)}
+                  aria-label={`Remove weigh-in from ${entry.date}`}
+                  className="text-slate-500 hover:text-rose-400"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Interactive Masters Protein & Recovery Calculator */}

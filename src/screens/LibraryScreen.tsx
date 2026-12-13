@@ -1,5 +1,6 @@
 import {
   ChevronRight,
+  Pencil,
   Plus,
   Search,
   ShieldCheck,
@@ -22,6 +23,7 @@ import { getExercisePRs } from '../engine/analytics';
 import { assessExerciseSafety } from '../engine/injuryAdvisor';
 import {
   AthleteProfile,
+  AxialLoadLevel,
   EquipmentType,
   ExerciseDefinition,
   JointRegion,
@@ -39,9 +41,12 @@ interface LibraryScreenProps {
   exerciseNotes: Record<string, string>;
   onUpdateExerciseNote: (exerciseId: string, note: string) => void;
   onAddCustomExercise: (exercise: ExerciseDefinition) => void;
+  onUpdateCustomExercise: (exercise: ExerciseDefinition) => void;
   onDeleteCustomExercise: (exerciseId: string) => void;
   onAddToWorkout: (exercise: ExerciseDefinition) => void;
 }
+
+const AXIAL_OPTS: AxialLoadLevel[] = ['none', 'low', 'moderate', 'high'];
 
 export function LibraryScreen({
   allExercises,
@@ -52,6 +57,7 @@ export function LibraryScreen({
   exerciseNotes,
   onUpdateExerciseNote,
   onAddCustomExercise,
+  onUpdateCustomExercise,
   onDeleteCustomExercise,
   onAddToWorkout,
 }: LibraryScreenProps) {
@@ -59,18 +65,78 @@ export function LibraryScreen({
   const [muscleFilter, setMuscleFilter] = useState<MuscleGroup | 'all'>('all');
   const [equipFilter, setEquipFilter] = useState<EquipmentType | 'all'>('all');
   const [safeOnly, setSafeOnly] = useState(false);
-  const [showAddModal, setShowAddModal] = useState(false);
+  const [showCustomModal, setShowCustomModal] = useState(false);
+  const [editingCustomId, setEditingCustomId] = useState<string | null>(null);
   const [detailEx, setDetailEx] = useState<ExerciseDefinition | null>(null);
 
-  // Custom exercise form state
+  // Custom exercise form state (Create + Edit)
   const [customName, setCustomName] = useState('');
   const [customMuscle, setCustomMuscle] = useState<MuscleGroup>('chest');
+  const [customSecondaries, setCustomSecondaries] = useState<MuscleGroup[]>([]);
   const [customEquip, setCustomEquip] = useState<EquipmentType>('machine');
+  const [customAxial, setCustomAxial] = useState<AxialLoadLevel>('none');
   const [customMinReps, setCustomMinReps] = useState(10);
   const [customMaxReps, setCustomMaxReps] = useState(15);
+  const [customIncrementLb, setCustomIncrementLb] = useState(5);
   const [customUnilateral, setCustomUnilateral] = useState(false);
   const [customCue, setCustomCue] = useState('3s controlled eccentric, smooth contraction');
-  const [customStressJoint, setCustomStressJoint] = useState<JointRegion | 'none'>('none');
+  const [customFormNotes, setCustomFormNotes] = useState('');
+  const [customJointStress, setCustomJointStress] = useState<
+    Partial<Record<JointRegion, 0 | 1 | 2 | 3>>
+  >({});
+
+  const openCreateModal = () => {
+    setEditingCustomId(null);
+    setCustomName('');
+    setCustomMuscle('chest');
+    setCustomSecondaries([]);
+    setCustomEquip('machine');
+    setCustomAxial('none');
+    setCustomMinReps(10);
+    setCustomMaxReps(15);
+    setCustomIncrementLb(5);
+    setCustomUnilateral(false);
+    setCustomCue('3s controlled eccentric, smooth contraction');
+    setCustomFormNotes('');
+    setCustomJointStress({});
+    setShowCustomModal(true);
+  };
+
+  const openEditModal = (ex: ExerciseDefinition) => {
+    setEditingCustomId(ex.id);
+    setCustomName(ex.name);
+    setCustomMuscle(ex.primaryMuscle);
+    setCustomSecondaries([...ex.secondaryMuscles]);
+    setCustomEquip(ex.equipment);
+    setCustomAxial(ex.axialLoad);
+    setCustomMinReps(ex.defaultRepRange.min);
+    setCustomMaxReps(ex.defaultRepRange.max);
+    setCustomIncrementLb(ex.defaultIncrementLb);
+    setCustomUnilateral(ex.unilateral);
+    setCustomCue(ex.eccentricCue);
+    setCustomFormNotes(ex.formNotes);
+    setCustomJointStress({ ...ex.jointStress });
+    setDetailEx(null);
+    setShowCustomModal(true);
+  };
+
+  const toggleSecondaryMuscle = (m: MuscleGroup) => {
+    if (m === customMuscle) return;
+    setCustomSecondaries((prev) =>
+      prev.includes(m) ? prev.filter((item) => item !== m) : [...prev, m]
+    );
+  };
+
+  const cycleJointStress = (joint: JointRegion) => {
+    setCustomJointStress((prev) => {
+      const cur = prev[joint] ?? 0;
+      const next = ((cur + 1) % 4) as 0 | 1 | 2 | 3;
+      const copy = { ...prev };
+      if (next === 0) delete copy[joint];
+      else copy[joint] = next;
+      return copy;
+    });
+  };
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -93,31 +159,48 @@ export function LibraryScreen({
 
   const handleSaveCustom = () => {
     if (!customName.trim()) return;
+    const cleanedSecondaries = customSecondaries.filter((m) => m !== customMuscle);
+    const contraindications = (Object.entries(customJointStress) as [JointRegion, number][])
+      .filter(([, level]) => level >= 3)
+      .map(([joint]) => joint);
+
+    const sfrBase =
+      customEquip === 'machine' || customEquip === 'cable'
+        ? 9.1
+        : customAxial === 'high'
+          ? 7.5
+          : 8.4;
+
     const def: ExerciseDefinition = {
-      id: `custom_${Date.now()}`,
+      id: editingCustomId ?? `custom_${Date.now()}`,
       name: customName.trim(),
       primaryMuscle: customMuscle,
-      secondaryMuscles: [],
+      secondaryMuscles: cleanedSecondaries,
       equipment: customEquip,
       unilateral: customUnilateral,
       defaultRepRange: {
         min: Math.max(4, customMinReps),
         max: Math.max(customMinReps + 2, customMaxReps),
       },
-      defaultIncrementLb: 5,
-      defaultIncrementKg: 2.5,
-      sfrScore: customEquip === 'machine' || customEquip === 'cable' ? 9.0 : 8.2,
-      axialLoad: 'none',
-      jointStress: customStressJoint !== 'none' ? { [customStressJoint]: 1 } : {},
-      contraindications: [],
+      defaultIncrementLb: Math.max(1, customIncrementLb),
+      defaultIncrementKg: Number(Math.max(0.5, customIncrementLb / 2).toFixed(2)),
+      sfrScore: sfrBase,
+      axialLoad: customAxial,
+      jointStress: customJointStress,
+      contraindications,
       swapGroup: `custom_${customMuscle}`,
       eccentricCue: customCue.trim() || '3s controlled eccentric',
-      formNotes: 'Custom user exercise.',
+      formNotes: customFormNotes.trim() || 'Custom user exercise.',
       isCustom: true,
     };
-    onAddCustomExercise(def);
-    setCustomName('');
-    setShowAddModal(false);
+
+    if (editingCustomId) {
+      onUpdateCustomExercise(def);
+    } else {
+      onAddCustomExercise(def);
+    }
+    setShowCustomModal(false);
+    setEditingCustomId(null);
   };
 
   const detailSafety = detailEx ? assessExerciseSafety(detailEx, profile, painHistory) : null;
@@ -135,7 +218,7 @@ export function LibraryScreen({
           </div>
           <button
             type="button"
-            onClick={() => setShowAddModal(true)}
+            onClick={openCreateModal}
             className="flex h-10 items-center gap-1 rounded-xl bg-emerald-500 px-3 text-xs font-bold text-slate-950"
           >
             <Plus className="h-4 w-4" />
@@ -214,6 +297,7 @@ export function LibraryScreen({
                 <div>
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
                     {MUSCLE_LABELS[ex.primaryMuscle]} • {EQUIPMENT_LABELS[ex.equipment]}
+                    {ex.isCustom ? ' • Custom' : ''}
                   </div>
                   <h2 className="mt-0.5 text-sm font-bold text-white">{ex.name}</h2>
                 </div>
@@ -278,6 +362,17 @@ export function LibraryScreen({
                   {detailEx.defaultRepRange.min}–{detailEx.defaultRepRange.max} base reps
                 </span>
               </div>
+
+              {detailEx.secondaryMuscles.length > 0 && (
+                <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] px-3.5 py-2.5 text-xs">
+                  <span className="font-semibold text-slate-300">
+                    Fractional Synergists (0.5×):
+                  </span>{' '}
+                  <span className="text-emerald-300">
+                    {detailEx.secondaryMuscles.map((m) => MUSCLE_LABELS[m]).join(', ')}
+                  </span>
+                </div>
+              )}
 
               {detailPrs.bestE1RM > 0 && (
                 <div className="flex items-center justify-between rounded-2xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs">
@@ -371,43 +466,56 @@ export function LibraryScreen({
                   className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-2xl bg-emerald-500 text-xs font-bold text-slate-950"
                 >
                   <Plus className="h-4 w-4" />
-                  Add to Active Workout
+                  Add to Workout
                 </button>
               )}
               {detailEx.isCustom && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onDeleteCustomExercise(detailEx.id);
-                    setDetailEx(null);
-                  }}
-                  className="flex h-11 items-center justify-center gap-1.5 rounded-2xl border border-rose-500/40 bg-rose-500/15 px-4 text-xs font-bold text-rose-300"
-                >
-                  <Trash2 className="h-4 w-4" />
-                  Delete
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(detailEx)}
+                    className="flex h-11 items-center justify-center gap-1.5 rounded-2xl border border-sky-500/40 bg-sky-500/15 px-3.5 text-xs font-bold text-sky-300"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDeleteCustomExercise(detailEx.id);
+                      setDetailEx(null);
+                    }}
+                    aria-label={`Delete ${detailEx.name}`}
+                    className="flex h-11 items-center justify-center gap-1.5 rounded-2xl border border-rose-500/40 bg-rose-500/15 px-3.5 text-xs font-bold text-rose-300"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </>
               )}
             </div>
           </div>
         </div>
       )}
 
-      {/* Add Custom Exercise Modal */}
-      {showAddModal && (
+      {/* Create / Edit Custom Exercise Modal */}
+      {showCustomModal && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center">
-          <div className="w-full max-w-[460px] rounded-t-3xl border border-[#1E2635] bg-[#141923] p-5 shadow-2xl sm:rounded-3xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-white">Add Custom Exercise</h3>
+          <div className="flex max-h-[90vh] w-full max-w-[460px] flex-col rounded-t-3xl border border-[#1E2635] bg-[#141923] shadow-2xl sm:rounded-3xl">
+            <div className="flex items-center justify-between border-b border-[#1E2635] px-5 py-4">
+              <h3 className="text-base font-bold text-white">
+                {editingCustomId ? 'Edit Custom Exercise' : 'Add Custom Exercise'}
+              </h3>
               <button
                 type="button"
-                onClick={() => setShowAddModal(false)}
+                onClick={() => setShowCustomModal(false)}
+                aria-label="Close custom exercise modal"
                 className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-800 text-slate-300"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="mt-4 space-y-3">
+            <div className="flex-1 space-y-3.5 overflow-y-auto p-4">
               <div>
                 <label className="mb-1 block text-xs text-slate-400">Exercise Name</label>
                 <input
@@ -424,7 +532,11 @@ export function LibraryScreen({
                   <label className="mb-1 block text-xs text-slate-400">Primary Muscle</label>
                   <select
                     value={customMuscle}
-                    onChange={(e) => setCustomMuscle(e.target.value as MuscleGroup)}
+                    onChange={(e) => {
+                      const next = e.target.value as MuscleGroup;
+                      setCustomMuscle(next);
+                      setCustomSecondaries((prev) => prev.filter((m) => m !== next));
+                    }}
                     className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] px-2.5 text-xs text-white"
                   >
                     {ALL_MUSCLES.map((m) => (
@@ -450,14 +562,40 @@ export function LibraryScreen({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              {/* Secondary Synergist Muscles (0.5x fractional volume) */}
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">
+                  Secondary Synergists (counted 0.5× in Fractional Volume)
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {ALL_MUSCLES.filter((m) => m !== customMuscle).map((m) => {
+                    const selected = customSecondaries.includes(m);
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => toggleSecondaryMuscle(m)}
+                        className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                          selected
+                            ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
+                            : 'border-slate-800 bg-[#0B0E14] text-slate-400'
+                        }`}
+                      >
+                        {MUSCLE_LABELS[m]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
                 <div>
                   <label className="mb-1 block text-xs text-slate-400">Min Reps</label>
                   <input
                     type="number"
                     value={customMinReps}
                     onChange={(e) => setCustomMinReps(Number(e.target.value))}
-                    className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-sm text-white"
+                    className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] px-2 text-center text-sm text-white"
                   />
                 </div>
                 <div>
@@ -466,27 +604,71 @@ export function LibraryScreen({
                     type="number"
                     value={customMaxReps}
                     onChange={(e) => setCustomMaxReps(Number(e.target.value))}
-                    className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-sm text-white"
+                    className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] px-2 text-center text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-slate-400">Inc (lb)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    value={customIncrementLb}
+                    onChange={(e) => setCustomIncrementLb(Number(e.target.value))}
+                    className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] px-2 text-center text-sm text-white"
                   />
                 </div>
               </div>
 
+              {/* Axial Load */}
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">Spinal / Axial Load</label>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {AXIAL_OPTS.map((ax) => (
+                    <button
+                      key={ax}
+                      type="button"
+                      onClick={() => setCustomAxial(ax)}
+                      className={`h-9 rounded-xl border text-xs font-semibold capitalize ${
+                        customAxial === ax
+                          ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                          : 'border-slate-800 bg-[#0B0E14] text-slate-400'
+                      }`}
+                    >
+                      {ax}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Multi-Joint Stress 0-3 */}
               <div>
                 <label className="mb-1 block text-xs text-slate-400">
-                  Primary Joint Involved (optional)
+                  Joint Stress Levels (tap joint to cycle 0 → 3)
                 </label>
-                <select
-                  value={customStressJoint}
-                  onChange={(e) => setCustomStressJoint(e.target.value as JointRegion | 'none')}
-                  className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] px-2.5 text-xs text-white"
-                >
-                  <option value="none">None / Minimal</option>
-                  {ALL_JOINTS.map((j) => (
-                    <option key={j} value={j}>
-                      {JOINT_LABELS[j]}
-                    </option>
-                  ))}
-                </select>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {ALL_JOINTS.map((j) => {
+                    const lvl = customJointStress[j] ?? 0;
+                    const tone =
+                      lvl === 3
+                        ? 'border-rose-500/60 bg-rose-500/15 text-rose-200'
+                        : lvl === 2
+                          ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                          : lvl === 1
+                            ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                            : 'border-slate-800 bg-[#0B0E14] text-slate-400';
+                    return (
+                      <button
+                        key={j}
+                        type="button"
+                        onClick={() => cycleJointStress(j)}
+                        className={`flex h-9 items-center justify-between rounded-xl border px-2.5 text-xs font-semibold ${tone}`}
+                      >
+                        <span>{JOINT_LABELS[j]}</span>
+                        <span className="tabular-nums">{lvl}/3</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div>
@@ -495,6 +677,17 @@ export function LibraryScreen({
                   type="text"
                   value={customCue}
                   onChange={(e) => setCustomCue(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs text-white"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">Form Notes</label>
+                <input
+                  type="text"
+                  placeholder="Optional cues, seat angle, grip notes..."
+                  value={customFormNotes}
+                  onChange={(e) => setCustomFormNotes(e.target.value)}
                   className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs text-white"
                 />
               </div>
@@ -510,13 +703,15 @@ export function LibraryScreen({
               </label>
             </div>
 
-            <button
-              type="button"
-              onClick={handleSaveCustom}
-              className="mt-5 h-12 w-full rounded-2xl bg-emerald-500 text-sm font-bold text-slate-950"
-            >
-              Save Exercise
-            </button>
+            <div className="border-t border-[#1E2635] p-4">
+              <button
+                type="button"
+                onClick={handleSaveCustom}
+                className="h-12 w-full rounded-2xl bg-emerald-500 text-sm font-bold text-slate-950"
+              >
+                {editingCustomId ? 'Save Changes' : 'Save Custom Exercise'}
+              </button>
+            </div>
           </div>
         </div>
       )}

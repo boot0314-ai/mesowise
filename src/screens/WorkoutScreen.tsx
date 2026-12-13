@@ -1,4 +1,5 @@
 import {
+  Activity,
   AlertTriangle,
   ArrowDown,
   ArrowRight,
@@ -11,7 +12,9 @@ import {
   ChevronUp,
   Clock,
   Flame,
+  HeartPulse,
   History,
+  Link2,
   Plus,
   Settings2,
   ShieldAlert,
@@ -22,6 +25,7 @@ import {
   Timer,
   Trash2,
   Trophy,
+  Unlink2,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -31,14 +35,18 @@ import { FeedbackDrawer } from '../components/FeedbackDrawer';
 import { PainPickerModal } from '../components/PainPickerModal';
 import { PlateCalculatorModal } from '../components/PlateCalculatorModal';
 import { SafetyBadge, SfrBadge } from '../components/SafetyBadge';
-import { SwapDrawer } from '../components/SwapDrawer';
+import { SwapDrawer, SwapScope } from '../components/SwapDrawer';
+import { TempoPacer } from '../components/TempoPacer';
 import { WorkoutSummaryModal } from '../components/WorkoutSummaryModal';
 import { EQUIPMENT_LABELS, JOINT_LABELS, MUSCLE_LABELS } from '../data/constants';
 import { JOINT_PREHAB_PROTOCOLS } from '../data/prehab';
 import {
+  areExercisesAntagonistSafe,
   calculateStimulusQuality,
+  evaluateReadiness,
   getExercisePRs,
   getSessionSummaryStats,
+  scoreReadiness,
 } from '../engine/analytics';
 import { buildRecoverySession } from '../engine/deload';
 import {
@@ -66,11 +74,20 @@ import {
   MuscleGroup,
   PainEvent,
   ProgressionType,
+  ReadinessLevel,
   SessionExercise,
   SetLog,
   SetTechnique,
   WorkoutSession,
 } from '../types/models';
+
+const SUPERSET_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+
+const READINESS_OPTS: { value: ReadinessLevel; label: string }[] = [
+  { value: 'great', label: 'Great' },
+  { value: 'normal', label: 'Normal' },
+  { value: 'low', label: 'Low' },
+];
 
 const TECHNIQUE_CYCLE: SetTechnique[] = [
   'straight',
@@ -115,11 +132,13 @@ interface WorkoutScreenProps {
   selectedSessionId: string | null;
   onSelectSessionId: (id: string | null) => void;
   wakeLockEnabled: boolean;
+  soundEnabled: boolean;
   onToggleWakeLock: () => void;
   onUpdateSession: (updatedSession: WorkoutSession) => void;
+  onApplyGlobalSwap: (oldExerciseId: string, replacement: ExerciseDefinition, reason: string) => void;
   onUpdateExerciseNote: (exerciseId: string, note: string) => void;
   onRecordPainEvent: (event: PainEvent) => void;
-  onStartRestTimer: (seconds: number) => void;
+  onStartRestTimer: (seconds: number, label?: string) => void;
   onAdvanceWeek: (forceDeload?: boolean) => void;
   onOpenMesoBuilder: () => void;
 }
@@ -134,8 +153,10 @@ export function WorkoutScreen({
   selectedSessionId,
   onSelectSessionId,
   wakeLockEnabled,
+  soundEnabled,
   onToggleWakeLock,
   onUpdateSession,
+  onApplyGlobalSwap,
   onUpdateExerciseNote,
   onRecordPainEvent,
   onStartRestTimer,
@@ -156,6 +177,8 @@ export function WorkoutScreen({
 
   const [briefingOpen, setBriefingOpen] = useState<boolean>(true);
   const [prehabOpen, setPrehabOpen] = useState<boolean>(true);
+  const [readinessOpen, setReadinessOpen] = useState<boolean>(false);
+  const [pacerExId, setPacerExId] = useState<string | null>(null);
   const [checkedPrehab, setCheckedPrehab] = useState<Record<string, boolean>>({});
   const [expandedWarmups, setExpandedWarmups] = useState<Record<string, boolean>>({});
   const [editingNoteForId, setEditingNoteForId] = useState<string | null>(null);
@@ -418,7 +441,12 @@ export function WorkoutScreen({
     setShowExercisePicker(false);
   };
 
-  const toggleSetComplete = (ex: SessionExercise, set: SetLog, def: ExerciseDefinition) => {
+  const toggleSetComplete = (
+    ex: SessionExercise,
+    set: SetLog,
+    def: ExerciseDefinition,
+    exIndex?: number
+  ) => {
     const nextCompleted = !set.completed;
     const fillWeight =
       set.weight ?? (set.targetWeight > 0 ? set.targetWeight : ex.lastWeight ?? 0);
@@ -439,8 +467,81 @@ export function WorkoutScreen({
     );
 
     if (nextCompleted && !set.isWarmup) {
-      onStartRestTimer(getRecommendedRestSeconds(def, profile));
+      const idx =
+        exIndex ?? activeSession.exercises.findIndex((item) => item.id === ex.id);
+      const nextEx = idx >= 0 ? activeSession.exercises[idx + 1] : undefined;
+      const prevEx = idx > 0 ? activeSession.exercises[idx - 1] : undefined;
+
+      if (ex.supersetGroup && nextEx?.supersetGroup === ex.supersetGroup) {
+        onStartRestTimer(30, `Superset ${ex.supersetGroup} → Next Exercise`);
+      } else if (ex.supersetGroup && prevEx?.supersetGroup === ex.supersetGroup) {
+        onStartRestTimer(
+          getRecommendedRestSeconds(def, profile),
+          `Superset ${ex.supersetGroup} Rest`
+        );
+      } else {
+        onStartRestTimer(getRecommendedRestSeconds(def, profile));
+      }
     }
+  };
+
+  const updateReadinessField = (
+    field: 'sleep' | 'energy' | 'joints',
+    val: ReadinessLevel
+  ) => {
+    const cur = activeSession.readiness ?? scoreReadiness('normal', 'normal', 'normal');
+    const next = scoreReadiness(
+      field === 'sleep' ? val : cur.sleep,
+      field === 'energy' ? val : cur.energy,
+      field === 'joints' ? val : cur.joints
+    );
+    onUpdateSession({
+      ...activeSession,
+      readiness: next,
+    });
+  };
+
+  const toggleSupersetWithNext = (exIndex: number) => {
+    const cur = activeSession.exercises[exIndex];
+    const next = activeSession.exercises[exIndex + 1];
+    if (!cur || !next) return;
+
+    if (cur.supersetGroup && cur.supersetGroup === next.supersetGroup) {
+      const targetGroup = cur.supersetGroup;
+      onUpdateSession({
+        ...activeSession,
+        exercises: activeSession.exercises.map((item) =>
+          item.supersetGroup === targetGroup ? { ...item, supersetGroup: undefined } : item
+        ),
+      });
+      return;
+    }
+
+    const used = new Set(
+      activeSession.exercises
+        .map((item) => item.supersetGroup)
+        .filter((g): g is string => Boolean(g))
+    );
+    const nextLetter =
+      SUPERSET_LETTERS.find((l) => !used.has(l)) ?? `S${used.size + 1}`;
+
+    onUpdateSession({
+      ...activeSession,
+      exercises: activeSession.exercises.map((item, idx) =>
+        idx === exIndex || idx === exIndex + 1
+          ? { ...item, supersetGroup: nextLetter }
+          : item
+      ),
+    });
+  };
+
+  const unlinkSupersetGroup = (group: string) => {
+    onUpdateSession({
+      ...activeSession,
+      exercises: activeSession.exercises.map((item) =>
+        item.supersetGroup === group ? { ...item, supersetGroup: undefined } : item
+      ),
+    });
   };
 
   const toggleStiffToday = () => {
@@ -668,19 +769,40 @@ export function WorkoutScreen({
               {!activeSession.isDeload &&
                 !activeSession.isRecoverySession &&
                 activeSession.status !== 'completed' && (
-                  <button
-                    type="button"
-                    onClick={toggleStiffToday}
-                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
-                      activeSession.stiffToday
-                        ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
-                        : 'border-slate-700 bg-[#0B0E14] text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {activeSession.stiffToday
-                      ? 'Stiff Today (+1 RIR On)'
-                      : 'Stiff Today (+1 RIR)'}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setReadinessOpen((o) => !o)}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                        activeSession.readiness
+                          ? activeSession.readiness.score <= 2 ||
+                            activeSession.readiness.joints === 'low'
+                            ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                            : activeSession.readiness.score >= 5
+                              ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                              : 'border-sky-500/40 bg-sky-500/12 text-sky-200'
+                          : 'border-slate-700 bg-[#0B0E14] text-slate-300 hover:border-emerald-500/40'
+                      }`}
+                    >
+                      <HeartPulse className="h-3 w-3" />
+                      {activeSession.readiness
+                        ? `Readiness ${activeSession.readiness.score}/6`
+                        : 'Readiness'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={toggleStiffToday}
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                        activeSession.stiffToday
+                          ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
+                          : 'border-slate-700 bg-[#0B0E14] text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {activeSession.stiffToday
+                        ? 'Stiff Today (+1 RIR On)'
+                        : 'Stiff Today (+1 RIR)'}
+                    </button>
+                  </>
                 )}
             </div>
             <h1 className="mt-2 text-lg font-bold text-white">{activeSession.dayName}</h1>
@@ -741,6 +863,104 @@ export function WorkoutScreen({
               )}
           </div>
         </div>
+
+        {/* 10-Second Pre-Session Readiness Check-In */}
+        {readinessOpen &&
+          !activeSession.isDeload &&
+          !activeSession.isRecoverySession &&
+          activeSession.status !== 'completed' && (() => {
+            const cur =
+              activeSession.readiness ?? scoreReadiness('normal', 'normal', 'normal');
+            const evalRes = evaluateReadiness(cur);
+            return (
+              <div className="mt-3 space-y-2.5 rounded-2xl border border-emerald-500/35 bg-[#0B0E14] p-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 font-bold text-emerald-300">
+                    <HeartPulse className="h-4 w-4" />
+                    Pre-Session Readiness Check-In
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setReadinessOpen(false)}
+                    aria-label="Close readiness check-in"
+                    className="text-slate-400 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {(
+                  [
+                    { key: 'sleep', label: 'Sleep Quality' },
+                    { key: 'energy', label: 'Systemic Energy' },
+                    { key: 'joints', label: 'Joint Stiffness / Feel' },
+                  ] as const
+                ).map(({ key, label }) => (
+                  <div key={key} className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-slate-300">{label}</span>
+                    <div className="flex gap-1">
+                      {READINESS_OPTS.map((opt) => {
+                        const active = cur[key] === opt.value;
+                        const tone = active
+                          ? opt.value === 'great'
+                            ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                            : opt.value === 'normal'
+                              ? 'border-sky-500 bg-sky-500/20 text-sky-200'
+                              : 'border-amber-500 bg-amber-500/20 text-amber-200'
+                          : 'border-slate-700 bg-[#141923] text-slate-400';
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => updateReadinessField(key, opt.value)}
+                            className={`h-7 rounded-lg border px-2.5 text-[11px] font-semibold ${tone}`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+
+                <div
+                  className={`rounded-xl border p-2.5 text-[11px] ${
+                    evalRes.level === 'low'
+                      ? 'border-amber-500/40 bg-amber-500/10 text-amber-100'
+                      : evalRes.level === 'primed'
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100'
+                        : 'border-slate-700 bg-[#141923] text-slate-300'
+                  }`}
+                >
+                  <div className="font-bold">{evalRes.label}</div>
+                  <p className="mt-0.5 opacity-90">{evalRes.recommendation}</p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {evalRes.recommendStiffMode && !activeSession.stiffToday && (
+                      <button
+                        type="button"
+                        onClick={toggleStiffToday}
+                        className="rounded-lg bg-sky-500 px-2.5 py-1 text-[11px] font-bold text-slate-950"
+                      >
+                        Apply +1 RIR Buffer
+                      </button>
+                    )}
+                    {evalRes.recommendRecoveryDay && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateSession(buildRecoverySession(activeSession, allExercises));
+                          setReadinessOpen(false);
+                        }}
+                        className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-slate-950"
+                      >
+                        Switch to Recovery Day
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
         {/* Live Session Progress Bar & Metrics */}
         {sessionStats && (
@@ -1080,13 +1300,41 @@ export function WorkoutScreen({
           const isLastOfMuscle = lastIndexByMuscle.get(ex.muscle) === exIndex;
           const existingFeedback = activeSession.feedback[ex.muscle];
 
+          const prevEx = exIndex > 0 ? activeSession.exercises[exIndex - 1] : undefined;
+          const nextEx =
+            exIndex < activeSession.exercises.length - 1
+              ? activeSession.exercises[exIndex + 1]
+              : undefined;
+          const isSupersetFirst =
+            Boolean(ex.supersetGroup) && nextEx?.supersetGroup === ex.supersetGroup;
+          const isSupersetSecond =
+            Boolean(ex.supersetGroup) && prevEx?.supersetGroup === ex.supersetGroup;
+          const nextDef = nextEx ? byId.get(nextEx.exerciseId) : undefined;
+          const supersetCheck =
+            isSupersetFirst && nextDef
+              ? areExercisesAntagonistSafe(def, nextDef)
+              : null;
+
           return (
             <div key={ex.id} className="space-y-2.5">
-              <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4">
+              <div
+                className={`rounded-3xl border bg-[#141923] p-4 ${
+                  ex.supersetGroup
+                    ? 'border-violet-500/40 border-l-4 border-l-violet-400'
+                    : 'border-[#1E2635]'
+                }`}
+              >
                 {/* Exercise Header */}
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {ex.supersetGroup && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/45 bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-200">
+                          <Link2 className="h-2.5 w-2.5" />
+                          Superset {ex.supersetGroup}
+                          {isSupersetFirst ? '1' : isSupersetSecond ? '2' : ''}
+                        </span>
+                      )}
                       <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
                         {MUSCLE_LABELS[ex.muscle]}
                       </span>
@@ -1367,10 +1615,33 @@ export function WorkoutScreen({
                   )}
                 </div>
 
-                <p className="mt-2 text-xs text-slate-400">
-                  <span className="font-semibold text-slate-300">Tempo:</span>{' '}
-                  {ex.eccentricOverride ?? def.eccentricCue}
-                </p>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
+                  <p className="text-xs text-slate-400">
+                    <span className="font-semibold text-slate-300">Tempo:</span>{' '}
+                    {ex.eccentricOverride ?? def.eccentricCue}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPacerExId((cur) => (cur === ex.id ? null : ex.id))
+                    }
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-semibold ${
+                      pacerExId === ex.id
+                        ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                        : 'border-slate-700 bg-[#0B0E14] text-slate-300 hover:border-amber-400/40'
+                    }`}
+                  >
+                    <Activity className="h-3 w-3 text-amber-400" />
+                    Tempo Pacer
+                  </button>
+                </div>
+
+                {pacerExId === ex.id && (
+                  <TempoPacer
+                    soundEnabled={soundEnabled}
+                    onClose={() => setPacerExId(null)}
+                  />
+                )}
 
                 {safety.romGuidance && (
                   <p className="mt-1 text-[11px] text-slate-400">
@@ -1689,7 +1960,7 @@ export function WorkoutScreen({
 
                           <button
                             type="button"
-                            onClick={() => toggleSetComplete(ex, set, def)}
+                            onClick={() => toggleSetComplete(ex, set, def, exIndex)}
                             aria-label={`Complete set ${idx + 1}`}
                             className={`flex h-11 items-center justify-center rounded-xl border transition active:scale-95 ${
                               set.completed
@@ -1741,6 +2012,41 @@ export function WorkoutScreen({
                     <Plus className="h-3.5 w-3.5" />
                     Add Set
                   </button>
+
+                  {exIndex < activeSession.exercises.length - 1 && !isSupersetSecond && (
+                    <button
+                      type="button"
+                      onClick={() => toggleSupersetWithNext(exIndex)}
+                      className={`flex h-9 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold ${
+                        isSupersetFirst
+                          ? 'border-violet-500/50 bg-violet-500/15 text-violet-200'
+                          : 'border-slate-800 bg-[#0B0E14] text-slate-400 hover:border-violet-500/40 hover:text-violet-200'
+                      }`}
+                    >
+                      {isSupersetFirst ? (
+                        <>
+                          <Unlink2 className="h-3.5 w-3.5" />
+                          Unlink
+                        </>
+                      ) : (
+                        <>
+                          <Link2 className="h-3.5 w-3.5" />
+                          Superset
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  {isSupersetSecond && ex.supersetGroup && (
+                    <button
+                      type="button"
+                      onClick={() => unlinkSupersetGroup(ex.supersetGroup!)}
+                      className="flex h-9 items-center gap-1 rounded-xl border border-violet-500/40 bg-violet-500/10 px-2.5 text-[11px] font-semibold text-violet-200"
+                    >
+                      <Unlink2 className="h-3.5 w-3.5" />
+                      Unlink
+                    </button>
+                  )}
 
                   {activeSession.exercises.length > 1 && (
                     <button
@@ -1833,6 +2139,26 @@ export function WorkoutScreen({
                 )}
               </div>
 
+              {supersetCheck && (
+                <div
+                  className={`flex items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-[11px] ${
+                    supersetCheck.goodPair
+                      ? 'border-violet-500/35 bg-violet-500/10 text-violet-200'
+                      : 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <Link2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      <strong>
+                        Superset {ex.supersetGroup} ({supersetCheck.label}):
+                      </strong>{' '}
+                      {supersetCheck.note}
+                    </span>
+                  </div>
+                </div>
+              )}
+
               {/* Post-Muscle-Group Feedback Button */}
               {isLastOfMuscle && (
                 <button
@@ -1906,9 +2232,14 @@ export function WorkoutScreen({
           profile={profile}
           painHistory={painHistory}
           initialPainJoint={swapTarget.painJoint}
-          onSelectSwap={(rep, reason) =>
-            handleSwapExercise(swapTarget.sessionExerciseId, rep, reason)
-          }
+          onSelectSwap={(rep, reason, scope: SwapScope) => {
+            if (scope === 'week') {
+              onApplyGlobalSwap(swapTarget.exercise.id, rep, reason);
+              setSwapTarget(null);
+            } else {
+              handleSwapExercise(swapTarget.sessionExerciseId, rep, reason);
+            }
+          }}
           onClose={() => setSwapTarget(null)}
         />
       )}
