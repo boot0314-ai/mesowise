@@ -46,6 +46,7 @@ import { JOINT_PREHAB_PROTOCOLS } from '../data/prehab';
 import {
   areExercisesAntagonistSafe,
   calculateStimulusQuality,
+  evaluateIntraSessionSet,
   evaluateReadiness,
   getExercisePRs,
   getSeedWeightFromHistory,
@@ -1349,6 +1350,13 @@ export function WorkoutScreen({
           const savedSetupNote = exerciseNotes[def.id] ?? ex.setupNotes ?? '';
           const warmups = ex.sets.filter((s) => s.isWarmup);
           const workingSets = ex.sets.filter((s) => !s.isWarmup);
+          const intraHint = evaluateIntraSessionSet(
+            ex,
+            workingSets,
+            allMesocycles,
+            activeSession.id,
+            profile.unit
+          );
           const showWarmups = expandedWarmups[ex.id] ?? false;
 
           const maxPainSet = workingSets.reduce<SetLog | null>(
@@ -1642,6 +1650,16 @@ export function WorkoutScreen({
                     </span>
                   </button>
                 )}
+
+                {/* Live Beat-Last-Week PR Target */}
+                {intraHint.prTargetText &&
+                  !activeSession.isDeload &&
+                  !activeSession.isRecoverySession && (
+                    <div className="mt-1.5 flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 tabular-nums">
+                      <Sparkles className="h-3 w-3 shrink-0" />
+                      <span>{intraHint.prTargetText}</span>
+                    </div>
+                  )}
 
                 {/* Machine Setup / Pin Note */}
                 <div className="mt-2">
@@ -2154,6 +2172,27 @@ export function WorkoutScreen({
                     </button>
                   )}
                 </div>
+
+                {/* Live Intra-Session Rep-Drop Fatigue Guard */}
+                {intraHint.repDropAlert && (
+                  <div className="mt-3 rounded-2xl border border-amber-500/40 bg-amber-500/12 p-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-xs text-amber-100">{intraHint.repDropAlert}</div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onStartRestTimer(
+                            getRecommendedRestSeconds(def, profile) + 60,
+                            'Extended Recovery Rest'
+                          )
+                        }
+                        className="shrink-0 rounded-xl bg-amber-500 px-2.5 py-1.5 text-[11px] font-bold text-slate-950"
+                      >
+                        +60s Rest
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Auto Down-Set Suggestion */}
                 {downSetHint && !alreadyHasDownSet && (

@@ -1,0 +1,224 @@
+import { describe, expect, it } from 'vitest';
+import { createDefaultProfile } from '../../data/constants';
+import { BUILTIN_EXERCISES } from '../../data/exercises';
+import { MESO_TEMPLATES } from '../../data/templates';
+import { analyzeBodyweightTrend, evaluateIntraSessionSet } from '../analytics';
+import { generateNextMesocycle } from '../deload';
+import { advanceToNextWeek, createMesocycleFromTemplate } from '../mesoGenerator';
+import {
+  auditWeeklyJointLoad,
+  buildSpecializationMesocycleTemplate,
+  calculatePeriodizedMacros,
+  calibratePersonalLandmarks,
+  detectStaleOrPainfulExercises,
+  generateWeeklyCoachReview,
+} from '../proCoach';
+
+describe('Pro Coach Engine (v6)', () => {
+  it('dynamically calibrates personal MRV downward on recurring fatigue and upward on smooth high-volume weeks', () => {
+    const profile = createDefaultProfile(); // 50_64
+    const tpl = MESO_TEMPLATES[0];
+    const meso = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+
+    // <2 logged feedback weeks stays at baseline
+    const initial = calibratePersonalLandmarks('chest', profile, [meso]);
+    expect(initial.mrvShift).toBe(0);
+
+    // Log 2 overreached chest weeks at 10 sets (< baseline MRV 16)
+    meso.sessions[0].exercises[0].numSets = 5;
+    meso.sessions[2].exercises[0].numSets = 5;
+    meso.sessions[0].feedback.chest = {
+      muscle: 'chest',
+      soreness: 3,
+      pump: 1,
+      workload: 3,
+      jointPainMax: 2,
+      v4Rating: -2,
+      setsModifier: -1,
+      rationale: 'Crushed',
+    };
+    const w2 = advanceToNextWeek(meso, BUILTIN_EXERCISES, profile);
+    const w2Day0 = w2.sessions.find((s) => s.weekNumber === 2 && s.dayIndex === 0)!;
+    w2Day0.feedback.chest = {
+      muscle: 'chest',
+      soreness: 3,
+      pump: 1,
+      workload: 3,
+      jointPainMax: 2,
+      v4Rating: -2,
+      setsModifier: -1,
+      rationale: 'Still crushed',
+    };
+
+    const calibratedDown = calibratePersonalLandmarks('chest', profile, [w2]);
+    expect(calibratedDown.sampleWeeks).toBe(2);
+    expect(calibratedDown.mrvShift).toBeLessThan(0);
+    expect(calibratedDown.calibrated.mrv).toBeLessThan(calibratedDown.baseline.mrv);
+
+    // Smooth recovery near MAV expands MRV upward
+    const smoothMeso = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    smoothMeso.sessions[0].exercises[0].numSets = 6;
+    smoothMeso.sessions[2].exercises[0].numSets = 6;
+    smoothMeso.sessions[0].feedback.chest = {
+      muscle: 'chest',
+      soreness: 0,
+      pump: 2,
+      workload: 1,
+      jointPainMax: 0,
+      v4Rating: 1,
+      setsModifier: 1,
+      rationale: 'Smooth',
+    };
+    const smoothW2 = advanceToNextWeek(smoothMeso, BUILTIN_EXERCISES, profile);
+    const sw2Day0 = smoothW2.sessions.find((s) => s.weekNumber === 2 && s.dayIndex === 0)!;
+    sw2Day0.feedback.chest = {
+      muscle: 'chest',
+      soreness: 0,
+      pump: 2,
+      workload: 0,
+      jointPainMax: 0,
+      v4Rating: 2,
+      setsModifier: 1,
+      rationale: 'Easy',
+    };
+    const calibratedUp = calibratePersonalLandmarks('chest', profile, [smoothW2]);
+    expect(calibratedUp.mrvShift).toBeGreaterThan(0);
+    expect(calibratedUp.calibrated.mrv).toBeGreaterThan(calibratedUp.baseline.mrv);
+  });
+
+  it('audits weekly joint torque loads and flags >25% acute spikes and high-axial overload', () => {
+    const profile = createDefaultProfile();
+    profile.joints.shoulder = { status: 'recovering', notes: 'Impingement', painBaseline: 2 };
+    const tpl = MESO_TEMPLATES[0];
+    const meso = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+
+    const w2 = advanceToNextWeek(meso, BUILTIN_EXERCISES, profile);
+    // Double sets on Week 2 shoulder-loading exercises to force >25% acute torque spike
+    w2.sessions
+      .filter((s) => s.weekNumber === 2)
+      .forEach((s) => {
+        s.exercises.forEach((ex) => {
+          ex.numSets = ex.numSets * 2;
+        });
+      });
+
+    const audit = auditWeeklyJointLoad(w2, BUILTIN_EXERCISES, profile);
+    const shoulderMetric = audit.metrics.find((m) => m.joint === 'shoulder');
+    expect(shoulderMetric).toBeDefined();
+    expect(shoulderMetric!.status).toBe('spike_warning');
+    expect(shoulderMetric!.spikePct).toBeGreaterThanOrEqual(25);
+    expect(audit.warnings.length).toBeGreaterThan(0);
+  });
+
+  it('detects 3-session e1RM plateaus and chronic pain, and auto-rotates lifts in generateNextMesocycle', () => {
+    const profile = createDefaultProfile();
+    const tpl = MESO_TEMPLATES[0];
+    const meso = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    const targetExId = meso.sessions[0].exercises[0].exerciseId;
+
+    // Simulate 3 consecutive sessions with flat e1RM (150 x 10 = 200)
+    const logFlat = (sess: typeof meso.sessions[number], iso: string) => {
+      sess.status = 'completed';
+      sess.completedAt = iso;
+      sess.exercises[0].sets.forEach((s) => {
+        if (!s.isWarmup) {
+          s.weight = 150;
+          s.reps = 10;
+          s.rir = 2;
+          s.completed = true;
+        }
+      });
+    };
+
+    logFlat(meso.sessions[0], '2026-12-01T10:00:00.000Z');
+    const w2 = advanceToNextWeek(meso, BUILTIN_EXERCISES, profile);
+    logFlat(w2.sessions.find((s) => s.weekNumber === 2 && s.dayIndex === 0)!, '2026-12-08T10:00:00.000Z');
+    const w3 = advanceToNextWeek(w2, BUILTIN_EXERCISES, profile);
+    logFlat(w3.sessions.find((s) => s.weekNumber === 3 && s.dayIndex === 0)!, '2026-12-15T10:00:00.000Z');
+
+    const alerts = detectStaleOrPainfulExercises(w3, [w3], BUILTIN_EXERCISES, profile, []);
+    const plateauAlert = alerts.find((a) => a.exerciseId === targetExId);
+    expect(plateauAlert).toBeDefined();
+    expect(plateauAlert!.reason).toBe('plateau');
+    expect(plateauAlert!.recommendedSwap).not.toBeNull();
+
+    // Auto-rotate in generateNextMesocycle swaps it out cleanly without carrying old peak weight
+    const nextBlock = generateNextMesocycle(w3, tpl, BUILTIN_EXERCISES, profile, [targetExId]);
+    const rotatedSlot = nextBlock.sessions[0].exercises[0];
+    expect(rotatedSlot.exerciseId).not.toBe(targetExId);
+    expect(rotatedSlot.swapReason).toContain('fresh-stimulus rotation');
+    expect(rotatedSlot.lastWeight).toBeNull();
+  });
+
+  it('periodizes Training vs Rest day macros and adapts calories from bodyweight trend', () => {
+    const stalledTrend = analyzeBodyweightTrend(
+      [
+        { id: '1', date: '2026-11-29', weight: 185, unit: 'lb' },
+        { id: '2', date: '2026-12-13', weight: 185, unit: 'lb' },
+      ],
+      'lb'
+    );
+    const bulkNoTrend = calculatePeriodizedMacros(185, 'lb', '50_64', 'lean_bulk');
+    const bulkStalled = calculatePeriodizedMacros(185, 'lb', '50_64', 'lean_bulk', stalledTrend);
+
+    expect(bulkNoTrend.trainingDay.carbsG).toBeGreaterThan(bulkNoTrend.restDay.carbsG);
+    expect(bulkNoTrend.trainingDay.calories).toBeGreaterThan(bulkNoTrend.restDay.calories);
+    expect(bulkStalled.trainingDay.calories).toBeGreaterThan(bulkNoTrend.trainingDay.calories);
+    expect(bulkStalled.adaptiveCoachNote).toContain('+150 kcal');
+
+    const cutStalled = calculatePeriodizedMacros(185, 'lb', '50_64', 'cut', stalledTrend);
+    expect(cutStalled.adaptiveCoachNote).toContain('-150 kcal');
+  });
+
+  it('computes live intra-session PR rep targets and flags >=30% rep collapse between sets', () => {
+    const profile = createDefaultProfile();
+    const tpl = MESO_TEMPLATES[0];
+    const meso = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+
+    // Prior week logged 140 x 10 (e1RM = 187)
+    meso.sessions[0].status = 'completed';
+    meso.sessions[0].exercises[0].sets[0].weight = 140;
+    meso.sessions[0].exercises[0].sets[0].reps = 10;
+    meso.sessions[0].exercises[0].sets[0].completed = true;
+
+    const w2 = advanceToNextWeek(meso, BUILTIN_EXERCISES, profile);
+    const w2Sess = w2.sessions.find((s) => s.weekNumber === 2 && s.dayIndex === 0)!;
+    const ex = w2Sess.exercises[0];
+    const working = ex.sets.filter((s) => !s.isWarmup);
+    working[0].weight = 140;
+    working[0].reps = 14;
+    working[0].completed = true;
+    working[1].weight = 140;
+    working[1].reps = 8; // -43% drop
+    working[1].completed = true;
+
+    const hint = evaluateIntraSessionSet(ex, working, [w2], w2Sess.id, 'lb');
+    expect(hint.prTargetText).toContain('140 lb × 11 reps');
+    expect(hint.repDropAlert).toContain('-43%');
+  });
+
+  it('designs a joint-safe Specialization Mesocycle and synthesizes Weekly Pro Coach Review', () => {
+    const profile = createDefaultProfile();
+    profile.joints.lower_back = { status: 'avoid', notes: 'Disc', painBaseline: 4 };
+
+    const specTpl = buildSpecializationMesocycleTemplate(
+      ['chest', 'side_delts'],
+      4,
+      BUILTIN_EXERCISES,
+      profile
+    );
+    expect(specTpl.daysPerWeek).toBe(4);
+    expect(specTpl.defaultPriorities.chest).toBe('grow');
+    expect(specTpl.defaultPriorities.side_delts).toBe('grow');
+    expect(specTpl.defaultPriorities.quads).toBe('maintain');
+
+    // Focus muscles appear across multiple days (3x/wk on 4-day split)
+    const chestDays = specTpl.days.filter((d) => d.slots.some((s) => s.muscle === 'chest')).length;
+    expect(chestDays).toBe(3);
+
+    const specMeso = createMesocycleFromTemplate(specTpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    const review = generateWeeklyCoachReview(specMeso, [specMeso], BUILTIN_EXERCISES, profile, []);
+    expect(['green', 'amber', 'red']).toContain(review.status);
+    expect(review.actionItems.length).toBeGreaterThan(0);
+  });
+});

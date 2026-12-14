@@ -1,5 +1,7 @@
 export type WeightUnit = 'lb' | 'kg';
 
+export type NutritionGoal = 'lean_bulk' | 'recomp' | 'cut';
+
 export type AgeTier = 'under_35' | '35_49' | '50_64' | '65_plus';
 
 export type JointRegion =
@@ -107,6 +109,8 @@ export interface AthleteProfile {
   unit: WeightUnit;
   ageTier: AgeTier;
   bodyweight?: number;
+  /** Nutrition periodization phase for Training/Rest day calorie & macro coaching */
+  nutritionGoal?: NutritionGoal;
   /** Caps final accumulation week at 1 RIR instead of 0 RIR to protect joints & CNS. */
   jointSafeRirFloor: boolean;
   joints: Record<JointRegion, JointEntry>;

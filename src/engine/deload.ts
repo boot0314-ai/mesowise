@@ -3,6 +3,7 @@ import {
   ExerciseDefinition,
   Mesocycle,
   MesoTemplate,
+  PainEvent,
   SessionExercise,
   SetLog,
   WorkoutSession,
@@ -176,9 +177,12 @@ export function generateNextMesocycle(
   completedMeso: Mesocycle,
   template: MesoTemplate,
   allExercises: ExerciseDefinition[],
-  profile: AthleteProfile
+  profile: AthleteProfile,
+  rotateExerciseIds: string[] = [],
+  painHistory: PainEvent[] = []
 ): Mesocycle {
   const byId = new Map(allExercises.map((e) => [e.id, e]));
+  const rotateSet = new Set(rotateExerciseIds);
 
   // Find peak accumulation weight achieved per exerciseId
   const peakWeights = new Map<string, number>();
@@ -219,18 +223,22 @@ export function generateNextMesocycle(
         let swapReason: string | undefined;
 
         if (def) {
-          const safety = assessExerciseSafety(def, profile);
-          if (safety.level === 'avoid') {
+          const safety = assessExerciseSafety(def, profile, painHistory);
+          const shouldRotate = rotateSet.has(def.id);
+          if (safety.level === 'avoid' || shouldRotate) {
             const swaps = recommendJointFriendlySwaps(
               def,
               allExercises,
               profile,
               safety.affectedJoints[0],
-              1
+              1,
+              painHistory
             );
             if (swaps[0]) {
               swappedFromId = def.id;
-              swapReason = `Auto-swapped from ${def.name}: ${swaps[0].rationale}`;
+              swapReason = shouldRotate
+                ? `Pro Coach fresh-stimulus rotation from ${def.name}: ${swaps[0].rationale}`
+                : `Auto-swapped from ${def.name}: ${swaps[0].rationale}`;
               def = swaps[0].exercise;
             }
           }

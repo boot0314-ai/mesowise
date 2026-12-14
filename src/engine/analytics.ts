@@ -10,6 +10,7 @@ import {
   MuscleGroup,
   PainEvent,
   ReadinessLevel,
+  SessionExercise,
   SessionReadiness,
   SetLog,
   VolumeLandmarks,
@@ -182,6 +183,11 @@ export interface MesoProgressSummary {
   totalTonnage: number;
   avgPainScore: number;
   topGains: MesoExerciseGain[];
+}
+
+export interface IntraSessionCoachHint {
+  prTargetText: string | null;
+  repDropAlert: string | null;
 }
 
 /**
@@ -1325,4 +1331,71 @@ export function summarizeMesoProgress(
     avgPainScore: painCount > 0 ? Number((painSum / painCount).toFixed(2)) : 0,
     topGains: topGains.slice(0, 5),
   };
+}
+
+/**
+ * Live Intra-Session Coach:
+ * 1) Computes exact weight/rep target to beat last session's e1RM (PR target pill).
+ * 2) Detects sharp mid-workout rep drop-offs (>=30% drop at equal weight between consecutive sets)
+ *    to recommend +60s rest or a 10% load adjustment immediately.
+ */
+export function evaluateIntraSessionSet(
+  exercise: SessionExercise,
+  workingSets: SetLog[],
+  allMesocycles: Mesocycle[],
+  activeSessionId: string,
+  unit: WeightUnit
+): IntraSessionCoachHint {
+  const prs = getExercisePRs(exercise.exerciseId, allMesocycles, activeSessionId);
+
+  let prTargetText: string | null = null;
+  if (prs.bestE1RM > 0) {
+    const refWeight =
+      workingSets[0]?.weight ??
+      (workingSets[0]?.targetWeight > 0
+        ? workingSets[0].targetWeight
+        : prs.lastSession?.topWeight ?? 0);
+
+    if (refWeight > 0) {
+      let neededReps = 0;
+      for (let r = 1; r <= 35; r++) {
+        if (calculateE1RM(refWeight, r) > prs.bestE1RM) {
+          neededReps = r;
+          break;
+        }
+      }
+      if (neededReps > 0 && neededReps <= Math.max(exercise.targetMaxReps + 3, 25)) {
+        prTargetText = `PR Target: ${refWeight} ${unit} × ${neededReps} reps beats e1RM ${prs.bestE1RM}`;
+      } else {
+        const bumped = roundToIncrement(refWeight + exercise.increment, exercise.increment);
+        prTargetText = `PR Target: bump to ${bumped} ${unit} × ${exercise.targetMinReps} reps`;
+      }
+    }
+  }
+
+  let repDropAlert: string | null = null;
+  const completed = workingSets.filter(
+    (s) => !s.isDownSet && s.completed && s.weight !== null && s.reps !== null && s.reps > 0
+  );
+  if (completed.length >= 2) {
+    const prev = completed[completed.length - 2];
+    const curr = completed[completed.length - 1];
+    if (
+      prev.weight !== null &&
+      curr.weight !== null &&
+      curr.weight <= prev.weight &&
+      prev.reps !== null &&
+      curr.reps !== null &&
+      prev.reps >= 6
+    ) {
+      const dropRatio = (prev.reps - curr.reps) / prev.reps;
+      if (dropRatio >= 0.3) {
+        const dropPct = Math.round(dropRatio * 100);
+        const dropWeight = roundToIncrement(curr.weight * 0.9, exercise.increment);
+        repDropAlert = `Coach Intra-Set Cue: Reps dropped -${dropPct}% (${prev.reps} → ${curr.reps}). Rest +60s longer or drop to ${dropWeight} ${unit} on your next set to preserve high-tension reps.`;
+      }
+    }
+  }
+
+  return { prTargetText, repDropAlert };
 }

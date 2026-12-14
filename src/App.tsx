@@ -64,6 +64,11 @@ const MesoBuilderModal = lazy(() =>
     default: m.MesoBuilderModal,
   }))
 );
+const SpecializationBuilderModal = lazy(() =>
+  import('./components/SpecializationBuilderModal').then((m) => ({
+    default: m.SpecializationBuilderModal,
+  }))
+);
 
 type TabId = 'workout' | 'meso' | 'coach' | 'library' | 'profile';
 
@@ -80,6 +85,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('workout');
   const [selectedWorkoutSessionId, setSelectedWorkoutSessionId] = useState<string | null>(null);
   const [showMesoBuilder, setShowMesoBuilder] = useState(false);
+  const [showSpecBuilder, setShowSpecBuilder] = useState(false);
 
   // Wake Lock state (auto-reacquires on Android Chrome visibilitychange)
   const [wakeLockEnabled, setWakeLockEnabled] = useState(false);
@@ -304,7 +310,10 @@ export function App() {
     setSelectedWorkoutSessionId(null);
   };
 
-  const handleStartNextMeso = (completedMeso: Mesocycle) => {
+  const handleStartNextMeso = (
+    completedMeso: Mesocycle,
+    rotateExerciseIds: string[] = []
+  ) => {
     const tpl =
       MESO_TEMPLATES.find((t) => t.id === completedMeso.templateId) ??
       MESO_TEMPLATES[0];
@@ -312,7 +321,9 @@ export function App() {
       completedMeso,
       tpl,
       allExercises,
-      appState.profile
+      appState.profile,
+      rotateExerciseIds,
+      appState.painHistory
     );
     setAppState((prev) =>
       prev
@@ -727,9 +738,11 @@ export function App() {
             allMesocycles={appState.mesocycles}
             profile={appState.profile}
             allExercises={allExercises}
+            painHistory={appState.painHistory}
             onAdvanceWeek={handleAdvanceWeek}
             onStartNextMeso={handleStartNextMeso}
             onOpenMesoBuilder={() => setShowMesoBuilder(true)}
+            onOpenSpecializationBuilder={() => setShowSpecBuilder(true)}
             onImportSharedTemplate={handleImportSharedTemplate}
             onSelectMeso={(id) => {
               setAppState((prev) => (prev ? { ...prev, activeMesoId: id } : prev));
@@ -755,6 +768,7 @@ export function App() {
             onDeleteBodyweightEntry={handleDeleteBodyweightEntry}
             onUpdateProfile={handleUpdateProfile}
             onApplyGlobalSwap={handleApplyGlobalSwap}
+            onOpenSpecializationBuilder={() => setShowSpecBuilder(true)}
             onTriggerEarlyDeload={() => {
               handleAdvanceWeek(true);
               setActiveTab('workout');
@@ -867,6 +881,19 @@ export function App() {
             }
             onCreate={handleCreateMeso}
             onClose={() => setShowMesoBuilder(false)}
+          />
+        )}
+
+        {showSpecBuilder && (
+          <SpecializationBuilderModal
+            allExercises={allExercises}
+            profile={appState.profile}
+            painHistory={appState.painHistory}
+            onLaunch={(tpl, name, totalWeeks) => {
+              setShowSpecBuilder(false);
+              handleCreateMeso(tpl, name, totalWeeks, tpl.defaultPriorities);
+            }}
+            onClose={() => setShowSpecBuilder(false)}
           />
         )}
       </Suspense>

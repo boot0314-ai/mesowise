@@ -7,11 +7,15 @@ import {
   CalendarDays,
   ChevronDown,
   ChevronUp,
+  ClipboardCheck,
   Gauge,
   Plus,
+  RefreshCw,
   Scale,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Target,
   TrendingUp,
   Utensils,
   X,
@@ -36,12 +40,18 @@ import { shouldSuggestDeloadOrRecovery } from '../engine/feedback';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from '../engine/injuryAdvisor';
 import { getMaxSessionSetsPerMuscle } from '../engine/landmarks';
 import {
+  calculatePeriodizedMacros,
+  calibratePersonalLandmarks,
+  generateWeeklyCoachReview,
+} from '../engine/proCoach';
+import {
   AthleteProfile,
   BodyweightEntry,
   ExerciseDefinition,
   JointRegion,
   Mesocycle,
   MuscleGroup,
+  NutritionGoal,
   PainEvent,
 } from '../types/models';
 
@@ -56,6 +66,7 @@ interface CoachScreenProps {
   onDeleteBodyweightEntry: (entryId: string) => void;
   onUpdateProfile: (profile: AthleteProfile) => void;
   onApplyGlobalSwap: (oldExerciseId: string, replacement: ExerciseDefinition, reason: string) => void;
+  onOpenSpecializationBuilder: () => void;
   onTriggerEarlyDeload: () => void;
   onRemovePainEvent: (painId: string) => void;
 }
@@ -123,6 +134,7 @@ export function CoachScreen({
   onDeleteBodyweightEntry,
   onUpdateProfile,
   onApplyGlobalSwap,
+  onOpenSpecializationBuilder,
   onTriggerEarlyDeload,
   onRemovePainEvent,
 }: CoachScreenProps) {
@@ -200,6 +212,40 @@ export function CoachScreen({
     () => analyzeBodyweightTrend(bodyweightLog, profile.unit),
     [bodyweightLog, profile.unit]
   );
+
+  const periodizedMacros = useMemo(() => {
+    const bw = profile.bodyweight ?? (profile.unit === 'lb' ? 185 : 84);
+    return calculatePeriodizedMacros(
+      bw,
+      profile.unit,
+      profile.ageTier,
+      profile.nutritionGoal ?? 'recomp',
+      bwTrend
+    );
+  }, [profile.bodyweight, profile.unit, profile.ageTier, profile.nutritionGoal, bwTrend]);
+
+  const weeklyReview = useMemo(
+    () =>
+      meso
+        ? generateWeeklyCoachReview(
+            meso,
+            allMesocycles,
+            allExercises,
+            profile,
+            painHistory,
+            bodyweightLog
+          )
+        : null,
+    [meso, allMesocycles, allExercises, profile, painHistory, bodyweightLog]
+  );
+
+  const calibratedByMuscle = useMemo(() => {
+    const map = new Map<MuscleGroup, ReturnType<typeof calibratePersonalLandmarks>>();
+    for (const row of calculateWeeklyEffectiveVolume(currentWeekSessions, allExercises, profile)) {
+      map.set(row.muscle, calibratePersonalLandmarks(row.muscle, profile, allMesocycles));
+    }
+    return map;
+  }, [currentWeekSessions, allExercises, profile, allMesocycles]);
 
   const consistency = useMemo(
     () => getTrainingConsistencyCalendar(allMesocycles, 8),
@@ -343,6 +389,172 @@ export function CoachScreen({
           </div>
         </div>
       </div>
+
+      {/* Weekly Pro Coach Check-In */}
+      {meso && weeklyReview && (
+        <div
+          className={`rounded-3xl border bg-[#141923] p-4 space-y-3 ${
+            weeklyReview.status === 'red'
+              ? 'border-rose-500/45'
+              : weeklyReview.status === 'amber'
+                ? 'border-amber-500/40'
+                : 'border-emerald-500/40'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-white">
+              <ClipboardCheck className="h-4 w-4 text-emerald-400" />
+              Weekly Pro Coach Check-In
+            </div>
+            <span
+              className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                weeklyReview.status === 'red'
+                  ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
+                  : weeklyReview.status === 'amber'
+                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                    : 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+              }`}
+            >
+              {weeklyReview.statusBadge}
+            </span>
+          </div>
+
+          <div>
+            <div className="text-xs font-bold text-white">{weeklyReview.headline}</div>
+            <p className="mt-1 text-xs leading-relaxed text-slate-300">
+              {weeklyReview.executiveSummary}
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            {weeklyReview.actionItems.map((item, idx) => (
+              <div
+                key={`${item.title}-${idx}`}
+                className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-white">{item.title}</span>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[9px] font-bold uppercase ${
+                      item.priority === 'high'
+                        ? 'bg-rose-500/20 text-rose-300'
+                        : item.priority === 'medium'
+                          ? 'bg-amber-500/20 text-amber-300'
+                          : 'bg-sky-500/20 text-sky-300'
+                    }`}
+                  >
+                    {item.priority}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{item.detail}</p>
+              </div>
+            ))}
+          </div>
+
+          {weeklyReview.nextWeekHighlights.length > 0 && (
+            <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3">
+              <div className="mb-1.5 text-[11px] font-semibold text-slate-400">
+                Next-Week Auto-Prescription Preview
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {weeklyReview.nextWeekHighlights.map((h) => (
+                  <span
+                    key={h.muscle}
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                      h.delta > 0
+                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                        : h.delta < 0
+                          ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                          : 'border-slate-700 bg-[#141923] text-slate-300'
+                    }`}
+                  >
+                    {MUSCLE_LABELS[h.muscle]}:{' '}
+                    {h.delta > 0 ? `+${h.delta} set` : h.delta < 0 ? `${h.delta} set` : 'Hold'}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={onOpenSpecializationBuilder}
+            className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-xs font-bold text-emerald-300 hover:bg-emerald-500/20"
+          >
+            <Target className="h-4 w-4" />
+            Design Specialization Block (Weak-Point Architect)
+          </button>
+        </div>
+      )}
+
+      {/* Weekly Joint Torque & Axial Load Audit */}
+      {meso && weeklyReview && weeklyReview.jointAudit.metrics.length > 0 && (
+        <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-white">
+              <ShieldAlert className="h-4 w-4 text-amber-400" />
+              Weekly Joint Torque &amp; Axial Audit
+            </div>
+            <div className="flex items-center gap-1.5 text-[11px] tabular-nums">
+              <span className="rounded-full border border-slate-700 bg-[#0B0E14] px-2 py-0.5 text-slate-300">
+                High-Axial: <strong>{weeklyReview.jointAudit.highAxialSets}</strong> sets
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            {weeklyReview.jointAudit.metrics.slice(0, 5).map((jm) => {
+              const barPct = Math.min(100, Math.round((jm.currentWeekLoad / 32) * 100));
+              const tone =
+                jm.status === 'spike_warning'
+                  ? 'bg-rose-500'
+                  : jm.status === 'elevated'
+                    ? 'bg-amber-400'
+                    : 'bg-emerald-500';
+              return (
+                <div key={jm.joint} className="space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+                    <span className="font-semibold text-white">
+                      {JOINT_LABELS[jm.joint]}
+                      {jm.flaggedInProfile && (
+                        <span className="ml-1.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+                          FLAGGED
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-[11px] text-slate-300 tabular-nums">
+                      <strong>{jm.currentWeekLoad}</strong> torque units
+                      {jm.spikePct !== null && (
+                        <span
+                          className={`ml-1 font-bold ${
+                            jm.spikePct >= 25
+                              ? 'text-rose-400'
+                              : jm.spikePct > 0
+                                ? 'text-amber-300'
+                                : 'text-emerald-300'
+                          }`}
+                        >
+                          ({jm.spikePct > 0 ? `+${jm.spikePct}%` : `${jm.spikePct}%`} vs Wk{' '}
+                          {meso.currentWeek - 1})
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#0B0E14]">
+                    <div
+                      className={`h-full rounded-full ${tone}`}
+                      style={{ width: `${Math.max(6, barPct)}%` }}
+                    />
+                  </div>
+                  {jm.status !== 'safe' && (
+                    <p className="text-[10px] text-amber-200/90">{jm.note}</p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Active Mesocycle Scorecard & Block e1RM Gains */}
       {meso && mesoProgress && mesoProgress.completedWorkingSets > 0 && (
@@ -708,6 +920,37 @@ export function CoachScreen({
           </div>
         )}
 
+        {weeklyReview?.staleAlerts.map((alert) => (
+          <div
+            key={`stale-${alert.exerciseId}`}
+            className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs"
+          >
+            <div className="flex items-center gap-1.5 font-bold text-amber-300">
+              <RefreshCw className="h-3.5 w-3.5" />
+              {alert.reason === 'repeated_pain'
+                ? `Chronic Pain Rotation: ${alert.exerciseName}`
+                : `Stale Plateau Rotation: ${alert.exerciseName}`}
+            </div>
+            <p className="mt-1 text-slate-200">{alert.detail}</p>
+            {alert.recommendedSwap && (
+              <button
+                type="button"
+                onClick={() =>
+                  onApplyGlobalSwap(
+                    alert.exerciseId,
+                    alert.recommendedSwap!,
+                    alert.swapRationale
+                  )
+                }
+                className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-1.5 text-[11px] font-bold text-slate-950"
+              >
+                <ArrowRightLeft className="h-3.5 w-3.5" />
+                Rotate → {alert.recommendedSwap.name}
+              </button>
+            )}
+          </div>
+        ))}
+
         {swapOpportunities.map((item) => (
           <div
             key={item.def.id}
@@ -846,12 +1089,12 @@ export function CoachScreen({
         )}
       </div>
 
-      {/* Interactive Masters Protein & Recovery Calculator */}
+      {/* Periodized Macro & Calorie Coach (Training vs Rest Day Carb Cycling) */}
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-bold text-white">
             <Utensils className="h-4 w-4 text-emerald-400" />
-            Masters Protein & Recovery Targets
+            Periodized Macro &amp; Calorie Coach
           </div>
           <div className="flex items-center gap-1.5">
             <label className="text-[11px] text-slate-400">BW ({profile.unit})</label>
@@ -871,29 +1114,87 @@ export function CoachScreen({
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2.5">
-            <div className="text-[10px] text-slate-400">Daily Protein</div>
-            <div className="mt-0.5 text-sm font-bold text-emerald-300 tabular-nums">
-              {nutrition.dailyProteinMinG}–{nutrition.dailyProteinMaxG}g
+        {/* Nutrition Goal Phase Selector */}
+        <div className="grid grid-cols-3 gap-1.5">
+          {(
+            [
+              { id: 'lean_bulk', label: 'Lean Bulk' },
+              { id: 'recomp', label: 'Recomp' },
+              { id: 'cut', label: 'Spare Cut' },
+            ] as { id: NutritionGoal; label: string }[]
+          ).map((g) => {
+            const active = (profile.nutritionGoal ?? 'recomp') === g.id;
+            return (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => onUpdateProfile({ ...profile, nutritionGoal: g.id })}
+                className={`h-9 rounded-xl border text-xs font-bold transition ${
+                  active
+                    ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                    : 'border-slate-800 bg-[#0B0E14] text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {g.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Training Day vs Rest Day Macros */}
+        <div className="grid grid-cols-2 gap-2">
+          <div className="rounded-2xl border border-emerald-500/30 bg-[#0B0E14] p-3">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+              Training Day
+            </div>
+            <div className="mt-0.5 text-base font-bold text-white tabular-nums">
+              {periodizedMacros.trainingDay.calories.toLocaleString()} kcal
+            </div>
+            <div className="mt-1 text-[11px] text-slate-300 tabular-nums">
+              P {periodizedMacros.trainingDay.proteinG}g • C{' '}
+              {periodizedMacros.trainingDay.carbsG}g • F{' '}
+              {periodizedMacros.trainingDay.fatG}g
             </div>
           </div>
-          <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2.5">
-            <div className="text-[10px] text-slate-400">Per Meal (×4)</div>
-            <div className="mt-0.5 text-sm font-bold text-white tabular-nums">
-              {nutrition.perMealProteinMinG}–{nutrition.perMealProteinMaxG}g
+          <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
+              Rest Day
             </div>
-          </div>
-          <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2.5">
-            <div className="text-[10px] text-slate-400">Hydration</div>
-            <div className="mt-0.5 text-sm font-bold text-sky-300 tabular-nums">
-              {nutrition.hydrationLiters} L/day
+            <div className="mt-0.5 text-base font-bold text-white tabular-nums">
+              {periodizedMacros.restDay.calories.toLocaleString()} kcal
+            </div>
+            <div className="mt-1 text-[11px] text-slate-300 tabular-nums">
+              P {periodizedMacros.restDay.proteinG}g • C {periodizedMacros.restDay.carbsG}g
+              • F {periodizedMacros.restDay.fatG}g
             </div>
           </div>
         </div>
 
-        <p className="text-[11px] text-slate-300">{nutrition.anabolicNote}</p>
-        <p className="text-[11px] text-slate-400">{nutrition.creatineNote}</p>
+        <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2">
+            <div className="text-[10px] text-slate-400">Per Meal (×4)</div>
+            <div className="mt-0.5 text-xs font-bold text-emerald-300 tabular-nums">
+              ~{periodizedMacros.perMealProteinG}g protein
+            </div>
+          </div>
+          <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2">
+            <div className="text-[10px] text-slate-400">Hydration</div>
+            <div className="mt-0.5 text-xs font-bold text-sky-300 tabular-nums">
+              {periodizedMacros.hydrationLiters} L/day
+            </div>
+          </div>
+          <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2">
+            <div className="text-[10px] text-slate-400">Creatine</div>
+            <div className="mt-0.5 text-xs font-bold text-white tabular-nums">
+              5 g/day
+            </div>
+          </div>
+        </div>
+
+        <p className="rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2 text-[11px] text-emerald-100">
+          {periodizedMacros.adaptiveCoachNote}
+        </p>
+        <p className="text-[11px] text-slate-400">{nutrition.anabolicNote}</p>
       </div>
 
       {/* Weekly Volume Landmarks (Direct + 0.5x Fractional Synergists) */}
@@ -941,7 +1242,9 @@ export function CoachScreen({
           <div className="space-y-3">
             {effectiveVolumeRows
               .filter((r) => (volumeMode === 'direct' ? r.directSets > 0 : true))
-              .map(({ muscle, directSets, indirectSets, effectiveSets, landmarks }) => {
+              .map(({ muscle, directSets, indirectSets, effectiveSets, landmarks: baseLandmarks }) => {
+                const cal = calibratedByMuscle.get(muscle);
+                const landmarks = cal ? cal.calibrated : baseLandmarks;
                 const shownSets =
                   volumeMode === 'effective' ? effectiveSets : directSets;
                 const maxBar = Math.max(landmarks.mrv + 2, shownSets);
@@ -963,8 +1266,13 @@ export function CoachScreen({
                 return (
                   <div key={muscle} className="space-y-1">
                     <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
-                      <span className="font-semibold text-white">
+                      <span className="flex items-center gap-1.5 font-semibold text-white">
                         {MUSCLE_LABELS[muscle]}
+                        {cal && cal.sampleWeeks >= 2 && cal.mrvShift !== 0 && (
+                          <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-bold text-sky-300 tabular-nums">
+                            Learned {cal.mrvShift > 0 ? `+${cal.mrvShift}` : cal.mrvShift} MRV
+                          </span>
+                        )}
                       </span>
                       <span className="text-slate-300 tabular-nums">
                         <strong>{shownSets}</strong>{' '}

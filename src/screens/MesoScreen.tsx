@@ -10,12 +10,14 @@ import {
   Plus,
   RefreshCw,
   Share2,
+  Sparkles,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { MUSCLE_LABELS } from '../data/constants';
+import { detectStaleOrPainfulExercises } from '../engine/proCoach';
 import { getWeekTargetRir, isDeloadWeek } from '../engine/rirAndMeso';
 import { exportMesoToShareCode, parseTemplateFromShareCode } from '../storage/db';
 import {
@@ -23,6 +25,7 @@ import {
   ExerciseDefinition,
   Mesocycle,
   MesoTemplate,
+  PainEvent,
 } from '../types/models';
 
 interface MesoScreenProps {
@@ -30,9 +33,11 @@ interface MesoScreenProps {
   allMesocycles: Mesocycle[];
   profile: AthleteProfile;
   allExercises: ExerciseDefinition[];
+  painHistory: PainEvent[];
   onAdvanceWeek: (forceDeload?: boolean) => void;
-  onStartNextMeso: (completedMeso: Mesocycle) => void;
+  onStartNextMeso: (completedMeso: Mesocycle, rotateExerciseIds?: string[]) => void;
   onOpenMesoBuilder: () => void;
+  onOpenSpecializationBuilder: () => void;
   onImportSharedTemplate: (template: MesoTemplate) => void;
   onSelectMeso: (mesoId: string) => void;
   onDeleteMeso: (mesoId: string) => void;
@@ -44,9 +49,11 @@ export function MesoScreen({
   allMesocycles,
   profile,
   allExercises,
+  painHistory,
   onAdvanceWeek,
   onStartNextMeso,
   onOpenMesoBuilder,
+  onOpenSpecializationBuilder,
   onImportSharedTemplate,
   onSelectMeso,
   onDeleteMeso,
@@ -54,6 +61,7 @@ export function MesoScreen({
 }: MesoScreenProps) {
   const [viewingWeek, setViewingWeek] = useState<number>(meso?.currentWeek ?? 1);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [autoRotateStale, setAutoRotateStale] = useState<boolean>(true);
   const [showShareModal, setShowShareModal] = useState<boolean>(false);
   const [copiedCode, setCopiedCode] = useState<boolean>(false);
   const [showImportModal, setShowImportModal] = useState<boolean>(false);
@@ -69,6 +77,14 @@ export function MesoScreen({
   const byId = useMemo(
     () => new Map(allExercises.map((e) => [e.id, e])),
     [allExercises]
+  );
+
+  const staleOrPainful = useMemo(
+    () =>
+      meso
+        ? detectStaleOrPainfulExercises(meso, allMesocycles, allExercises, profile, painHistory)
+        : [],
+    [meso, allMesocycles, allExercises, profile, painHistory]
   );
 
   const shareCode = useMemo(() => {
@@ -236,15 +252,23 @@ export function MesoScreen({
           </button>
         </div>
 
-        {/* Share / Import Split Bar */}
-        <div className="mt-3 flex gap-2">
+        {/* Share / Import / Specialization Bar */}
+        <div className="mt-3 grid grid-cols-3 gap-1.5">
+          <button
+            type="button"
+            onClick={onOpenSpecializationBuilder}
+            className="flex h-9 items-center justify-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/12 text-[11px] font-bold text-emerald-300"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Specialize
+          </button>
           <button
             type="button"
             onClick={() => {
               setCopiedCode(false);
               setShowShareModal(true);
             }}
-            className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-[#0B0E14] text-xs font-semibold text-slate-200 hover:border-emerald-500/40"
+            className="flex h-9 items-center justify-center gap-1 rounded-xl border border-slate-700 bg-[#0B0E14] text-[11px] font-semibold text-slate-200 hover:border-emerald-500/40"
           >
             <Share2 className="h-3.5 w-3.5 text-emerald-400" />
             Share Split
@@ -255,7 +279,7 @@ export function MesoScreen({
               setImportError(null);
               setShowImportModal(true);
             }}
-            className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-[#0B0E14] text-xs font-semibold text-slate-200 hover:border-sky-500/40"
+            className="flex h-9 items-center justify-center gap-1 rounded-xl border border-slate-700 bg-[#0B0E14] text-[11px] font-semibold text-slate-200 hover:border-sky-500/40"
           >
             <Upload className="h-3.5 w-3.5 text-sky-400" />
             Import Split
@@ -329,18 +353,52 @@ export function MesoScreen({
           )}
 
           {isFinalWeek && (
-            <button
-              type="button"
-              onClick={() => onStartNextMeso(meso)}
-              className={`flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-bold ${
-                canLaunchNextMeso
-                  ? 'bg-emerald-500 text-slate-950'
-                  : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-              }`}
-            >
-              <RefreshCw className="h-4 w-4" />
-              Start Next Meso (Seeded at 87.5% Peak)
-            </button>
+            <div className="w-full space-y-2.5">
+              {staleOrPainful.length > 0 && (
+                <div className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs">
+                  <div className="font-bold text-amber-300">
+                    End-of-Block Coach Debrief ({staleOrPainful.length} Rotation Flag
+                    {staleOrPainful.length > 1 ? 's' : ''})
+                  </div>
+                  <ul className="mt-1 space-y-1 text-[11px] text-slate-200">
+                    {staleOrPainful.map((item) => (
+                      <li key={item.exerciseId}>
+                        • <strong>{item.exerciseName}</strong>
+                        {item.recommendedSwap ? ` → ${item.recommendedSwap.name}` : ''} (
+                        {item.reason === 'repeated_pain' ? 'pain' : 'plateau'})
+                      </li>
+                    ))}
+                  </ul>
+                  <label className="mt-2 flex items-center gap-2 text-[11px] font-semibold text-emerald-200">
+                    <input
+                      type="checkbox"
+                      checked={autoRotateStale}
+                      onChange={(e) => setAutoRotateStale(e.target.checked)}
+                      className="h-4 w-4 accent-emerald-500"
+                    />
+                    Auto-rotate flagged lifts for fresh stimulus in next block
+                  </label>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  onStartNextMeso(
+                    meso,
+                    autoRotateStale ? staleOrPainful.map((s) => s.exerciseId) : []
+                  )
+                }
+                className={`flex h-11 w-full items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-bold ${
+                  canLaunchNextMeso
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                }`}
+              >
+                <RefreshCw className="h-4 w-4" />
+                Start Next Meso (Seeded at 87.5% Peak)
+              </button>
+            </div>
           )}
         </div>
       </div>
