@@ -1,7 +1,9 @@
 import {
+  Bell,
   Download,
   Dumbbell,
   FileSpreadsheet,
+  HardDrive,
   RotateCcw,
   ShieldAlert,
   Smartphone,
@@ -28,12 +30,17 @@ import {
   JointStatus,
   WeightUnit,
 } from '../types/models';
-import { usePwaInstall } from '../utils/device';
+import {
+  requestNotificationPermission,
+  usePersistentStorageStatus,
+  usePwaInstall,
+} from '../utils/device';
 
 interface ProfileScreenProps {
   appState: AppState;
   allExercises: ExerciseDefinition[];
   onUpdateProfile: (profile: AthleteProfile) => void;
+  onMarkBackupExported: () => void;
   onImportState: (imported: AppState) => void;
   onResetAll: () => void;
 }
@@ -111,14 +118,21 @@ export function ProfileScreen({
   appState,
   allExercises,
   onUpdateProfile,
+  onMarkBackupExported,
   onImportState,
   onResetAll,
 }: ProfileScreenProps) {
   const { profile } = appState;
   const { canInstall, isInstalled, promptInstall } = usePwaInstall();
+  const { persisted, usageKb, ensurePersisted } = usePersistentStorageStatus();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+
+  const completedWorkoutsCount = appState.mesocycles.reduce(
+    (sum, m) => sum + m.sessions.filter((s) => s.status === 'completed').length,
+    0
+  );
 
   const cycleJoint = (joint: JointRegion) => {
     const cur = profile.joints[joint].status;
@@ -152,6 +166,7 @@ export function ProfileScreen({
     a.download = `mesowise-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
+    onMarkBackupExported();
     setStatusMsg('Backup JSON downloaded.');
   };
 
@@ -311,6 +326,34 @@ export function ProfileScreen({
             className="h-5 w-5 accent-emerald-500"
           />
         </label>
+
+        <div className="flex items-center justify-between gap-2 border-t border-[#1E2635] pt-3 text-xs text-slate-200">
+          <div className="flex items-center gap-1.5">
+            <Bell className="h-3.5 w-3.5 text-sky-400" />
+            <span>Background Lock-Screen Rest Alerts</span>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              if (profile.restNotificationsEnabled) {
+                onUpdateProfile({ ...profile, restNotificationsEnabled: false });
+              } else {
+                const granted = await requestNotificationPermission();
+                onUpdateProfile({ ...profile, restNotificationsEnabled: granted });
+                if (!granted) {
+                  setStatusMsg('Allow notifications in Chrome settings to enable lock-screen timer alerts.');
+                }
+              }
+            }}
+            className={`rounded-xl border px-3 py-1 text-[11px] font-bold ${
+              profile.restNotificationsEnabled
+                ? 'border-emerald-500/45 bg-emerald-500/20 text-emerald-300'
+                : 'border-slate-700 bg-[#0B0E14] text-slate-400'
+            }`}
+          >
+            {profile.restNotificationsEnabled ? 'Enabled' : 'Enable'}
+          </button>
+        </div>
       </div>
 
       {/* Injury & Joint Profile */}
@@ -497,7 +540,31 @@ export function ProfileScreen({
 
       {/* Offline Data Backup & Spreadsheet Export */}
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
-        <h2 className="text-sm font-bold text-white">Offline Data Backup & Export</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-white">Offline Data &amp; Durable Storage</h2>
+          <button
+            type="button"
+            onClick={() => void ensurePersisted()}
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+              persisted
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                : 'border-slate-700 bg-[#0B0E14] text-slate-300'
+            }`}
+          >
+            <HardDrive className="h-3 w-3" />
+            {persisted ? 'Durable Storage Locked ✓' : 'Lock Durable Storage'}
+            {usageKb !== null ? ` (${usageKb} KB)` : ''}
+          </button>
+        </div>
+
+        <p className="text-[11px] text-slate-400">
+          {appState.lastExportedAt
+            ? `Last JSON backup exported on ${appState.lastExportedAt.slice(0, 10)}.`
+            : completedWorkoutsCount >= 3
+              ? `You have ${completedWorkoutsCount} logged workouts stored locally — export a quick JSON backup periodically.`
+              : 'All training data lives 100% locally in IndexedDB on your device.'}
+        </p>
+
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"

@@ -17,6 +17,7 @@ import {
   WorkoutSession,
 } from '../types/models';
 import { getAdaptedLandmarks } from './landmarks';
+import { roundToIncrement } from './progression';
 
 export interface PlateBreakdown {
   barWeight: number;
@@ -163,6 +164,24 @@ export interface SupersetPairCheck {
   goodPair: boolean;
   label: string;
   note: string;
+}
+
+export interface MesoExerciseGain {
+  exerciseId: string;
+  exerciseName: string;
+  startE1RM: number;
+  peakE1RM: number;
+  deltaUnits: number;
+  deltaPct: number;
+}
+
+export interface MesoProgressSummary {
+  completedSessions: number;
+  totalGeneratedSessions: number;
+  completedWorkingSets: number;
+  totalTonnage: number;
+  avgPainScore: number;
+  topGains: MesoExerciseGain[];
 }
 
 /**
@@ -336,6 +355,28 @@ export function getExercisePRs(
     bestSetLabel,
     lastSession: history[history.length - 1],
     totalSessions: history.length,
+  };
+}
+
+/**
+ * Looks up the athlete's most recent completed working weight for an exercise across
+ * all saved mesocycles and computes a rounded starting target weight (e.g. 90% for Week 1 3-RIR ramp,
+ * or 100% when adding/swapping mid-block).
+ */
+export function getSeedWeightFromHistory(
+  exerciseId: string,
+  mesocycles: Mesocycle[],
+  increment: number,
+  ratio = 0.9
+): { weight: number; sourceLabel: string } | null {
+  if (!mesocycles || mesocycles.length === 0) return null;
+  const prs = getExercisePRs(exerciseId, mesocycles);
+  if (!prs.lastSession || prs.lastSession.topWeight <= 0) return null;
+  const seeded = roundToIncrement(prs.lastSession.topWeight * ratio, increment);
+  if (seeded <= 0) return null;
+  return {
+    weight: seeded,
+    sourceLabel: `${prs.lastSession.topWeight} × ${prs.lastSession.topReps}`,
   };
 }
 
@@ -1203,5 +1244,85 @@ export function areExercisesAntagonistSafe(
     goodPair: true,
     label: 'Non-Competing Pair',
     note: 'Independent muscle groups — efficient time-saving superset with minimal fatigue crossover.',
+  };
+}
+
+/**
+ * Summarizes block-wide hypertrophy progress (session adherence, working sets, tonnage,
+ * average joint pain, and multi-week e1RM strength gains) across a mesocycle.
+ */
+export function summarizeMesoProgress(
+  meso: Mesocycle,
+  allExercises: ExerciseDefinition[]
+): MesoProgressSummary {
+  const byId = new Map(allExercises.map((e) => [e.id, e]));
+  let completedSessions = 0;
+  let completedWorkingSets = 0;
+  let totalTonnage = 0;
+  let painSum = 0;
+  let painCount = 0;
+
+  // Map exerciseId -> chronological week e1RM entries (excluding deload)
+  const e1rmByEx = new Map<string, { week: number; e1rm: number }[]>();
+
+  const sortedSessions = [...meso.sessions].sort(
+    (a, b) => a.weekNumber - b.weekNumber || a.dayIndex - b.dayIndex
+  );
+
+  for (const sess of sortedSessions) {
+    if (sess.status === 'completed') {
+      completedSessions += 1;
+    }
+    for (const ex of sess.exercises) {
+      let sessionBestE1 = 0;
+      for (const s of ex.sets) {
+        if (s.isWarmup || !s.completed) continue;
+        completedWorkingSets += 1;
+        const w = s.weight ?? 0;
+        const r = s.reps ?? 0;
+        totalTonnage += w * r;
+        painSum += s.painScore ?? 0;
+        painCount += 1;
+        if (!sess.isDeload && w > 0 && r > 0) {
+          const e1 = calculateE1RM(w, r);
+          if (e1 > sessionBestE1) sessionBestE1 = e1;
+        }
+      }
+      if (sessionBestE1 > 0 && !sess.isDeload) {
+        const list = e1rmByEx.get(ex.exerciseId) ?? [];
+        list.push({ week: sess.weekNumber, e1rm: sessionBestE1 });
+        e1rmByEx.set(ex.exerciseId, list);
+      }
+    }
+  }
+
+  const topGains: MesoExerciseGain[] = [];
+  for (const [exerciseId, entries] of e1rmByEx.entries()) {
+    if (entries.length < 2) continue;
+    const startE1RM = entries[0].e1rm;
+    const peakE1RM = Math.max(...entries.slice(1).map((e) => e.e1rm));
+    const deltaUnits = peakE1RM - startE1RM;
+    if (startE1RM > 0 && deltaUnits !== 0) {
+      const deltaPct = Number(((deltaUnits / startE1RM) * 100).toFixed(1));
+      topGains.push({
+        exerciseId,
+        exerciseName: byId.get(exerciseId)?.name ?? exerciseId,
+        startE1RM,
+        peakE1RM,
+        deltaUnits,
+        deltaPct,
+      });
+    }
+  }
+
+  topGains.sort((a, b) => b.deltaPct - a.deltaPct);
+
+  return {
+    completedSessions,
+    totalGeneratedSessions: meso.sessions.length,
+    completedWorkingSets,
+    totalTonnage: Math.round(totalTonnage),
+    avgPainScore: painCount > 0 ? Number((painSum / painCount).toFixed(2)) : 0,
+    topGains: topGains.slice(0, 5),
   };
 }

@@ -5,6 +5,7 @@ import {
   Dumbbell,
   ShieldAlert,
   Sparkles,
+  Upload,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
@@ -17,6 +18,7 @@ import {
 } from '../data/constants';
 import { MESO_TEMPLATES } from '../data/templates';
 import { assessExerciseSafety } from '../engine/injuryAdvisor';
+import { parseTemplateFromShareCode } from '../storage/db';
 import {
   AgeTier,
   AthleteProfile,
@@ -58,10 +60,19 @@ export function OnboardingScreen({
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('masters-upper-lower-4');
   const [mesoName, setMesoName] = useState<string>('Joint-Friendly Hypertrophy Block');
   const [totalWeeks, setTotalWeeks] = useState<number>(5);
+  const [importedTpl, setImportedTpl] = useState<MesoTemplate | null>(null);
+  const [showImportBox, setShowImportBox] = useState<boolean>(false);
+  const [importDraft, setImportDraft] = useState<string>('');
+  const [importErr, setImportErr] = useState<string | null>(null);
+
+  const availableTemplates = useMemo(
+    () => (importedTpl ? [importedTpl, ...MESO_TEMPLATES] : MESO_TEMPLATES),
+    [importedTpl]
+  );
 
   const selectedTemplate = useMemo(
-    () => MESO_TEMPLATES.find((t) => t.id === selectedTemplateId) ?? MESO_TEMPLATES[0],
-    [selectedTemplateId]
+    () => availableTemplates.find((t) => t.id === selectedTemplateId) ?? availableTemplates[0],
+    [availableTemplates, selectedTemplateId]
   );
 
   const byExerciseId = useMemo(
@@ -103,7 +114,7 @@ export function OnboardingScreen({
   const flaggedJoints = ALL_JOINTS.filter((j) => profile.joints[j].status !== 'healthy');
 
   const templatePreview = useMemo(() => {
-    return MESO_TEMPLATES.map((tpl) => {
+    return availableTemplates.map((tpl) => {
       let autoSwaps = 0;
       let modified = 0;
       for (const day of tpl.days) {
@@ -118,7 +129,7 @@ export function OnboardingScreen({
       }
       return { template: tpl, autoSwaps, modified };
     });
-  }, [byExerciseId, profile]);
+  }, [availableTemplates, byExerciseId, profile]);
 
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-[460px] flex-col bg-[#0B0E14] px-4 pb-8 pt-6">
@@ -377,6 +388,53 @@ export function OnboardingScreen({
             <p className="mt-1 text-xs text-slate-400">
               Each block ramps from 3 RIR to {profile.jointSafeRirFloor ? '1 RIR' : '0 RIR'}, followed by an automatic deload week.
             </p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-800 bg-[#141923] p-3">
+            <button
+              type="button"
+              onClick={() => setShowImportBox((o) => !o)}
+              className="flex w-full items-center justify-between text-left text-xs font-semibold text-sky-300"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Upload className="h-3.5 w-3.5" />
+                Have a friend&apos;s shared split code? Import Split
+              </span>
+              <span className="text-[11px] text-slate-400">{showImportBox ? 'Hide' : 'Paste'}</span>
+            </button>
+            {showImportBox && (
+              <div className="mt-2.5 space-y-2">
+                <textarea
+                  rows={3}
+                  value={importDraft}
+                  onChange={(e) => {
+                    setImportDraft(e.target.value);
+                    setImportErr(null);
+                  }}
+                  placeholder="Paste MESOWISE_SPLIT:... code here"
+                  className="w-full rounded-xl border border-slate-700 bg-[#0B0E14] p-2.5 font-mono text-[11px] text-white focus:border-emerald-500 focus:outline-none"
+                />
+                {importErr && <p className="text-[11px] text-rose-400">{importErr}</p>}
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      const parsed = parseTemplateFromShareCode(importDraft);
+                      setImportedTpl(parsed);
+                      setSelectedTemplateId(parsed.id);
+                      setMesoName(parsed.name);
+                      setTotalWeeks(parsed.recommendedWeeks);
+                      setShowImportBox(false);
+                    } catch (err) {
+                      setImportErr(err instanceof Error ? err.message : 'Invalid split code.');
+                    }
+                  }}
+                  className="h-9 w-full rounded-xl bg-sky-500 text-xs font-bold text-slate-950"
+                >
+                  Apply Shared Split
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="space-y-2.5">

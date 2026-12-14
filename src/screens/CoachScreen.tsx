@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { MuscleBodyMap } from '../components/MuscleBodyMap';
 import { SimpleBarChart, SimpleLineChart } from '../components/SimpleCharts';
 import { JOINT_LABELS, JOINT_STATUS_LABELS, MUSCLE_LABELS } from '../data/constants';
 import {
@@ -29,6 +30,7 @@ import {
   getJointGraduationCandidates,
   getTrainingConsistencyCalendar,
   getWeeklyMesoTrend,
+  summarizeMesoProgress,
 } from '../engine/analytics';
 import { shouldSuggestDeloadOrRecovery } from '../engine/feedback';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from '../engine/injuryAdvisor';
@@ -204,6 +206,11 @@ export function CoachScreen({
     [allMesocycles]
   );
 
+  const mesoProgress = useMemo(
+    () => (meso ? summarizeMesoProgress(meso, allExercises) : null),
+    [meso, allExercises]
+  );
+
   // Weekly volume per trained muscle (Direct + 0.5× Fractional Synergists)
   const effectiveVolumeRows = useMemo(
     () => calculateWeeklyEffectiveVolume(currentWeekSessions, allExercises, profile),
@@ -336,6 +343,66 @@ export function CoachScreen({
           </div>
         </div>
       </div>
+
+      {/* Active Mesocycle Scorecard & Block e1RM Gains */}
+      {meso && mesoProgress && mesoProgress.completedWorkingSets > 0 && (
+        <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-white">
+              <Award className="h-4 w-4 text-emerald-400" />
+              Block Progress Scorecard
+            </div>
+            <span className="text-[11px] text-slate-400 tabular-nums">
+              {mesoProgress.completedSessions}/{mesoProgress.totalGeneratedSessions} sessions
+            </span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2.5">
+              <div className="text-[10px] text-slate-400">Logged Sets</div>
+              <div className="mt-0.5 text-sm font-bold text-emerald-300 tabular-nums">
+                {mesoProgress.completedWorkingSets}
+              </div>
+            </div>
+            <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2.5">
+              <div className="text-[10px] text-slate-400">Block Tonnage</div>
+              <div className="mt-0.5 text-sm font-bold text-white tabular-nums">
+                {mesoProgress.totalTonnage.toLocaleString()} {profile.unit}
+              </div>
+            </div>
+            <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2.5">
+              <div className="text-[10px] text-slate-400">Avg Set Pain</div>
+              <div className="mt-0.5 text-sm font-bold text-sky-300 tabular-nums">
+                {mesoProgress.avgPainScore}/10
+              </div>
+            </div>
+          </div>
+
+          {mesoProgress.topGains.length > 0 && (
+            <div className="space-y-1.5 rounded-2xl border border-slate-800 bg-[#0B0E14] p-3">
+              <div className="text-[11px] font-semibold text-slate-400">
+                Block e1RM Strength Gains (Baseline → Peak)
+              </div>
+              {mesoProgress.topGains.map((g) => (
+                <div
+                  key={g.exerciseId}
+                  className="flex items-center justify-between gap-2 text-xs tabular-nums"
+                >
+                  <span className="truncate font-medium text-slate-200">{g.exerciseName}</span>
+                  <span
+                    className={`shrink-0 font-bold ${
+                      g.deltaUnits >= 0 ? 'text-emerald-300' : 'text-amber-300'
+                    }`}
+                  >
+                    {g.startE1RM} → {g.peakE1RM} {profile.unit} (
+                    {g.deltaPct > 0 ? `+${g.deltaPct}%` : `${g.deltaPct}%`})
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 8-Week Training Consistency Calendar & Streaks */}
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
@@ -868,6 +935,8 @@ export function CoachScreen({
               </button>
             </div>
           </div>
+
+          <MuscleBodyMap rows={effectiveVolumeRows} mode={volumeMode} />
 
           <div className="space-y-3">
             {effectiveVolumeRows

@@ -15,10 +15,13 @@ import {
   HeartPulse,
   History,
   Link2,
+  NotebookPen,
   Plus,
+  RotateCcw,
   Settings2,
   ShieldAlert,
   ShieldCheck,
+  SkipForward,
   Sparkles,
   StickyNote,
   Sun,
@@ -45,6 +48,7 @@ import {
   calculateStimulusQuality,
   evaluateReadiness,
   getExercisePRs,
+  getSeedWeightFromHistory,
   getSessionSummaryStats,
   scoreReadiness,
 } from '../engine/analytics';
@@ -178,6 +182,7 @@ export function WorkoutScreen({
   const [briefingOpen, setBriefingOpen] = useState<boolean>(true);
   const [prehabOpen, setPrehabOpen] = useState<boolean>(true);
   const [readinessOpen, setReadinessOpen] = useState<boolean>(false);
+  const [editingSessionNote, setEditingSessionNote] = useState<boolean>(false);
   const [pacerExId, setPacerExId] = useState<string | null>(null);
   const [checkedPrehab, setCheckedPrehab] = useState<Record<string, boolean>>({});
   const [expandedWarmups, setExpandedWarmups] = useState<Record<string, boolean>>({});
@@ -209,7 +214,10 @@ export function WorkoutScreen({
       const found = weekSessions.find((s) => s.id === selectedSessionId);
       if (found) return found;
     }
-    return weekSessions.find((s) => s.status !== 'completed') ?? weekSessions[0];
+    return (
+      weekSessions.find((s) => s.status !== 'completed' && s.status !== 'skipped') ??
+      weekSessions[0]
+    );
   }, [weekSessions, selectedSessionId]);
 
   useEffect(() => {
@@ -300,7 +308,9 @@ export function WorkoutScreen({
     );
   }
 
-  const allWeekCompleted = weekSessions.every((s) => s.status === 'completed');
+  const allWeekCompleted = weekSessions.every(
+    (s) => s.status === 'completed' || s.status === 'skipped'
+  );
   const elapsedMin = activeSession.startedAt
     ? Math.max(
         1,
@@ -403,6 +413,8 @@ export function WorkoutScreen({
     const targetRir = activeSession.stiffToday
       ? Math.min(4, activeSession.targetRir + 1)
       : activeSession.targetRir;
+    const seed = getSeedWeightFromHistory(exercise.id, allMesocycles, inc, 1.0);
+    const seedWt = seed?.weight ?? 0;
 
     const newSlot: SessionExercise = {
       id: `ex-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -414,19 +426,21 @@ export function WorkoutScreen({
       increment: inc,
       startNumSets: 3,
       numSets: 3,
-      lastWeight: null,
+      lastWeight: seedWt > 0 ? seedWt : null,
       weightIncreasedThisWeek: false,
       eccentricOverride: safety.level !== 'safe' ? safety.tempoCue : undefined,
-      coachNote: `Added to session: ${adjRange.min}–${adjRange.max} reps @ ${targetRir} RIR.`,
+      coachNote: seed
+        ? `Added to session: auto-seeded from prior log (${seed.sourceLabel}) @ ${targetRir} RIR.`
+        : `Added to session: ${adjRange.min}–${adjRange.max} reps @ ${targetRir} RIR.`,
       sets: Array.from({ length: 3 }, (_, idx) => ({
         id: `set-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
         setNumber: idx + 1,
         side: 'both',
-        targetWeight: 0,
+        targetWeight: seedWt,
         targetRepsMin: adjRange.min,
         targetRepsMax: adjRange.max,
         targetRir,
-        weight: null,
+        weight: seedWt > 0 ? seedWt : null,
         reps: null,
         rir: null,
         painScore: 0,
@@ -660,6 +674,8 @@ export function WorkoutScreen({
       profile.unit === 'lb'
         ? replacement.defaultIncrementLb
         : replacement.defaultIncrementKg;
+    const seed = getSeedWeightFromHistory(replacement.id, allMesocycles, newInc, 1.0);
+    const seedWt = seed?.weight ?? 0;
 
     updateExercise(sessionExerciseId, (cur) => ({
       ...cur,
@@ -668,11 +684,14 @@ export function WorkoutScreen({
       targetMinReps: adjRange.min,
       targetMaxReps: adjRange.max,
       increment: newInc,
+      lastWeight: seedWt > 0 ? seedWt : cur.lastWeight,
       swappedFromId: cur.exerciseId,
       swapReason: reason,
       eccentricOverride:
         safety.level !== 'safe' ? safety.tempoCue : replacement.eccentricCue,
-      coachNote: `Swapped to ${replacement.name}: ${reason}`,
+      coachNote: seed
+        ? `Swapped to ${replacement.name} (auto-seeded from prior ${seed.sourceLabel}): ${reason}`
+        : `Swapped to ${replacement.name}: ${reason}`,
       sets: cur.sets
         .filter((s) => !s.isWarmup)
         .map((s, idx) =>
@@ -682,8 +701,8 @@ export function WorkoutScreen({
                 ...s,
                 setNumber: idx + 1,
                 side: 'both',
-                targetWeight: 0,
-                weight: null,
+                targetWeight: seedWt,
+                weight: seedWt > 0 ? seedWt : null,
                 targetRepsMin: adjRange.min,
                 targetRepsMax: adjRange.max,
                 painScore: 0,
@@ -995,6 +1014,7 @@ export function WorkoutScreen({
           {weekSessions.map((sess, idx) => {
             const selected = sess.id === activeSession.id;
             const done = sess.status === 'completed';
+            const skipped = sess.status === 'skipped';
             return (
               <button
                 key={sess.id}
@@ -1005,14 +1025,60 @@ export function WorkoutScreen({
                     ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
                     : done
                       ? 'border-emerald-500/25 bg-[#0B0E14] text-emerald-400/80'
-                      : 'border-slate-800 bg-[#0B0E14] text-slate-400'
+                      : skipped
+                        ? 'border-slate-700 bg-[#0B0E14] text-slate-500 line-through'
+                        : 'border-slate-800 bg-[#0B0E14] text-slate-400'
                 }`}
               >
                 {done && <Check className="h-3 w-3" />}
+                {skipped && <SkipForward className="h-3 w-3" />}
                 Day {idx + 1}
               </button>
             );
           })}
+        </div>
+
+        {/* Session Journal Note */}
+        <div className="mt-2.5 border-t border-[#1E2635] pt-2">
+          {editingSessionNote ? (
+            <input
+              type="text"
+              autoFocus
+              defaultValue={activeSession.sessionNote ?? ''}
+              placeholder="Session journal (energy, sleep, gym setup, joint feel)..."
+              onBlur={(e) => {
+                onUpdateSession({
+                  ...activeSession,
+                  sessionNote: e.target.value.trim() || undefined,
+                });
+                setEditingSessionNote(false);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  onUpdateSession({
+                    ...activeSession,
+                    sessionNote: e.currentTarget.value.trim() || undefined,
+                  });
+                  setEditingSessionNote(false);
+                }
+              }}
+              aria-label="Session journal note"
+              className="h-9 w-full rounded-xl border border-emerald-500/60 bg-[#0B0E14] px-3 text-xs text-white focus:outline-none"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setEditingSessionNote(true)}
+              className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 hover:text-emerald-300"
+            >
+              <NotebookPen className="h-3.5 w-3.5 text-emerald-400" />
+              {activeSession.sessionNote ? (
+                <span className="text-slate-300">Journal: {activeSession.sessionNote}</span>
+              ) : (
+                <span>+ Add workout journal note</span>
+              )}
+            </button>
+          )}
         </div>
       </div>
 
@@ -1859,6 +1925,25 @@ export function WorkoutScreen({
                             >
                               +{ex.increment}
                             </button>
+                            {idx > 0 &&
+                              workingSets[idx - 1]?.weight !== null &&
+                              workingSets[idx - 1]?.reps !== null && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const prevSet = workingSets[idx - 1];
+                                    updateSet(ex.id, set.id, {
+                                      weight: prevSet.weight,
+                                      reps: prevSet.reps,
+                                      rir: prevSet.rir ?? set.targetRir,
+                                    });
+                                  }}
+                                  aria-label={`Copy weight and reps from set ${idx}`}
+                                  className="rounded-md border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300"
+                                >
+                                  =Set {idx}
+                                </button>
+                              )}
                             {(def.equipment === 'barbell' ||
                               def.equipment === 'smith' ||
                               def.equipment === 'machine') &&
@@ -2208,21 +2293,81 @@ export function WorkoutScreen({
         Add Exercise to Today&apos;s Workout
       </button>
 
-      {/* Finish Workout Button */}
-      <button
-        type="button"
-        onClick={handleFinishWorkout}
-        className={`flex h-13 w-full items-center justify-center gap-2 rounded-2xl text-sm font-bold transition active:scale-[0.99] ${
-          activeSession.status === 'completed'
-            ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-            : 'bg-emerald-500 text-slate-950'
-        }`}
-      >
-        <Check className="h-5 w-5" />
-        {activeSession.status === 'completed'
-          ? 'View Session Summary & Update'
-          : 'Finish Workout'}
-      </button>
+      {/* Finish / Skip / Reopen Session Controls */}
+      <div className="space-y-2">
+        {activeSession.status === 'skipped' ? (
+          <div className="rounded-2xl border border-slate-700 bg-[#141923] p-4 text-center">
+            <div className="text-sm font-bold text-slate-200">Session Marked Skipped</div>
+            <p className="mt-0.5 text-xs text-slate-400">
+              This day won&apos;t block advancing to next week. Reopen anytime if plans change.
+            </p>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSession({
+                  ...activeSession,
+                  status: 'in_progress',
+                })
+              }
+              className="mt-3 inline-flex h-10 items-center gap-1.5 rounded-xl bg-emerald-500 px-4 text-xs font-bold text-slate-950"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reopen Session
+            </button>
+          </div>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={handleFinishWorkout}
+              className={`flex h-13 w-full items-center justify-center gap-2 rounded-2xl text-sm font-bold transition active:scale-[0.99] ${
+                activeSession.status === 'completed'
+                  ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  : 'bg-emerald-500 text-slate-950'
+              }`}
+            >
+              <Check className="h-5 w-5" />
+              {activeSession.status === 'completed'
+                ? 'View Session Summary & Update'
+                : 'Finish Workout'}
+            </button>
+
+            <div className="flex justify-center">
+              {activeSession.status === 'completed' ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSession({
+                      ...activeSession,
+                      status: 'in_progress',
+                      completedAt: undefined,
+                    })
+                  }
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-800 bg-[#141923] px-3.5 text-xs font-semibold text-slate-300 hover:border-emerald-500/40"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-emerald-400" />
+                  Reopen Session to Edit Logs
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectSessionId(activeSession.id);
+                    onUpdateSession({
+                      ...activeSession,
+                      status: 'skipped',
+                    });
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-800 bg-[#141923] px-3.5 text-xs font-medium text-slate-400 hover:text-slate-200"
+                >
+                  <SkipForward className="h-3.5 w-3.5" />
+                  Skip Today&apos;s Session (Travel / Rest)
+                </button>
+              )}
+            </div>
+          </>
+        )}
+      </div>
 
       {/* Modals */}
       {swapTarget && (

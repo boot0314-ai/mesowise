@@ -200,10 +200,13 @@ export function MesoScreen({
     .filter((s) => s.weekNumber === viewingWeek)
     .sort((a, b) => a.dayIndex - b.dayIndex);
 
-  const completedCount = currentSessions.filter((s) => s.status === 'completed').length;
+  const completedCount = currentSessions.filter(
+    (s) => s.status === 'completed' || s.status === 'skipped'
+  ).length;
   const isFinalWeek = meso.currentWeek >= meso.totalWeeks;
   const canLaunchNextMeso =
-    isFinalWeek && currentSessions.every((s) => s.status === 'completed');
+    isFinalWeek &&
+    currentSessions.every((s) => s.status === 'completed' || s.status === 'skipped');
 
   const actualDaysPerWeek = currentSessions.length;
 
@@ -356,6 +359,7 @@ export function MesoScreen({
         {displayedSessions.map((sess) => {
           const totalSets = sess.exercises.reduce((acc, ex) => acc + ex.numSets, 0);
           const done = sess.status === 'completed';
+          const skipped = sess.status === 'skipped';
           const feedbackEntries = Object.values(sess.feedback);
           const isCurrentWeekSession = viewingWeek === meso.currentWeek;
 
@@ -389,15 +393,29 @@ export function MesoScreen({
                     className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                       done
                         ? 'bg-emerald-500/15 text-emerald-300'
-                        : sess.status === 'in_progress'
-                          ? 'bg-amber-500/15 text-amber-300'
-                          : 'bg-slate-800 text-slate-300'
+                        : skipped
+                          ? 'bg-slate-800 text-slate-400'
+                          : sess.status === 'in_progress'
+                            ? 'bg-amber-500/15 text-amber-300'
+                            : 'bg-slate-800 text-slate-300'
                     }`}
                   >
-                    {done ? 'Completed' : sess.status === 'in_progress' ? 'In Progress' : 'Planned'}
+                    {done
+                      ? 'Completed'
+                      : skipped
+                        ? 'Skipped'
+                        : sess.status === 'in_progress'
+                          ? 'In Progress'
+                          : 'Planned'}
                   </span>
                 </div>
               </div>
+
+              {sess.sessionNote && (
+                <p className="mt-2 rounded-xl border border-slate-800 bg-[#0B0E14] px-2.5 py-1.5 text-[11px] italic text-slate-300">
+                  &ldquo;{sess.sessionNote}&rdquo;
+                </p>
+              )}
 
               <div className="mt-2.5 space-y-1">
                 {sess.exercises.map((ex) => {

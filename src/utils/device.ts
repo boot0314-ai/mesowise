@@ -42,15 +42,49 @@ export async function releaseWakeLock(): Promise<void> {
 }
 
 /**
- * Triggers vibration + optional synthesized Web Audio double-chime when rest timer finishes.
+ * Triggers vibration + optional synthesized Web Audio double-chime + optional background
+ * system notification when rest timer finishes.
  */
-export function triggerRestCompleteFeedback(soundEnabled = true): void {
+export function triggerRestCompleteFeedback(
+  soundEnabled = true,
+  notificationsEnabled = false,
+  label = 'Rest Timer'
+): void {
   try {
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
       navigator.vibrate([200, 100, 200]);
     }
   } catch {
     // Ignore vibration denial
+  }
+
+  if (
+    notificationsEnabled &&
+    typeof window !== 'undefined' &&
+    'Notification' in window &&
+    Notification.permission === 'granted' &&
+    typeof document !== 'undefined' &&
+    document.visibilityState !== 'visible'
+  ) {
+    try {
+      if ('serviceWorker' in navigator && navigator.serviceWorker.ready) {
+        void navigator.serviceWorker.ready.then((reg) =>
+          reg.showNotification('Rest Complete — Ready for Next Set', {
+            body: `${label} finished. Time to lift!`,
+            icon: './icons/icon-192.png',
+            tag: 'mesowise-rest-complete',
+          })
+        );
+      } else {
+        new Notification('Rest Complete — Ready for Next Set', {
+          body: `${label} finished. Time to lift!`,
+          icon: './icons/icon-192.png',
+          tag: 'mesowise-rest-complete',
+        });
+      }
+    } catch {
+      // Ignore notification restrictions
+    }
   }
 
   if (!soundEnabled) return;
@@ -232,4 +266,66 @@ export function useSwUpdateAvailable(): {
   };
 
   return { updateReady, applyUpdate };
+}
+
+/**
+ * Requests browser Notification permission inside a user gesture for background rest timer alerts.
+ */
+export async function requestNotificationPermission(): Promise<boolean> {
+  try {
+    if (typeof window === 'undefined' || !('Notification' in window)) return false;
+    if (Notification.permission === 'granted') return true;
+    if (Notification.permission === 'denied') return false;
+    const res = await Notification.requestPermission();
+    return res === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Requests and inspects StorageManager durable persistence (`navigator.storage.persist()`)
+ * so Android Chrome protects IndexedDB workout logs from low-disk eviction.
+ */
+export function usePersistentStorageStatus() {
+  const [persisted, setPersisted] = useState<boolean | null>(null);
+  const [usageKb, setUsageKb] = useState<number | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    const check = async () => {
+      try {
+        if (typeof navigator === 'undefined' || !navigator.storage) return;
+        if (navigator.storage.persisted) {
+          const isPersisted = await navigator.storage.persisted();
+          if (mounted) setPersisted(isPersisted);
+        }
+        if (navigator.storage.estimate) {
+          const est = await navigator.storage.estimate();
+          if (mounted && typeof est.usage === 'number') {
+            setUsageKb(Math.max(1, Math.round(est.usage / 1024)));
+          }
+        }
+      } catch {
+        // Ignore storage API restrictions
+      }
+    };
+    void check();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const ensurePersisted = async (): Promise<boolean> => {
+    try {
+      if (typeof navigator === 'undefined' || !navigator.storage?.persist) return false;
+      const ok = await navigator.storage.persist();
+      setPersisted(ok);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  return { persisted, usageKb, ensurePersisted };
 }

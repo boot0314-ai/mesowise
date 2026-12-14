@@ -4,6 +4,7 @@ import {
   ArrowRight,
   ArrowRightLeft,
   ArrowUp,
+  BookmarkPlus,
   Check,
   Minus,
   Plus,
@@ -32,6 +33,9 @@ interface MesoBuilderModalProps {
   allExercises: ExerciseDefinition[];
   profile: AthleteProfile;
   painHistory: PainEvent[];
+  savedTemplates?: MesoTemplate[];
+  onSaveCustomTemplate?: (template: MesoTemplate) => void;
+  onDeleteSavedTemplate?: (templateId: string) => void;
   onCreate: (
     template: MesoTemplate,
     name: string,
@@ -57,6 +61,9 @@ export function MesoBuilderModal({
   allExercises,
   profile,
   painHistory,
+  savedTemplates = [],
+  onSaveCustomTemplate,
+  onDeleteSavedTemplate,
   onCreate,
   onClose,
 }: MesoBuilderModalProps) {
@@ -65,9 +72,18 @@ export function MesoBuilderModal({
     [allExercises]
   );
 
+  const combinedTemplates = useMemo(
+    () => [...savedTemplates, ...MESO_TEMPLATES],
+    [savedTemplates]
+  );
+
   const [step, setStep] = useState<1 | 2>(1);
-  const [templateId, setTemplateId] = useState<string>(MESO_TEMPLATES[0].id);
-  const selected = MESO_TEMPLATES.find((t) => t.id === templateId) ?? MESO_TEMPLATES[0];
+  const [templateId, setTemplateId] = useState<string>(
+    (savedTemplates[0] ?? MESO_TEMPLATES[0]).id
+  );
+  const [savedToast, setSavedToast] = useState<boolean>(false);
+  const selected =
+    combinedTemplates.find((t) => t.id === templateId) ?? combinedTemplates[0];
 
   const [name, setName] = useState<string>(selected.name);
   const [totalWeeks, setTotalWeeks] = useState<number>(selected.recommendedWeeks);
@@ -243,6 +259,26 @@ export function MesoBuilderModal({
     onCreate(builtTemplate, name.trim() || selected.name, totalWeeks, priorities);
   };
 
+  const handleSaveAsTemplate = () => {
+    if (!onSaveCustomTemplate) return;
+    const validDays = customDays.filter((d) => d.slots.length > 0);
+    if (validDays.length === 0) return;
+    const customTpl: MesoTemplate = {
+      id: `user-tpl-${Date.now()}`,
+      name: name.trim() || 'My Custom Split',
+      subtitle: `Saved ${validDays.length}-day custom split`,
+      daysPerWeek: validDays.length,
+      recommendedWeeks: totalWeeks,
+      olderLifterFriendly: true,
+      description: 'Reusable user-saved custom hypertrophy template.',
+      defaultPriorities: { ...priorities },
+      days: cloneDays(validDays),
+    };
+    onSaveCustomTemplate(customTpl);
+    setSavedToast(true);
+    setTimeout(() => setSavedToast(false), 2200);
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center">
       <div className="flex max-h-[92vh] w-full max-w-[460px] flex-col rounded-t-3xl border border-[#1E2635] bg-[#141923] shadow-2xl sm:rounded-3xl">
@@ -270,27 +306,49 @@ export function MesoBuilderModal({
           <div className="flex-1 space-y-4 overflow-y-auto p-4">
             <div className="space-y-2">
               <label className="text-xs font-semibold text-slate-300">Select Template</label>
-              {MESO_TEMPLATES.map((tpl) => {
+              {combinedTemplates.map((tpl) => {
                 const active = tpl.id === templateId;
+                const isUserSaved = savedTemplates.some((s) => s.id === tpl.id);
                 return (
-                  <button
+                  <div
                     key={tpl.id}
-                    type="button"
-                    onClick={() => handleSelectTemplate(tpl)}
-                    className={`w-full rounded-2xl border p-3 text-left ${
+                    className={`flex items-start justify-between gap-2 rounded-2xl border p-3 ${
                       active
                         ? 'border-emerald-500 bg-emerald-500/12'
                         : 'border-slate-800 bg-[#0B0E14]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-bold text-white">{tpl.name}</span>
-                      <span className="text-[11px] font-semibold text-slate-400">
-                        {tpl.daysPerWeek}d/wk
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs text-slate-400">{tpl.subtitle}</p>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectTemplate(tpl)}
+                      className="flex-1 text-left"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm font-bold text-white">{tpl.name}</span>
+                          {isUserSaved && (
+                            <span className="rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-bold text-sky-300">
+                              Saved
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] font-semibold text-slate-400">
+                          {tpl.daysPerWeek}d/wk
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-400">{tpl.subtitle}</p>
+                    </button>
+                    {isUserSaved && onDeleteSavedTemplate && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSavedTemplate(tpl.id)}
+                        aria-label={`Delete saved template ${tpl.name}`}
+                        className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-800 bg-[#141923] text-slate-500 hover:text-rose-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -541,8 +599,20 @@ export function MesoBuilderModal({
             {/* Weekly Direct Volume Preview */}
             {weeklyMuscleSets.length > 0 && (
               <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3">
-                <div className="mb-1.5 text-[11px] font-semibold text-slate-400">
-                  Week 1 Starting Direct Sets Preview
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-slate-400">
+                    Week 1 Starting Direct Sets Preview
+                  </span>
+                  {onSaveCustomTemplate && (
+                    <button
+                      type="button"
+                      onClick={handleSaveAsTemplate}
+                      className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/12 px-2 py-0.5 text-[10px] font-bold text-sky-200"
+                    >
+                      <BookmarkPlus className="h-3 w-3" />
+                      {savedToast ? 'Saved to Templates!' : 'Save as Reusable Template'}
+                    </button>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {weeklyMuscleSets.map(([m, sets]) => (

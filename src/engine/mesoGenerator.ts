@@ -10,6 +10,7 @@ import {
   SetLog,
   WorkoutSession,
 } from '../types/models';
+import { getSeedWeightFromHistory } from './analytics';
 import { buildDeloadSession } from './deload';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from './injuryAdvisor';
 import { getMaxSessionSetsPerMuscle, getMaxSetsPerExercise } from './landmarks';
@@ -40,7 +41,8 @@ export function createMesocycleFromTemplate(
   options: CreateMesoOptions,
   allExercises: ExerciseDefinition[],
   profile: AthleteProfile,
-  painHistory: PainEvent[] = []
+  painHistory: PainEvent[] = [],
+  existingMesocycles: Mesocycle[] = []
 ): Mesocycle {
   const byId = new Map(allExercises.map((e) => [e.id, e]));
   const totalWeeks = Math.max(4, Math.min(8, options.totalWeeks ?? template.recommendedWeeks));
@@ -86,15 +88,23 @@ export function createMesocycleFromTemplate(
       const increment =
         profile.unit === 'lb' ? chosenDef.defaultIncrementLb : chosenDef.defaultIncrementKg;
 
+      const historicalSeed = getSeedWeightFromHistory(
+        chosenDef.id,
+        existingMesocycles,
+        increment,
+        0.9
+      );
+      const seedWeight = historicalSeed?.weight ?? 0;
+
       const sets: SetLog[] = Array.from({ length: slot.sets }, (_, idx) => ({
         id: makeId('set'),
         setNumber: idx + 1,
         side: chosenDef.unilateral ? 'both' : 'both',
-        targetWeight: 0,
+        targetWeight: seedWeight,
         targetRepsMin: adjRange.min,
         targetRepsMax: adjRange.max,
         targetRir: week1Rir,
-        weight: null,
+        weight: seedWeight > 0 ? seedWeight : null,
         reps: null,
         rir: null,
         painScore: 0,
@@ -111,7 +121,7 @@ export function createMesocycleFromTemplate(
         increment,
         startNumSets: slot.sets,
         numSets: slot.sets,
-        lastWeight: null,
+        lastWeight: seedWeight > 0 ? seedWeight : null,
         weightIncreasedThisWeek: false,
         sets,
         swappedFromId,
@@ -120,7 +130,10 @@ export function createMesocycleFromTemplate(
         eccentricOverride: chosenSafety.level !== 'safe' ? chosenSafety.tempoCue : undefined,
         coachNote:
           swapReason ??
-          (chosenSafety.reasons[0] || `Week 1 baseline: find comfortable weight for ${adjRange.min}-${adjRange.max} reps @ ${week1Rir} RIR.`),
+          (historicalSeed
+            ? `Auto-seeded at 90% of your prior log (${historicalSeed.sourceLabel}) for Week 1 @ ${week1Rir} RIR.`
+            : chosenSafety.reasons[0] ||
+              `Week 1 baseline: find comfortable weight for ${adjRange.min}-${adjRange.max} reps @ ${week1Rir} RIR.`),
       });
     }
 

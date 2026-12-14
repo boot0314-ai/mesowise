@@ -22,10 +22,12 @@ import {
   getExerciseHistory,
   getExercisePRs,
   getJointGraduationCandidates,
+  getSeedWeightFromHistory,
   getSessionSummaryStats,
   getTrainingConsistencyCalendar,
   getWeeklyMesoTrend,
   scoreReadiness,
+  summarizeMesoProgress,
 } from '../analytics';
 import { advanceToNextWeek, createMesocycleFromTemplate } from '../mesoGenerator';
 
@@ -391,5 +393,70 @@ describe('Analytics, Plate Calculator, Structural Balance & CSV Export', () => {
     const w2Day0 = week2.sessions.find((s) => s.weekNumber === 2 && s.dayIndex === 0)!;
     expect(w2Day0.exercises[0].supersetGroup).toBe('A');
     expect(w2Day0.exercises[1].supersetGroup).toBe('A');
+  });
+
+  it('validates 102 unique exercises, auto-seeds Week 1 weights from history, and summarizes block e1RM gains', () => {
+    const uniqueIds = new Set(BUILTIN_EXERCISES.map((e) => e.id));
+    expect(BUILTIN_EXERCISES.length).toBe(102);
+    expect(uniqueIds.size).toBe(102);
+    expect(
+      BUILTIN_EXERCISES.every(
+        (e) => e.sfrScore >= 1 && e.sfrScore <= 10 && e.defaultRepRange.max > e.defaultRepRange.min
+      )
+    ).toBe(true);
+
+    const profile = createDefaultProfile();
+    const tpl = MESO_TEMPLATES[0];
+    const meso1 = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+
+    const targetExId = meso1.sessions[0].exercises[0].exerciseId;
+    meso1.sessions[0].status = 'completed';
+    meso1.sessions[0].exercises[0].sets.forEach((s) => {
+      s.weight = 150;
+      s.reps = 10; // e1RM = 200
+      s.rir = 2;
+      s.painScore = 1;
+      s.completed = true;
+    });
+
+    const w2Meso1 = advanceToNextWeek(meso1, BUILTIN_EXERCISES, profile);
+    const w2Sess = w2Meso1.sessions.find((s) => s.weekNumber === 2 && s.dayIndex === 0)!;
+    w2Sess.status = 'completed';
+    w2Sess.exercises[0].sets.forEach((s) => {
+      if (!s.isWarmup) {
+        s.weight = 160;
+        s.reps = 12; // e1RM = 224 (+12%)
+        s.rir = 1;
+        s.painScore = 0;
+        s.completed = true;
+      }
+    });
+
+    const progress = summarizeMesoProgress(w2Meso1, BUILTIN_EXERCISES);
+    expect(progress.completedSessions).toBe(2);
+    expect(progress.completedWorkingSets).toBeGreaterThanOrEqual(6);
+    expect(progress.avgPainScore).toBeLessThan(1);
+    expect(progress.topGains.length).toBe(1);
+    expect(progress.topGains[0].exerciseId).toBe(targetExId);
+    expect(progress.topGains[0].startE1RM).toBe(200);
+    expect(progress.topGains[0].peakE1RM).toBe(224);
+    expect(progress.topGains[0].deltaPct).toBe(12);
+
+    // Starting a brand-new mesocycle auto-seeds Week 1 at 90% of most recent 160 lb (= 145 lb rounded to 5)
+    const seedCheck = getSeedWeightFromHistory(targetExId, [w2Meso1], 5, 0.9);
+    expect(seedCheck?.weight).toBe(145);
+
+    const meso2 = createMesocycleFromTemplate(
+      tpl,
+      { totalWeeks: 5 },
+      BUILTIN_EXERCISES,
+      profile,
+      [],
+      [w2Meso1]
+    );
+    const seededSlot = meso2.sessions[0].exercises.find((e) => e.exerciseId === targetExId)!;
+    expect(seededSlot.lastWeight).toBe(145);
+    expect(seededSlot.sets[0].targetWeight).toBe(145);
+    expect(seededSlot.coachNote).toContain('Auto-seeded');
   });
 });

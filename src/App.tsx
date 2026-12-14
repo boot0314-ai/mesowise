@@ -11,6 +11,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { RestTimerBar } from './components/RestTimerBar';
 import { BUILTIN_EXERCISES } from './data/exercises';
 import { MESO_TEMPLATES } from './data/templates';
+import { getSeedWeightFromHistory } from './engine/analytics';
 import { generateNextMesocycle } from './engine/deload';
 import { assessExerciseSafety } from './engine/injuryAdvisor';
 import { advanceToNextWeek, createMesocycleFromTemplate } from './engine/mesoGenerator';
@@ -94,12 +95,18 @@ export function App() {
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
   const restSoundEnabled = appState?.profile.restSoundEnabled !== false;
+  const restNotificationsEnabled = appState?.profile.restNotificationsEnabled === true;
 
-  // Load persisted state from IndexedDB / localStorage
+  // Load persisted state from IndexedDB / localStorage & request durable storage
   useEffect(() => {
     void loadAppState().then((loaded) => {
       setAppState(loaded);
     });
+    try {
+      void navigator.storage?.persist?.();
+    } catch {
+      // Ignore storage persistence errors
+    }
   }, []);
 
   // Auto-save on state changes
@@ -115,7 +122,11 @@ export function App() {
       const now = Date.now();
       setNowTick(now);
       if (now >= restEndTimeMs) {
-        triggerRestCompleteFeedback(restSoundEnabled);
+        triggerRestCompleteFeedback(
+          restSoundEnabled,
+          restNotificationsEnabled,
+          restLabel
+        );
         setRestEndTimeMs(null);
       }
     };
@@ -130,7 +141,7 @@ export function App() {
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [restEndTimeMs, pausedRemainingSec, restSoundEnabled]);
+  }, [restEndTimeMs, pausedRemainingSec, restSoundEnabled, restNotificationsEnabled, restLabel]);
 
   const restRemaining: number | null =
     pausedRemainingSec !== null
@@ -140,6 +151,17 @@ export function App() {
         : null;
 
   const restPaused = pausedRemainingSec !== null;
+
+  // Live document title countdown for quick browser/switcher glance
+  useEffect(() => {
+    if (restRemaining !== null && restRemaining > 0) {
+      const m = Math.floor(restRemaining / 60);
+      const s = (restRemaining % 60).toString().padStart(2, '0');
+      document.title = `⏱ ${m}:${s} — MesoWise`;
+    } else {
+      document.title = 'MesoWise — Hypertrophy Coach';
+    }
+  }, [restRemaining]);
 
   const startRestTimer = (seconds: number, label = 'Rest Timer') => {
     const safeSec = Math.max(10, Math.round(seconds));
@@ -320,7 +342,8 @@ export function App() {
       { name, totalWeeks, musclePriorities: priorities },
       allExercises,
       appState.profile,
-      appState.painHistory
+      appState.painHistory,
+      appState.mesocycles
     );
     setAppState((prev) =>
       prev
@@ -346,7 +369,8 @@ export function App() {
       },
       allExercises,
       appState.profile,
-      appState.painHistory
+      appState.painHistory,
+      appState.mesocycles
     );
     setAppState((prev) =>
       prev
@@ -521,6 +545,8 @@ export function App() {
     const targetRir = targetSession.stiffToday
       ? Math.min(4, targetSession.targetRir + 1)
       : targetSession.targetRir;
+    const seed = getSeedWeightFromHistory(exercise.id, appState.mesocycles, inc, 1.0);
+    const seedWt = seed?.weight ?? 0;
 
     const newSlot: SessionExercise = {
       id: `ex-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -532,19 +558,21 @@ export function App() {
       increment: inc,
       startNumSets: 3,
       numSets: 3,
-      lastWeight: null,
+      lastWeight: seedWt > 0 ? seedWt : null,
       weightIncreasedThisWeek: false,
       eccentricOverride: safety.level !== 'safe' ? safety.tempoCue : undefined,
-      coachNote: `Added to session: target ${adjRange.min}–${adjRange.max} reps @ ${targetRir} RIR.`,
+      coachNote: seed
+        ? `Added to session: auto-seeded from prior log (${seed.sourceLabel}) @ ${targetRir} RIR.`
+        : `Added to session: target ${adjRange.min}–${adjRange.max} reps @ ${targetRir} RIR.`,
       sets: Array.from({ length: 3 }, (_, idx) => ({
         id: `set-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
         setNumber: idx + 1,
         side: 'both',
-        targetWeight: 0,
+        targetWeight: seedWt,
         targetRepsMin: adjRange.min,
         targetRepsMax: adjRange.max,
         targetRir,
-        weight: null,
+        weight: seedWt > 0 ? seedWt : null,
         reps: null,
         rir: null,
         painScore: 0,
@@ -575,6 +603,8 @@ export function App() {
       appState.profile.unit === 'lb'
         ? replacement.defaultIncrementLb
         : replacement.defaultIncrementKg;
+    const seed = getSeedWeightFromHistory(replacement.id, appState.mesocycles, newInc, 1.0);
+    const seedWt = seed?.weight ?? 0;
     handleUpdateActiveMeso((meso) => ({
       ...meso,
       sessions: meso.sessions.map((sess) => {
@@ -592,9 +622,12 @@ export function App() {
                   targetMinReps: adjRange.min,
                   targetMaxReps: adjRange.max,
                   increment: newInc,
+                  lastWeight: seedWt > 0 ? seedWt : ex.lastWeight,
                   swappedFromId: oldExerciseId,
                   swapReason: reason,
-                  coachNote: `Swapped to ${replacement.name}: ${reason}`,
+                  coachNote: seed
+                    ? `Swapped to ${replacement.name} (seeded from prior ${seed.sourceLabel}): ${reason}`
+                    : `Swapped to ${replacement.name}: ${reason}`,
                   sets: ex.sets
                     .filter((s) => !s.isWarmup)
                     .map((s, idx) =>
@@ -604,8 +637,8 @@ export function App() {
                             ...s,
                             setNumber: idx + 1,
                             side: 'both',
-                            targetWeight: 0,
-                            weight: null,
+                            targetWeight: seedWt,
+                            weight: seedWt > 0 ? seedWt : null,
                             targetRepsMin: adjRange.min,
                             targetRepsMax: adjRange.max,
                             painScore: 0,
@@ -786,6 +819,11 @@ export function App() {
             appState={appState}
             allExercises={allExercises}
             onUpdateProfile={handleUpdateProfile}
+            onMarkBackupExported={() =>
+              setAppState((prev) =>
+                prev ? { ...prev, lastExportedAt: new Date().toISOString() } : prev
+              )
+            }
             onImportState={(imported) => {
               setAppState(imported);
               setSelectedWorkoutSessionId(null);
@@ -804,6 +842,29 @@ export function App() {
             allExercises={allExercises}
             profile={appState.profile}
             painHistory={appState.painHistory}
+            savedTemplates={appState.savedTemplates ?? []}
+            onSaveCustomTemplate={(tpl) =>
+              setAppState((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      savedTemplates: [tpl, ...(prev.savedTemplates ?? [])],
+                    }
+                  : prev
+              )
+            }
+            onDeleteSavedTemplate={(tplId) =>
+              setAppState((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      savedTemplates: (prev.savedTemplates ?? []).filter(
+                        (t) => t.id !== tplId
+                      ),
+                    }
+                  : prev
+              )
+            }
             onCreate={handleCreateMeso}
             onClose={() => setShowMesoBuilder(false)}
           />

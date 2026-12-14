@@ -116,6 +116,8 @@ export interface AthleteProfile {
   defaultRestSec: number;
   /** Whether the rest timer plays an audible chime (default true; vibration stays active). */
   restSoundEnabled?: boolean;
+  /** Whether to fire a system Web Notification when the rest timer finishes in background. */
+  restNotificationsEnabled?: boolean;
   deloadConfig: DeloadConfig;
   onboardingComplete: boolean;
 }
@@ -192,9 +194,10 @@ export interface WorkoutSession {
   stiffToday?: boolean;
   readiness?: SessionReadiness;
   targetRir: number;
-  status: 'planned' | 'in_progress' | 'completed';
+  status: 'planned' | 'in_progress' | 'completed' | 'skipped';
   startedAt?: string;
   completedAt?: string;
+  sessionNote?: string;
   exercises: SessionExercise[];
   feedback: Record<string, MuscleGroupFeedback>;
 }
@@ -232,6 +235,7 @@ export interface AppState {
   exerciseNotes?: Record<string, string>;
   bodyweightLog?: BodyweightEntry[];
   savedTemplates?: MesoTemplate[];
+  lastExportedAt?: string;
 }
 
 export interface TemplateExerciseSlot {
