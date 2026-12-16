@@ -1,5 +1,9 @@
 export type WeightUnit = 'lb' | 'kg';
 
+export type LengthUnit = 'in' | 'cm';
+
+export type MesoPhaseType = 'accumulation' | 'specialization' | 'resensitization';
+
 export type NutritionGoal = 'lean_bulk' | 'recomp' | 'cut';
 
 export type AgeTier = 'under_35' | '35_49' | '50_64' | '65_plus';
@@ -66,6 +70,22 @@ export interface BodyweightEntry {
   date: string;
   weight: number;
   unit: WeightUnit;
+}
+
+export interface PhysiqueEntry {
+  id: string;
+  /** ISO date string YYYY-MM-DD */
+  date: string;
+  unitLength: LengthUnit;
+  shoulders?: number;
+  chest?: number;
+  waist?: number;
+  armLeft?: number;
+  armRight?: number;
+  thighLeft?: number;
+  thighRight?: number;
+  calfLeft?: number;
+  calfRight?: number;
 }
 
 export type AxialLoadLevel = 'none' | 'low' | 'moderate' | 'high';
@@ -195,6 +215,7 @@ export interface WorkoutSession {
   dayName: string;
   isDeload: boolean;
   isRecoverySession: boolean;
+  isExpressSession?: boolean;
   stiffToday?: boolean;
   readiness?: SessionReadiness;
   targetRir: number;
@@ -214,6 +235,7 @@ export interface Mesocycle {
   currentWeek: number;
   createdAt: string;
   status: 'active' | 'completed';
+  phaseType?: MesoPhaseType;
   musclePriorities: Partial<Record<MuscleGroup, MusclePriority>>;
   sessions: WorkoutSession[];
 }
@@ -238,6 +260,7 @@ export interface AppState {
   painHistory: PainEvent[];
   exerciseNotes?: Record<string, string>;
   bodyweightLog?: BodyweightEntry[];
+  physiqueLog?: PhysiqueEntry[];
   savedTemplates?: MesoTemplate[];
   lastExportedAt?: string;
 }
@@ -264,6 +287,7 @@ export interface MesoTemplate {
   daysPerWeek: number;
   recommendedWeeks: number;
   olderLifterFriendly: boolean;
+  phaseType?: MesoPhaseType;
   description: string;
   defaultPriorities: Partial<Record<MuscleGroup, MusclePriority>>;
   days: TemplateDay[];

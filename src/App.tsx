@@ -34,6 +34,7 @@ import {
   MuscleGroup,
   MusclePriority,
   PainEvent,
+  PhysiqueEntry,
   SessionExercise,
   WorkoutSession,
 } from './types/models';
@@ -517,6 +518,33 @@ export function App() {
     );
   };
 
+  const handleLogPhysique = (entry: Omit<PhysiqueEntry, 'id'>) => {
+    setAppState((prev) => {
+      if (!prev) return prev;
+      const existing = prev.physiqueLog ?? [];
+      const newEntry: PhysiqueEntry = {
+        ...entry,
+        id: `phys-${Date.now()}`,
+      };
+      const filtered = existing.filter((e) => e.date !== entry.date);
+      return {
+        ...prev,
+        physiqueLog: [...filtered, newEntry],
+      };
+    });
+  };
+
+  const handleDeletePhysiqueEntry = (entryId: string) => {
+    setAppState((prev) =>
+      prev
+        ? {
+            ...prev,
+            physiqueLog: (prev.physiqueLog ?? []).filter((e) => e.id !== entryId),
+          }
+        : prev
+    );
+  };
+
   const handleUpdateExerciseNote = (exerciseId: string, note: string) => {
     setAppState((prev) => {
       if (!prev) return prev;
@@ -743,6 +771,9 @@ export function App() {
             onStartNextMeso={handleStartNextMeso}
             onOpenMesoBuilder={() => setShowMesoBuilder(true)}
             onOpenSpecializationBuilder={() => setShowSpecBuilder(true)}
+            onLaunchResensitization={(tpl) =>
+              handleCreateMeso(tpl, tpl.name, tpl.recommendedWeeks, tpl.defaultPriorities)
+            }
             onImportSharedTemplate={handleImportSharedTemplate}
             onSelectMeso={(id) => {
               setAppState((prev) => (prev ? { ...prev, activeMesoId: id } : prev));
@@ -766,6 +797,9 @@ export function App() {
             bodyweightLog={appState.bodyweightLog ?? []}
             onLogBodyweight={handleLogBodyweight}
             onDeleteBodyweightEntry={handleDeleteBodyweightEntry}
+            physiqueLog={appState.physiqueLog ?? []}
+            onLogPhysique={handleLogPhysique}
+            onDeletePhysiqueEntry={handleDeletePhysiqueEntry}
             onUpdateProfile={handleUpdateProfile}
             onApplyGlobalSwap={handleApplyGlobalSwap}
             onOpenSpecializationBuilder={() => setShowSpecBuilder(true)}

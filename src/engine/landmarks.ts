@@ -1,4 +1,11 @@
-import { AgeTier, AthleteProfile, JointRegion, MuscleGroup, VolumeLandmarks } from '../types/models';
+import {
+  AgeTier,
+  AthleteProfile,
+  JointRegion,
+  Mesocycle,
+  MuscleGroup,
+  VolumeLandmarks,
+} from '../types/models';
 
 interface BaseLandmark {
   mv: number;
@@ -111,4 +118,125 @@ export function getMaxSetsPerExercise(
   profile: Pick<AthleteProfile, 'ageTier'>
 ): number {
   return profile.ageTier === '50_64' || profile.ageTier === '65_plus' ? 5 : 6;
+}
+
+export interface CalibratedLandmarks {
+  muscle: MuscleGroup;
+  baseline: VolumeLandmarks;
+  calibrated: VolumeLandmarks;
+  sampleWeeks: number;
+  mrvShift: number;
+  insight: string;
+}
+
+/**
+ * Dynamically calibrates an athlete's personal MEV/MAV/MRV for a muscle group
+ * using their actual logged RP feedback across completed mesocycle weeks.
+ */
+export function calibratePersonalLandmarks(
+  muscle: MuscleGroup,
+  profile: AthleteProfile,
+  mesocycles: Mesocycle[]
+): CalibratedLandmarks {
+  const baseline = getAdaptedLandmarks(muscle, profile);
+
+  const weeklyObs: {
+    sets: number;
+    rating: number;
+    workload: number;
+    pain: number;
+  }[] = [];
+
+  for (const meso of mesocycles) {
+    const byWeek = new Map<number, typeof meso.sessions>();
+    for (const s of meso.sessions) {
+      if (s.isDeload || s.isRecoverySession) continue;
+      const list = byWeek.get(s.weekNumber) ?? [];
+      list.push(s);
+      byWeek.set(s.weekNumber, list);
+    }
+
+    for (const sessions of byWeek.values()) {
+      let weekSets = 0;
+      let latestFb: Mesocycle['sessions'][number]['feedback'][string] | null = null;
+      for (const s of sessions) {
+        for (const ex of s.exercises) {
+          if (ex.muscle === muscle) {
+            const done = ex.sets.filter((st) => !st.isWarmup && st.completed).length;
+            weekSets += done > 0 ? done : ex.numSets;
+          }
+        }
+        if (s.feedback[muscle]) {
+          latestFb = s.feedback[muscle];
+        }
+      }
+      if (latestFb && weekSets > 0) {
+        weeklyObs.push({
+          sets: weekSets,
+          rating: latestFb.v4Rating,
+          workload: latestFb.workload,
+          pain: latestFb.jointPainMax,
+        });
+      }
+    }
+  }
+
+  if (weeklyObs.length < 2) {
+    return {
+      muscle,
+      baseline,
+      calibrated: baseline,
+      sampleWeeks: weeklyObs.length,
+      mrvShift: 0,
+      insight: 'Using age & joint-adapted baseline (log 2+ feedback weeks to personalize MRV).',
+    };
+  }
+
+  let mrvShift = 0;
+  const overreachedWeeks = weeklyObs.filter(
+    (o) => o.rating <= -2 || o.workload === 3 || o.pain >= 4
+  );
+  const smoothHighVolWeeks = weeklyObs.filter(
+    (o) => o.rating >= 1 && o.workload <= 1 && o.pain <= 1 && o.sets >= baseline.mav - 1
+  );
+
+  if (overreachedWeeks.length >= 2) {
+    const lowestCrashSets = Math.min(...overreachedWeeks.map((o) => o.sets));
+    if (lowestCrashSets < baseline.mrv) {
+      mrvShift = -Math.min(3, Math.max(1, baseline.mrv - lowestCrashSets));
+    } else {
+      mrvShift = -1;
+    }
+  } else if (overreachedWeeks.length === 1 && overreachedWeeks[0].sets < baseline.mrv - 1) {
+    mrvShift = -1;
+  } else if (smoothHighVolWeeks.length >= 2) {
+    mrvShift = Math.min(2, smoothHighVolWeeks.length - 1);
+  }
+
+  const nextMrv = Math.max(baseline.mev + 2, baseline.mrv + mrvShift);
+  const nextMav = Math.max(
+    baseline.mev + 1,
+    Math.min(nextMrv - 1, Math.round((baseline.mev + nextMrv) / 2))
+  );
+
+  const calibrated: VolumeLandmarks = {
+    ...baseline,
+    mav: nextMav,
+    mrv: nextMrv,
+    notes:
+      mrvShift < 0
+        ? `Personal MRV calibrated ${mrvShift} sets from ${weeklyObs.length} logged weeks to prevent recurring fatigue.`
+        : mrvShift > 0
+          ? `Personal MRV expanded +${mrvShift} sets based on strong recovery across ${weeklyObs.length} weeks.`
+          : `Baseline confirmed across ${weeklyObs.length} logged weeks.`,
+  };
+
+  return {
+    muscle,
+    baseline,
+    calibrated,
+    sampleWeeks: weeklyObs.length,
+    mrvShift,
+    insight: calibrated.notes,
+  };
 }

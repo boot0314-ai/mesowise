@@ -2,6 +2,7 @@ import {
   AthleteProfile,
   ExerciseDefinition,
   Mesocycle,
+  MesoPhaseType,
   MesoTemplate,
   MuscleGroup,
   MusclePriority,
@@ -29,6 +30,7 @@ export interface CreateMesoOptions {
   name?: string;
   totalWeeks?: number;
   musclePriorities?: Partial<Record<MuscleGroup, MusclePriority>>;
+  phaseType?: MesoPhaseType;
 }
 
 /**
@@ -160,6 +162,7 @@ export function createMesocycleFromTemplate(
     currentWeek: 1,
     createdAt: new Date().toISOString(),
     status: 'active',
+    phaseType: options.phaseType ?? template.phaseType ?? 'accumulation',
     musclePriorities: priorities,
     sessions,
   };

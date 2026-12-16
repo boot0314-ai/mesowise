@@ -1,10 +1,15 @@
-import { ArrowRight, CheckCircle2, Clock, Flame, Sparkles, Trophy, X } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Clock, Flame, Share2, Sparkles, Trophy, X } from 'lucide-react';
+import { useState } from 'react';
 import { MUSCLE_LABELS } from '../data/constants';
 import { SessionSummaryStats, StimulusQualityReport } from '../engine/analytics';
 import { MuscleGroup, WeightUnit } from '../types/models';
+import { shareOrDownloadWorkoutCard } from '../utils/shareCard';
 
 interface WorkoutSummaryModalProps {
   dayName: string;
+  mesoName?: string;
+  weekNumber?: number;
+  isExpress?: boolean;
   stats: SessionSummaryStats;
   stimulus?: StimulusQualityReport | null;
   unit: WeightUnit;
@@ -17,6 +22,9 @@ interface WorkoutSummaryModalProps {
 
 export function WorkoutSummaryModal({
   dayName,
+  mesoName = 'Active Mesocycle',
+  weekNumber = 1,
+  isExpress = false,
   stats,
   stimulus,
   unit,
@@ -26,6 +34,26 @@ export function WorkoutSummaryModal({
   onAdvanceWeek,
   onClose,
 }: WorkoutSummaryModalProps) {
+  const [cardStatus, setCardStatus] = useState<'idle' | 'working' | 'shared' | 'downloaded'>('idle');
+
+  const handleShareRecapCard = async () => {
+    setCardStatus('working');
+    const result = await shareOrDownloadWorkoutCard({
+      dayName,
+      mesoName,
+      weekNumber,
+      stats,
+      stimulus,
+      unit,
+      isExpress,
+    });
+    if (result === 'shared' || result === 'downloaded') {
+      setCardStatus(result);
+      window.setTimeout(() => setCardStatus('idle'), 2500);
+    } else {
+      setCardStatus('idle');
+    }
+  };
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center">
       <div className="max-h-[90vh] w-full max-w-[460px] overflow-y-auto rounded-t-3xl border border-emerald-500/35 bg-[#141923] p-5 shadow-2xl sm:rounded-3xl">
@@ -157,7 +185,23 @@ export function WorkoutSummaryModal({
           </div>
         )}
 
-        <div className="mt-5 flex gap-2">
+        <button
+          type="button"
+          disabled={cardStatus === 'working'}
+          onClick={() => void handleShareRecapCard()}
+          className="mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/12 text-xs font-bold text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-60"
+        >
+          <Share2 className="h-4 w-4 text-emerald-400" />
+          {cardStatus === 'working'
+            ? 'Generating Recap Card...'
+            : cardStatus === 'shared'
+              ? 'Shared Recap Card ✓'
+              : cardStatus === 'downloaded'
+                ? 'Saved Recap PNG ✓'
+                : 'Share / Save Recap Card (PNG)'}
+        </button>
+
+        <div className="mt-3 flex gap-2">
           {canAdvanceWeek && (
             <button
               type="button"

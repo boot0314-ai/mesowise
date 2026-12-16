@@ -17,7 +17,11 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { MUSCLE_LABELS } from '../data/constants';
-import { detectStaleOrPainfulExercises } from '../engine/proCoach';
+import {
+  analyzeMacrocycleSeason,
+  buildResensitizationTemplate,
+  detectStaleOrPainfulExercises,
+} from '../engine/proCoach';
 import { getWeekTargetRir, isDeloadWeek } from '../engine/rirAndMeso';
 import { exportMesoToShareCode, parseTemplateFromShareCode } from '../storage/db';
 import {
@@ -38,6 +42,7 @@ interface MesoScreenProps {
   onStartNextMeso: (completedMeso: Mesocycle, rotateExerciseIds?: string[]) => void;
   onOpenMesoBuilder: () => void;
   onOpenSpecializationBuilder: () => void;
+  onLaunchResensitization: (template: MesoTemplate) => void;
   onImportSharedTemplate: (template: MesoTemplate) => void;
   onSelectMeso: (mesoId: string) => void;
   onDeleteMeso: (mesoId: string) => void;
@@ -54,6 +59,7 @@ export function MesoScreen({
   onStartNextMeso,
   onOpenMesoBuilder,
   onOpenSpecializationBuilder,
+  onLaunchResensitization,
   onImportSharedTemplate,
   onSelectMeso,
   onDeleteMeso,
@@ -85,6 +91,11 @@ export function MesoScreen({
         ? detectStaleOrPainfulExercises(meso, allMesocycles, allExercises, profile, painHistory)
         : [],
     [meso, allMesocycles, allExercises, profile, painHistory]
+  );
+
+  const seasonAdvice = useMemo(
+    () => analyzeMacrocycleSeason(allMesocycles),
+    [allMesocycles]
   );
 
   const shareCode = useMemo(() => {
@@ -531,6 +542,77 @@ export function MesoScreen({
             </div>
           );
         })}
+      </div>
+
+      {/* Macrocycle Season Roadmap & RP Resensitization Advisor */}
+      <div
+        className={`rounded-3xl border bg-[#141923] p-4 space-y-3 ${
+          seasonAdvice.recommendedNextPhase === 'resensitization'
+            ? 'border-amber-500/45'
+            : 'border-[#1E2635]'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <Layers className="h-4 w-4 text-emerald-400" />
+            Macrocycle Season Roadmap
+          </div>
+          <span className="rounded-full border border-slate-700 bg-[#0B0E14] px-2.5 py-0.5 text-[10px] font-bold text-slate-300 tabular-nums">
+            {seasonAdvice.consecutiveGrowthBlocks} growth block
+            {seasonAdvice.consecutiveGrowthBlocks === 1 ? '' : 's'} in a row
+          </span>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {seasonAdvice.timeline.slice(-4).map((item, idx) => (
+            <span
+              key={item.id}
+              className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                item.phase === 'resensitization'
+                  ? 'border-sky-500/45 bg-sky-500/15 text-sky-200'
+                  : item.phase === 'specialization'
+                    ? 'border-violet-500/45 bg-violet-500/15 text-violet-200'
+                    : 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
+              }`}
+            >
+              {idx + 1}.{' '}
+              {item.phase === 'resensitization'
+                ? 'MV Resensitization'
+                : item.phase === 'specialization'
+                  ? 'Specialization'
+                  : 'Accumulation'}{' '}
+              ({item.weeks}w)
+            </span>
+          ))}
+        </div>
+
+        <div>
+          <div className="text-xs font-bold text-white">{seasonAdvice.headline}</div>
+          <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+            {seasonAdvice.rationale}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            const tpl = buildResensitizationTemplate(
+              meso,
+              allExercises,
+              profile,
+              painHistory
+            );
+            onLaunchResensitization(tpl);
+          }}
+          className={`flex h-10 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition ${
+            seasonAdvice.recommendedNextPhase === 'resensitization'
+              ? 'bg-amber-500 text-slate-950'
+              : 'border border-sky-500/40 bg-sky-500/12 text-sky-200 hover:bg-sky-500/20'
+          }`}
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          Launch 4-Week MV Resensitization Block
+        </button>
       </div>
 
       {/* Saved / Past Mesocycles */}

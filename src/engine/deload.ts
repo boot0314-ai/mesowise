@@ -8,6 +8,7 @@ import {
   SetLog,
   WorkoutSession,
 } from '../types/models';
+import { areExercisesAntagonistSafe } from './analytics';
 import { getAgeAdjustedRepRange, getWeekTargetRir } from './rirAndMeso';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from './injuryAdvisor';
 import { generateWarmupSets, roundToIncrement } from './progression';
@@ -164,6 +165,137 @@ export function buildRecoverySession(
     targetRir: 4,
     status: 'in_progress',
     exercises: updatedExercises,
+  };
+}
+
+/**
+ * Converts an active/planned session into a "Short on Time" Express 35-Minute Workout:
+ * 1. Auto-pairs compatible uncompleted lifts into non-competing Antagonist Supersets (A, B, C...).
+ * 2. Trims 1 uncompleted straight set on exercises with >=3 working sets (minimum 2 sets, preserving completed sets).
+ * 3. Tags the final uncompleted working set of joint-safe low/zero-axial machine, cable, band, or DB lifts
+ *    as a `myo_rep` cluster finisher to preserve ~90%+ hypertrophy stimulus in ~35 minutes.
+ */
+export function buildExpressSession(
+  session: WorkoutSession,
+  allExercises: ExerciseDefinition[]
+): WorkoutSession {
+  const byId = new Map(allExercises.map((e) => [e.id, e]));
+  const usedLetters = new Set(
+    session.exercises
+      .map((e) => e.supersetGroup)
+      .filter((g): g is string => typeof g === 'string' && g.length > 0)
+  );
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const nextGroupLetter = (): string => {
+    for (const ch of alphabet) {
+      if (!usedLetters.has(ch)) {
+        usedLetters.add(ch);
+        return ch;
+      }
+    }
+    const fallback = `S${usedLetters.size + 1}`;
+    usedLetters.add(fallback);
+    return fallback;
+  };
+
+  // Clone exercise list so we can reorder into adjacent antagonist superset pairs cleanly
+  const ordered: SessionExercise[] = session.exercises.map((ex) => ({
+    ...ex,
+    sets: ex.sets.map((s) => ({ ...s })),
+  }));
+
+  const hasUncompletedWorking = (ex: SessionExercise) =>
+    ex.sets.some((s) => !s.isWarmup && !s.isDownSet && !s.completed);
+
+  for (let i = 0; i < ordered.length - 1; i++) {
+    const cur = ordered[i];
+    if (cur.supersetGroup || !hasUncompletedWorking(cur)) continue;
+    const defA = byId.get(cur.exerciseId);
+    if (!defA) continue;
+
+    // Prefer pairing with immediate neighbor if antagonist-safe; otherwise look ahead
+    let partnerIdx = -1;
+    for (let j = i + 1; j < ordered.length; j++) {
+      const cand = ordered[j];
+      if (cand.supersetGroup || !hasUncompletedWorking(cand)) continue;
+      const defB = byId.get(cand.exerciseId);
+      if (defB && areExercisesAntagonistSafe(defA, defB).goodPair) {
+        partnerIdx = j;
+        break;
+      }
+    }
+
+    if (partnerIdx !== -1) {
+      const group = nextGroupLetter();
+      const [partner] = ordered.splice(partnerIdx, 1);
+      ordered[i] = { ...ordered[i], supersetGroup: group };
+      ordered.splice(i + 1, 0, { ...partner, supersetGroup: group });
+      i += 1; // Skip past the newly placed partner
+    }
+  }
+
+  const expressExercises: SessionExercise[] = ordered.map((ex) => {
+    const def = byId.get(ex.exerciseId);
+    const warmups = ex.sets.filter((s) => s.isWarmup);
+    const working = ex.sets.filter((s) => !s.isWarmup && !s.isDownSet);
+    const downSets = ex.sets.filter((s) => !s.isWarmup && s.isDownSet);
+
+    const completedWorkingCount = working.filter((s) => s.completed).length;
+    let nextWorking = [...working];
+
+    if (nextWorking.length >= 3 && nextWorking.length > Math.max(2, completedWorkingCount)) {
+      // Remove the last uncompleted working set
+      let removeIdx = -1;
+      for (let idx = nextWorking.length - 1; idx >= 0; idx--) {
+        if (!nextWorking[idx].completed) {
+          removeIdx = idx;
+          break;
+        }
+      }
+      if (removeIdx !== -1) {
+        nextWorking.splice(removeIdx, 1);
+      }
+    }
+
+    // Renumber working sets sequentially
+    nextWorking = nextWorking.map((s, idx) => ({ ...s, setNumber: idx + 1 }));
+
+    const safeForMyo = def
+      ? def.axialLoad === 'none' ||
+        (def.axialLoad === 'low' &&
+          (def.equipment === 'cable' ||
+            def.equipment === 'machine' ||
+            def.equipment === 'bands' ||
+            def.equipment === 'dumbbell'))
+      : false;
+
+    let taggedMyo = false;
+    if (safeForMyo) {
+      for (let idx = nextWorking.length - 1; idx >= 0; idx--) {
+        if (!nextWorking[idx].completed) {
+          nextWorking[idx] = { ...nextWorking[idx], technique: 'myo_rep' };
+          taggedMyo = true;
+          break;
+        }
+      }
+    }
+
+    return {
+      ...ex,
+      numSets: Math.max(1, nextWorking.length),
+      sets: [...warmups, ...nextWorking, ...downSets],
+      coachNote: taggedMyo
+        ? 'Express 35m Mode: paired antagonist supersets + final Myo-Rep cluster set (~90%+ stimulus in ~35 min).'
+        : 'Express 35m Mode: condensed straight sets — maintain strict eccentric control.',
+    };
+  });
+
+  return {
+    ...session,
+    isExpressSession: true,
+    status: session.status === 'planned' ? 'in_progress' : session.status,
+    startedAt: session.startedAt ?? new Date().toISOString(),
+    exercises: expressExercises,
   };
 }
 

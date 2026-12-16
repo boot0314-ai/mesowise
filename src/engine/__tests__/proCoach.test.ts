@@ -6,7 +6,10 @@ import { analyzeBodyweightTrend, evaluateIntraSessionSet } from '../analytics';
 import { generateNextMesocycle } from '../deload';
 import { advanceToNextWeek, createMesocycleFromTemplate } from '../mesoGenerator';
 import {
+  analyzeMacrocycleSeason,
+  analyzePhysiqueSymmetry,
   auditWeeklyJointLoad,
+  buildResensitizationTemplate,
   buildSpecializationMesocycleTemplate,
   calculatePeriodizedMacros,
   calibratePersonalLandmarks,
@@ -220,5 +223,68 @@ describe('Pro Coach Engine (v6)', () => {
     const review = generateWeeklyCoachReview(specMeso, [specMeso], BUILTIN_EXERCISES, profile, []);
     expect(['green', 'amber', 'red']).toContain(review.status);
     expect(review.actionItems.length).toBeGreaterThan(0);
+  });
+
+  it('analyzes physique V-Taper ratio, L/R limb asymmetry alerts, and body recomposition deltas', () => {
+    const report = analyzePhysiqueSymmetry(
+      [
+        {
+          id: 'p1',
+          date: '2026-11-01',
+          unitLength: 'in',
+          shoulders: 47.5,
+          chest: 43.2,
+          waist: 33.0,
+          armLeft: 15.1,
+          armRight: 15.6,
+        },
+        {
+          id: 'p2',
+          date: '2026-12-01',
+          unitLength: 'in',
+          shoulders: 48.0,
+          chest: 44.0,
+          waist: 32.0,
+          armLeft: 15.2,
+          armRight: 15.8,
+        },
+      ],
+      'in'
+    );
+
+    expect(report.shoulderToWaistRatio).toBe(1.5);
+    expect(report.vTaperTier).toBe('athletic');
+    expect(report.chestToWaistDiff).toBe(12);
+    expect(report.recompDetected).toBe(true);
+    expect(report.asymmetryAlerts).toHaveLength(1);
+    expect(report.asymmetryAlerts[0].limb).toBe('Arms');
+    expect(report.asymmetryAlerts[0].weakerSide).toBe('left');
+  });
+
+  it('guides Macrocycle Season periodization and builds a 4-week MV Resensitization block after 3 growth blocks', () => {
+    const profile = createDefaultProfile();
+    const tpl = MESO_TEMPLATES[0];
+    const b1 = createMesocycleFromTemplate(tpl, { name: 'Block 1', totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    b1.createdAt = '2026-08-01T00:00:00.000Z';
+    const b2 = createMesocycleFromTemplate(tpl, { name: 'Block 2', totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    b2.createdAt = '2026-09-10T00:00:00.000Z';
+    const b3 = createMesocycleFromTemplate(tpl, { name: 'Chest Specialization', totalWeeks: 5, phaseType: 'specialization' }, BUILTIN_EXERCISES, profile);
+    b3.createdAt = '2026-10-20T00:00:00.000Z';
+
+    const advice = analyzeMacrocycleSeason([b1, b2, b3]);
+    expect(advice.consecutiveGrowthBlocks).toBe(3);
+    expect(advice.recommendedNextPhase).toBe('resensitization');
+
+    const resensTpl = buildResensitizationTemplate(b3, BUILTIN_EXERCISES, profile);
+    expect(resensTpl.recommendedWeeks).toBe(4);
+    expect(resensTpl.phaseType).toBe('resensitization');
+    expect(resensTpl.days.length).toBeGreaterThanOrEqual(3);
+    expect(resensTpl.days[0].slots.every((s) => s.sets === 2)).toBe(true);
+
+    const b4 = createMesocycleFromTemplate(resensTpl, { totalWeeks: 4 }, BUILTIN_EXERCISES, profile);
+    b4.createdAt = '2026-12-01T00:00:00.000Z';
+    const postReset = analyzeMacrocycleSeason([b1, b2, b3, b4]);
+    expect(postReset.consecutiveGrowthBlocks).toBe(0);
+    expect(postReset.recommendedNextPhase).toBe('accumulation');
   });
 });

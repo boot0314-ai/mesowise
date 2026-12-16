@@ -5,7 +5,7 @@ import {
   MuscleGroup,
   MuscleGroupFeedback,
 } from '../types/models';
-import { getAdaptedLandmarks } from './landmarks';
+import { calibratePersonalLandmarks, getAdaptedLandmarks } from './landmarks';
 
 export interface FeedbackInput {
   muscle: MuscleGroup;
@@ -25,9 +25,14 @@ export interface FeedbackInput {
 export function computeFeedbackDecision(
   input: FeedbackInput,
   currentWeeklySets: number,
-  profile: AthleteProfile
+  profile: AthleteProfile,
+  mesocycles: Mesocycle[] = []
 ): MuscleGroupFeedback {
-  const landmarks = getAdaptedLandmarks(input.muscle, profile);
+  const calibration =
+    mesocycles.length > 0
+      ? calibratePersonalLandmarks(input.muscle, profile, mesocycles)
+      : null;
+  const landmarks = calibration ? calibration.calibrated : getAdaptedLandmarks(input.muscle, profile);
   const isOlder = profile.ageTier === '50_64' || profile.ageTier === '65_plus';
 
   let v4Rating: -2 | -1 | 0 | 1 | 2 = 0;
@@ -83,7 +88,10 @@ export function computeFeedbackDecision(
   const setsModifier = clampedTarget - currentWeeklySets;
 
   if (desiredDelta > 0 && setsModifier === 0 && currentWeeklySets >= landmarks.mrv) {
-    rationale += ` Reached adapted MRV ceiling (${landmarks.mrv} sets/wk) — holding volume instead of overreaching.`;
+    const isLearnedMrv = Boolean(calibration && calibration.sampleWeeks >= 2 && calibration.mrvShift !== 0);
+    rationale += isLearnedMrv
+      ? ` Reached personal learned MRV ceiling (${landmarks.mrv} sets/wk) — holding volume instead of overreaching.`
+      : ` Reached adapted MRV ceiling (${landmarks.mrv} sets/wk) — holding volume instead of overreaching.`;
   }
 
   return {

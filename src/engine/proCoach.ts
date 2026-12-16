@@ -5,15 +5,17 @@ import {
   BodyweightEntry,
   ExerciseDefinition,
   JointRegion,
+  LengthUnit,
   Mesocycle,
+  MesoPhaseType,
   MesoTemplate,
   MuscleGroup,
   MusclePriority,
   NutritionGoal,
   PainEvent,
+  PhysiqueEntry,
   TemplateDay,
   TemplateExerciseSlot,
-  VolumeLandmarks,
   WeightUnit,
 } from '../types/models';
 import {
@@ -27,16 +29,12 @@ import {
 } from './analytics';
 import { shouldSuggestDeloadOrRecovery } from './feedback';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from './injuryAdvisor';
-import { getAdaptedLandmarks } from './landmarks';
+import {
+  calibratePersonalLandmarks,
+  type CalibratedLandmarks,
+} from './landmarks';
 
-export interface CalibratedLandmarks {
-  muscle: MuscleGroup;
-  baseline: VolumeLandmarks;
-  calibrated: VolumeLandmarks;
-  sampleWeeks: number;
-  mrvShift: number;
-  insight: string;
-}
+export { calibratePersonalLandmarks, type CalibratedLandmarks };
 
 export interface JointLoadMetric {
   joint: JointRegion;
@@ -94,118 +92,6 @@ export interface WeeklyCoachReview {
   jointAudit: WeeklyJointLoadAudit;
   staleAlerts: StaleExerciseAlert[];
   calibratedCount: number;
-}
-
-/**
- * Dynamically calibrates an athlete's personal MEV/MAV/MRV for a muscle group
- * using their actual logged RP feedback across completed mesocycle weeks.
- */
-export function calibratePersonalLandmarks(
-  muscle: MuscleGroup,
-  profile: AthleteProfile,
-  mesocycles: Mesocycle[]
-): CalibratedLandmarks {
-  const baseline = getAdaptedLandmarks(muscle, profile);
-
-  const weeklyObs: {
-    sets: number;
-    rating: number;
-    workload: number;
-    pain: number;
-  }[] = [];
-
-  for (const meso of mesocycles) {
-    const byWeek = new Map<number, typeof meso.sessions>();
-    for (const s of meso.sessions) {
-      if (s.isDeload || s.isRecoverySession) continue;
-      const list = byWeek.get(s.weekNumber) ?? [];
-      list.push(s);
-      byWeek.set(s.weekNumber, list);
-    }
-
-    for (const sessions of byWeek.values()) {
-      let weekSets = 0;
-      let latestFb: Mesocycle['sessions'][number]['feedback'][string] | null = null;
-      for (const s of sessions) {
-        for (const ex of s.exercises) {
-          if (ex.muscle === muscle) {
-            const done = ex.sets.filter((st) => !st.isWarmup && st.completed).length;
-            weekSets += done > 0 ? done : ex.numSets;
-          }
-        }
-        if (s.feedback[muscle]) {
-          latestFb = s.feedback[muscle];
-        }
-      }
-      if (latestFb && weekSets > 0) {
-        weeklyObs.push({
-          sets: weekSets,
-          rating: latestFb.v4Rating,
-          workload: latestFb.workload,
-          pain: latestFb.jointPainMax,
-        });
-      }
-    }
-  }
-
-  if (weeklyObs.length < 2) {
-    return {
-      muscle,
-      baseline,
-      calibrated: baseline,
-      sampleWeeks: weeklyObs.length,
-      mrvShift: 0,
-      insight: 'Using age & joint-adapted baseline (log 2+ feedback weeks to personalize MRV).',
-    };
-  }
-
-  let mrvShift = 0;
-  const overreachedWeeks = weeklyObs.filter(
-    (o) => o.rating <= -2 || o.workload === 3 || o.pain >= 4
-  );
-  const smoothHighVolWeeks = weeklyObs.filter(
-    (o) => o.rating >= 1 && o.workload <= 1 && o.pain <= 1 && o.sets >= baseline.mav - 1
-  );
-
-  if (overreachedWeeks.length >= 2) {
-    const lowestCrashSets = Math.min(...overreachedWeeks.map((o) => o.sets));
-    if (lowestCrashSets < baseline.mrv) {
-      mrvShift = -Math.min(3, Math.max(1, baseline.mrv - lowestCrashSets));
-    } else {
-      mrvShift = -1;
-    }
-  } else if (overreachedWeeks.length === 1 && overreachedWeeks[0].sets < baseline.mrv - 1) {
-    mrvShift = -1;
-  } else if (smoothHighVolWeeks.length >= 2) {
-    mrvShift = Math.min(2, smoothHighVolWeeks.length - 1);
-  }
-
-  const nextMrv = Math.max(baseline.mev + 2, baseline.mrv + mrvShift);
-  const nextMav = Math.max(
-    baseline.mev + 1,
-    Math.min(nextMrv - 1, Math.round((baseline.mev + nextMrv) / 2))
-  );
-
-  const calibrated: VolumeLandmarks = {
-    ...baseline,
-    mav: nextMav,
-    mrv: nextMrv,
-    notes:
-      mrvShift < 0
-        ? `Personal MRV calibrated ${mrvShift} sets from ${weeklyObs.length} logged weeks to prevent recurring fatigue.`
-        : mrvShift > 0
-          ? `Personal MRV expanded +${mrvShift} sets based on strong recovery across ${weeklyObs.length} weeks.`
-          : `Baseline confirmed across ${weeklyObs.length} logged weeks.`,
-  };
-
-  return {
-    muscle,
-    baseline,
-    calibrated,
-    sampleWeeks: weeklyObs.length,
-    mrvShift,
-    insight: calibrated.notes,
-  };
 }
 
 /**
@@ -813,7 +699,382 @@ export function buildSpecializationMesocycleTemplate(
     daysPerWeek,
     recommendedWeeks: profile.ageTier === '50_64' || profile.ageTier === '65_plus' ? 5 : 6,
     olderLifterFriendly: true,
+    phaseType: 'specialization',
     description: `Auto-engineered specialization block prioritizing ${focusNames} 2–3×/week using your highest-SFR joint-safe exercises while holding non-priority muscles at maintenance.`,
+    defaultPriorities: priorities,
+    days,
+  };
+}
+
+export interface PhysiqueAsymmetryAlert {
+  limb: 'Arms' | 'Thighs' | 'Calves';
+  left: number;
+  right: number;
+  diff: number;
+  weakerSide: 'left' | 'right';
+  recommendation: string;
+}
+
+export interface PhysiqueSiteDeltas {
+  waist: number | null;
+  shoulders: number | null;
+  chest: number | null;
+  armsAvg: number | null;
+  thighsAvg: number | null;
+}
+
+export interface PhysiqueSymmetryReport {
+  unit: LengthUnit;
+  entryCount: number;
+  latestDate: string | null;
+  shoulderToWaistRatio: number | null;
+  vTaperTier: 'classic_golden' | 'athletic' | 'building' | 'insufficient';
+  vTaperLabel: string;
+  chestToWaistDiff: number | null;
+  asymmetryAlerts: PhysiqueAsymmetryAlert[];
+  deltas: PhysiqueSiteDeltas;
+  recompDetected: boolean;
+}
+
+function convertLength(val: number | undefined, from: LengthUnit, to: LengthUnit): number | undefined {
+  if (val === undefined || !Number.isFinite(val) || val <= 0) return undefined;
+  if (from === to) return Number(val.toFixed(2));
+  return from === 'in'
+    ? Number((val * 2.54).toFixed(2))
+    : Number((val / 2.54).toFixed(2));
+}
+
+function avgPair(a?: number, b?: number): number | undefined {
+  if (a !== undefined && b !== undefined) return Number(((a + b) / 2).toFixed(2));
+  return a ?? b;
+}
+
+/**
+ * Analyzes physique tape measurements for classic V-Taper proportions (Shoulder:Waist),
+ * Chest-to-Waist differential, Left/Right unilateral limb symmetry, and body recomposition deltas.
+ */
+export function analyzePhysiqueSymmetry(
+  entries: PhysiqueEntry[],
+  targetUnit: LengthUnit = 'in'
+): PhysiqueSymmetryReport {
+  const sorted = [...entries]
+    .filter((e) => Boolean(e.date))
+    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+    .map((e) => ({
+      date: e.date,
+      shoulders: convertLength(e.shoulders, e.unitLength, targetUnit),
+      chest: convertLength(e.chest, e.unitLength, targetUnit),
+      waist: convertLength(e.waist, e.unitLength, targetUnit),
+      armLeft: convertLength(e.armLeft, e.unitLength, targetUnit),
+      armRight: convertLength(e.armRight, e.unitLength, targetUnit),
+      thighLeft: convertLength(e.thighLeft, e.unitLength, targetUnit),
+      thighRight: convertLength(e.thighRight, e.unitLength, targetUnit),
+      calfLeft: convertLength(e.calfLeft, e.unitLength, targetUnit),
+      calfRight: convertLength(e.calfRight, e.unitLength, targetUnit),
+    }));
+
+  if (sorted.length === 0) {
+    return {
+      unit: targetUnit,
+      entryCount: 0,
+      latestDate: null,
+      shoulderToWaistRatio: null,
+      vTaperTier: 'insufficient',
+      vTaperLabel: 'Log Shoulders & Waist to compute your V-Taper ratio',
+      chestToWaistDiff: null,
+      asymmetryAlerts: [],
+      deltas: { waist: null, shoulders: null, chest: null, armsAvg: null, thighsAvg: null },
+      recompDetected: false,
+    };
+  }
+
+  const latest = sorted[sorted.length - 1];
+  const baseline = sorted.length >= 2 ? sorted[0] : null;
+
+  let shoulderToWaistRatio: number | null = null;
+  let vTaperTier: PhysiqueSymmetryReport['vTaperTier'] = 'insufficient';
+  let vTaperLabel = 'Log both Shoulders & Waist to calculate V-Taper';
+
+  if (latest.shoulders && latest.waist && latest.waist > 0) {
+    shoulderToWaistRatio = Number((latest.shoulders / latest.waist).toFixed(2));
+    if (shoulderToWaistRatio >= 1.55) {
+      vTaperTier = 'classic_golden';
+      vTaperLabel = `Golden Era V-Taper (${shoulderToWaistRatio.toFixed(2)}:1 • ≥1.55 target)`;
+    } else if (shoulderToWaistRatio >= 1.42) {
+      vTaperTier = 'athletic';
+      vTaperLabel = `Athletic V-Taper (${shoulderToWaistRatio.toFixed(2)}:1 • strong upper frame)`;
+    } else {
+      vTaperTier = 'building';
+      vTaperLabel = `Building V-Taper (${shoulderToWaistRatio.toFixed(2)}:1 — prioritize Side Delts & Lats)`;
+    }
+  }
+
+  const chestToWaistDiff =
+    latest.chest && latest.waist ? Number((latest.chest - latest.waist).toFixed(1)) : null;
+
+  const asymmetryThreshold = targetUnit === 'in' ? 0.4 : 1.0;
+  const asymmetryAlerts: PhysiqueAsymmetryAlert[] = [];
+
+  const limbChecks: {
+    limb: PhysiqueAsymmetryAlert['limb'];
+    left?: number;
+    right?: number;
+  }[] = [
+    { limb: 'Arms', left: latest.armLeft, right: latest.armRight },
+    { limb: 'Thighs', left: latest.thighLeft, right: latest.thighRight },
+    { limb: 'Calves', left: latest.calfLeft, right: latest.calfRight },
+  ];
+
+  for (const check of limbChecks) {
+    if (check.left !== undefined && check.right !== undefined) {
+      const diff = Number(Math.abs(check.left - check.right).toFixed(2));
+      if (diff >= asymmetryThreshold) {
+        const weakerSide = check.left < check.right ? 'left' : 'right';
+        asymmetryAlerts.push({
+          limb: check.limb,
+          left: check.left,
+          right: check.right,
+          diff,
+          weakerSide,
+          recommendation: `${check.limb} differ by ${diff} ${targetUnit} (${weakerSide} side smaller). Start unilateral sets with your ${weakerSide} limb first and cap the stronger side at matching reps.`,
+        });
+      }
+    }
+  }
+
+  const diffOpt = (cur?: number, prev?: number): number | null =>
+    cur !== undefined && prev !== undefined ? Number((cur - prev).toFixed(1)) : null;
+
+  const deltas: PhysiqueSiteDeltas = baseline
+    ? {
+        waist: diffOpt(latest.waist, baseline.waist),
+        shoulders: diffOpt(latest.shoulders, baseline.shoulders),
+        chest: diffOpt(latest.chest, baseline.chest),
+        armsAvg: diffOpt(
+          avgPair(latest.armLeft, latest.armRight),
+          avgPair(baseline.armLeft, baseline.armRight)
+        ),
+        thighsAvg: diffOpt(
+          avgPair(latest.thighLeft, latest.thighRight),
+          avgPair(baseline.thighLeft, baseline.thighRight)
+        ),
+      }
+    : { waist: null, shoulders: null, chest: null, armsAvg: null, thighsAvg: null };
+
+  const waistDropMin = targetUnit === 'in' ? -0.2 : -0.5;
+  const upperOrLimbGain =
+    (deltas.shoulders !== null && deltas.shoulders > 0) ||
+    (deltas.chest !== null && deltas.chest > 0) ||
+    (deltas.armsAvg !== null && deltas.armsAvg > 0) ||
+    (deltas.thighsAvg !== null && deltas.thighsAvg > 0);
+  const recompDetected =
+    deltas.waist !== null && deltas.waist <= waistDropMin && upperOrLimbGain;
+
+  return {
+    unit: targetUnit,
+    entryCount: sorted.length,
+    latestDate: latest.date,
+    shoulderToWaistRatio,
+    vTaperTier,
+    vTaperLabel,
+    chestToWaistDiff,
+    asymmetryAlerts,
+    deltas,
+    recompDetected,
+  };
+}
+
+export interface MacrocycleTimelineItem {
+  id: string;
+  name: string;
+  phase: MesoPhaseType;
+  weeks: number;
+  status: Mesocycle['status'];
+}
+
+export interface MacrocycleSeasonAdvice {
+  timeline: MacrocycleTimelineItem[];
+  consecutiveGrowthBlocks: number;
+  recommendedNextPhase: MesoPhaseType;
+  headline: string;
+  rationale: string;
+}
+
+function classifyMesoPhase(meso: Mesocycle): MesoPhaseType {
+  if (meso.phaseType) return meso.phaseType;
+  if (/resensitiz/i.test(meso.name) || meso.templateId.startsWith('resens-')) {
+    return 'resensitization';
+  }
+  if (/specializ/i.test(meso.name) || meso.templateId.startsWith('spec-')) {
+    return 'specialization';
+  }
+  return 'accumulation';
+}
+
+/**
+ * Analyzes multi-block mesocycle history to guide long-term RP season periodization
+ * (Accumulation -> Specialization -> 4-Week MV Resensitization to restore mTOR/volume sensitivity).
+ */
+export function analyzeMacrocycleSeason(mesocycles: Mesocycle[]): MacrocycleSeasonAdvice {
+  const chron = [...mesocycles].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  );
+
+  const timeline: MacrocycleTimelineItem[] = chron.map((m) => ({
+    id: m.id,
+    name: m.name,
+    phase: classifyMesoPhase(m),
+    weeks: m.totalWeeks,
+    status: m.status,
+  }));
+
+  let consecutiveGrowthBlocks = 0;
+  for (let i = timeline.length - 1; i >= 0; i--) {
+    if (timeline[i].phase === 'resensitization') break;
+    consecutiveGrowthBlocks += 1;
+  }
+
+  if (consecutiveGrowthBlocks >= 3) {
+    return {
+      timeline,
+      consecutiveGrowthBlocks,
+      recommendedNextPhase: 'resensitization',
+      headline: 'Resensitization Phase Recommended Next',
+      rationale: `${consecutiveGrowthBlocks} consecutive growth blocks logged without a low-volume reset. Run a 4-week MV Resensitization block next to restore muscle volume sensitivity and clear cumulative tendon fatigue.`,
+    };
+  }
+
+  if (consecutiveGrowthBlocks === 2) {
+    return {
+      timeline,
+      consecutiveGrowthBlocks,
+      recommendedNextPhase: 'specialization',
+      headline: 'Prime Window for a Weak-Point Specialization Block',
+      rationale:
+        'You have built a solid 2-block hypertrophy base. Next block is ideal for targeting 1–3 lagging muscles before scheduling a low-volume resensitization phase.',
+    };
+  }
+
+  return {
+    timeline,
+    consecutiveGrowthBlocks,
+    recommendedNextPhase: 'accumulation',
+    headline: 'High Volume Sensitivity — Full Accumulation Green Light',
+    rationale:
+      consecutiveGrowthBlocks === 0 && timeline.length > 0
+        ? 'Fresh off an MV Resensitization reset! Your muscles and tendons are primed for a productive progressive hypertrophy block.'
+        : 'Push balanced MEV → MAV progressive overload across your core hypertrophy split. Plan an MV resensitization block after 3 consecutive growth blocks.',
+  };
+}
+
+/**
+ * Builds a joint-sparing 4-Week RP MV Resensitization Block (3 weeks crisp MV maintenance @ 2 sets/slot + Week 4 Deload)
+ * to restore muscle sensitivity to volume and clear lingering connective-tissue inflammation.
+ */
+export function buildResensitizationTemplate(
+  referenceMeso: Mesocycle | null,
+  allExercises: ExerciseDefinition[],
+  profile: AthleteProfile,
+  painHistory: PainEvent[] = []
+): MesoTemplate {
+  const byId = new Map(allExercises.map((e) => [e.id, e]));
+  const priorities: Partial<Record<MuscleGroup, MusclePriority>> = {};
+  for (const m of ALL_MUSCLES) {
+    priorities[m] =
+      m === 'calves' || m === 'abs' || m === 'front_delts' ? 'low' : 'maintain';
+  }
+
+  const days: TemplateDay[] = [];
+
+  if (referenceMeso) {
+    const latestByDay = new Map<number, Mesocycle['sessions'][number]>();
+    for (const s of referenceMeso.sessions) {
+      if (s.isDeload) continue;
+      const prev = latestByDay.get(s.dayIndex);
+      if (!prev || s.weekNumber > prev.weekNumber) {
+        latestByDay.set(s.dayIndex, s);
+      }
+    }
+    const sourceDays = Array.from(latestByDay.values())
+      .sort((a, b) => a.dayIndex - b.dayIndex)
+      .slice(0, 4);
+
+    sourceDays.forEach((sess, idx) => {
+      const slots: TemplateExerciseSlot[] = sess.exercises.slice(0, 5).map((ex) => {
+        const def = byId.get(ex.exerciseId);
+        return {
+          exerciseId: ex.exerciseId,
+          muscle: ex.muscle,
+          sets: 2,
+          progressionType: 'double',
+          repRange: def ? { min: Math.max(8, def.defaultRepRange.min), max: Math.max(12, def.defaultRepRange.max) } : { min: 8, max: 12 },
+        };
+      });
+      if (slots.length > 0) {
+        days.push({
+          dayName: `Day ${idx + 1} — MV Resensitization`,
+          focusSummary: Array.from(new Set(slots.map((s) => MUSCLE_LABELS[s.muscle])))
+            .slice(0, 4)
+            .join(', '),
+          slots,
+        });
+      }
+    });
+  }
+
+  if (days.length === 0) {
+    const pickTopSafe = (muscle: MuscleGroup): ExerciseDefinition | null => {
+      const candidates = allExercises
+        .filter((e) => e.primaryMuscle === muscle)
+        .map((ex) => {
+          const safety = assessExerciseSafety(ex, profile, painHistory);
+          const hasEquip = profile.equipment.includes(ex.equipment) ? 25 : -40;
+          const safePts =
+            safety.level === 'safe' ? 40 : safety.level === 'modify' ? 15 : -80;
+          return { ex, score: safePts + hasEquip + ex.sfrScore * 4 };
+        })
+        .sort((a, b) => b.score - a.score);
+      return candidates[0]?.ex ?? null;
+    };
+
+    const fullBodyGroups: MuscleGroup[][] = [
+      ['chest', 'back_lats', 'quads', 'side_delts', 'biceps'],
+      ['back_upper', 'hamstrings', 'chest', 'triceps', 'rear_delts'],
+      ['quads', 'back_lats', 'hamstrings', 'side_delts', 'glutes'],
+    ];
+
+    fullBodyGroups.forEach((muscles, idx) => {
+      const slots: TemplateExerciseSlot[] = [];
+      for (const m of muscles) {
+        const chosen = pickTopSafe(m);
+        if (chosen) {
+          slots.push({
+            exerciseId: chosen.id,
+            muscle: m,
+            sets: 2,
+            progressionType: 'double',
+            repRange: { min: 8, max: 12 },
+          });
+        }
+      }
+      days.push({
+        dayName: `Day ${idx + 1} — Full-Body MV Reset`,
+        focusSummary: muscles.slice(0, 4).map((m) => MUSCLE_LABELS[m]).join(', '),
+        slots,
+      });
+    });
+  }
+
+  return {
+    id: `resens-${Date.now()}`,
+    name: 'MV Resensitization Reset (4-Week)',
+    subtitle: 'Low-volume maintenance phase to restore hypertrophy sensitivity & calm tendons',
+    daysPerWeek: days.length,
+    recommendedWeeks: 4,
+    olderLifterFriendly: true,
+    phaseType: 'resensitization',
+    description:
+      '3 weeks of crisp Maintenance Volume (2 sets/exercise, clean technique @ 2–3 RIR) + Week 4 Deload to resensitize muscle tissue to growth volume and clear lingering joint fatigue.',
     defaultPriorities: priorities,
     days,
   };

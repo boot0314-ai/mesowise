@@ -2,9 +2,11 @@ import { Check, Sparkles, X } from 'lucide-react';
 import { useState } from 'react';
 import { MUSCLE_LABELS } from '../data/constants';
 import { computeFeedbackDecision } from '../engine/feedback';
+import { calibratePersonalLandmarks, getAdaptedLandmarks } from '../engine/landmarks';
 import {
   AthleteProfile,
   JointRegion,
+  Mesocycle,
   MuscleGroup,
   MuscleGroupFeedback,
 } from '../types/models';
@@ -16,6 +18,7 @@ interface FeedbackDrawerProps {
   initialPainJoint?: JointRegion;
   existingFeedback?: MuscleGroupFeedback;
   profile: AthleteProfile;
+  allMesocycles?: Mesocycle[];
   onSave: (feedback: MuscleGroupFeedback) => void;
   onClose: () => void;
 }
@@ -48,6 +51,7 @@ export function FeedbackDrawer({
   initialPainJoint,
   existingFeedback,
   profile,
+  allMesocycles = [],
   onSave,
   onClose,
 }: FeedbackDrawerProps) {
@@ -61,6 +65,14 @@ export function FeedbackDrawer({
     existingFeedback?.settledWithin24h ?? true
   );
 
+  const calibration =
+    allMesocycles.length > 0
+      ? calibratePersonalLandmarks(muscle, profile, allMesocycles)
+      : null;
+  const activeLandmarks = calibration
+    ? calibration.calibrated
+    : getAdaptedLandmarks(muscle, profile);
+
   const preview = computeFeedbackDecision(
     {
       muscle,
@@ -72,7 +84,8 @@ export function FeedbackDrawer({
       settledWithin24h: jointPainMax >= 2 ? settledWithin24h : undefined,
     },
     currentWeeklySets,
-    profile
+    profile,
+    allMesocycles
   );
 
   const badgeTone =
@@ -246,6 +259,19 @@ export function FeedbackDrawer({
               </div>
             </div>
             <p className="mt-2 text-xs leading-relaxed text-slate-300">{preview.rationale}</p>
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-800/80 pt-2 text-[11px] text-slate-400 tabular-nums">
+              <span>
+                Current: <strong className="text-slate-200">{currentWeeklySets}</strong> sets/wk • Target MEV{' '}
+                <strong className="text-slate-200">{activeLandmarks.mev}</strong> / MAV{' '}
+                <strong className="text-slate-200">{activeLandmarks.mav}</strong> / MRV{' '}
+                <strong className="text-slate-200">{activeLandmarks.mrv}</strong>
+              </span>
+              {calibration && calibration.sampleWeeks >= 2 && calibration.mrvShift !== 0 && (
+                <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-300">
+                  Learned MRV ({calibration.mrvShift > 0 ? `+${calibration.mrvShift}` : calibration.mrvShift})
+                </span>
+              )}
+            </div>
           </div>
         </div>
 

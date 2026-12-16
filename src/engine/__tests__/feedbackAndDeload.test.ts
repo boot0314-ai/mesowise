@@ -5,6 +5,7 @@ import { JOINT_PREHAB_PROTOCOLS } from '../../data/prehab';
 import { MESO_TEMPLATES } from '../../data/templates';
 import {
   buildDeloadSession,
+  buildExpressSession,
   buildRecoverySession,
   generateNextMesocycle,
 } from '../deload';
@@ -286,5 +287,75 @@ describe('Feedback Engine, Deload Automation & Meso Lifecycle', () => {
     for (const joint of ALL_JOINTS) {
       expect(JOINT_PREHAB_PROTOCOLS[joint].drills.length).toBeGreaterThan(0);
     }
+  });
+
+  it('clamps computeFeedbackDecision against learned personal MRV from mesocycle history', () => {
+    const profile = createDefaultProfile(); // 50_64 -> baseline chest MRV 16
+    const tpl = MESO_TEMPLATES.find((t) => t.id === 'masters-upper-lower-4')!;
+    const meso = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+
+    // Log 2 overreached chest weeks at 10 sets -> personal learned MRV shifts down by -3 to 13
+    meso.sessions[0].exercises[0].numSets = 5;
+    meso.sessions[2].exercises[0].numSets = 5;
+    const overreachFb = {
+      muscle: 'chest' as const,
+      soreness: 3 as const,
+      pump: 2 as const,
+      workload: 3 as const,
+      jointPainMax: 0,
+      v4Rating: -2 as const,
+      setsModifier: -1,
+      rationale: 'Overreached',
+    };
+    meso.sessions[0].feedback.chest = overreachFb;
+    const week2 = advanceToNextWeek(meso, BUILTIN_EXERCISES, profile);
+    const w2UpperA = week2.sessions.find((s) => s.weekNumber === 2 && s.dayIndex === 0)!;
+    const w2UpperB = week2.sessions.find((s) => s.weekNumber === 2 && s.dayIndex === 2)!;
+    w2UpperA.exercises[0].numSets = 5;
+    w2UpperB.exercises[0].numSets = 5;
+    w2UpperA.feedback.chest = overreachFb;
+
+    // At 13 sets/wk: without history (baseline MRV 16) it adds +1; with history (learned MRV 13) it clamps at 0!
+    const baselineDecision = computeFeedbackDecision(
+      { muscle: 'chest', soreness: 0, pump: 1, workload: 0, jointPainMax: 0 },
+      13,
+      profile
+    );
+    expect(baselineDecision.setsModifier).toBe(1);
+
+    const learnedDecision = computeFeedbackDecision(
+      { muscle: 'chest', soreness: 0, pump: 1, workload: 0, jointPainMax: 0 },
+      13,
+      profile,
+      [week2]
+    );
+    expect(learnedDecision.setsModifier).toBe(0);
+    expect(learnedDecision.rationale).toContain('personal learned MRV ceiling (13 sets/wk)');
+  });
+
+  it('builds an Express 35m session with antagonist supersets, trimmed sets, and Myo-Rep finishers', () => {
+    const profile = createDefaultProfile();
+    const tpl = MESO_TEMPLATES.find((t) => t.id === 'masters-upper-lower-4')!;
+    const meso = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    const upperA = meso.sessions[0];
+
+    // Pre-complete Set 1 of exercise 0 to verify completed sets are never lost
+    upperA.exercises[0].sets[0].completed = true;
+    upperA.exercises[0].sets[0].weight = 120;
+    upperA.exercises[0].sets[0].reps = 12;
+
+    const express = buildExpressSession(upperA, BUILTIN_EXERCISES);
+    expect(express.isExpressSession).toBe(true);
+    // At least one antagonist superset pair assigned ('A')
+    const groupA = express.exercises.filter((e) => e.supersetGroup === 'A');
+    expect(groupA.length).toBe(2);
+    // 3-set exercises trimmed to 2 sets, preserving completed Set 1
+    expect(express.exercises[0].numSets).toBe(2);
+    expect(express.exercises[0].sets.some((s) => s.completed && s.weight === 120)).toBe(true);
+    // Safe zero/low-axial machine/cable/DB lifts get Myo-Rep on final working set
+    const hasMyoFinisher = express.exercises.some((ex) =>
+      ex.sets.some((s) => !s.isWarmup && s.technique === 'myo_rep')
+    );
+    expect(hasMyoFinisher).toBe(true);
   });
 });

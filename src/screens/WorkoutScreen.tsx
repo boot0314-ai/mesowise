@@ -30,11 +30,13 @@ import {
   Trophy,
   Unlink2,
   X,
+  Zap,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { ExerciseHistoryModal } from '../components/ExerciseHistoryModal';
 import { ExercisePickerModal } from '../components/ExercisePickerModal';
 import { FeedbackDrawer } from '../components/FeedbackDrawer';
+import { MyoRepPacer } from '../components/MyoRepPacer';
 import { PainPickerModal } from '../components/PainPickerModal';
 import { PlateCalculatorModal } from '../components/PlateCalculatorModal';
 import { SafetyBadge, SfrBadge } from '../components/SafetyBadge';
@@ -53,7 +55,7 @@ import {
   getSessionSummaryStats,
   scoreReadiness,
 } from '../engine/analytics';
-import { buildRecoverySession } from '../engine/deload';
+import { buildExpressSession, buildRecoverySession } from '../engine/deload';
 import {
   checkMuscleRecoverySpacing,
   shouldSuggestDeloadOrRecovery,
@@ -185,6 +187,7 @@ export function WorkoutScreen({
   const [readinessOpen, setReadinessOpen] = useState<boolean>(false);
   const [editingSessionNote, setEditingSessionNote] = useState<boolean>(false);
   const [pacerExId, setPacerExId] = useState<string | null>(null);
+  const [activeMyoSetId, setActiveMyoSetId] = useState<string | null>(null);
   const [checkedPrehab, setCheckedPrehab] = useState<Record<string, boolean>>({});
   const [expandedWarmups, setExpandedWarmups] = useState<Record<string, boolean>>({});
   const [editingNoteForId, setEditingNoteForId] = useState<string | null>(null);
@@ -786,6 +789,11 @@ export function WorkoutScreen({
                   Recovery
                 </span>
               )}
+              {activeSession.isExpressSession && (
+                <span className="rounded-full border border-violet-500/45 bg-violet-500/20 px-2.5 py-0.5 text-[11px] font-bold text-violet-200">
+                  Express 35m
+                </span>
+              )}
               {!activeSession.isDeload &&
                 !activeSession.isRecoverySession &&
                 activeSession.status !== 'completed' && (
@@ -870,16 +878,30 @@ export function WorkoutScreen({
             {!activeSession.isDeload &&
               !activeSession.isRecoverySession &&
               activeSession.status !== 'completed' && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateSession(buildRecoverySession(activeSession, allExercises))
-                  }
-                  className="flex h-8 items-center gap-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-2.5 text-[11px] font-medium text-slate-300 hover:border-amber-500/40"
-                >
-                  <BatteryCharging className="h-3.5 w-3.5 text-amber-400" />
-                  Recovery Day
-                </button>
+                <div className="flex items-center gap-1">
+                  {!activeSession.isExpressSession && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSession(buildExpressSession(activeSession, allExercises))
+                      }
+                      className="flex h-8 items-center gap-1 rounded-xl border border-violet-500/40 bg-violet-500/12 px-2 text-[11px] font-semibold text-violet-200 hover:border-violet-400"
+                    >
+                      <Zap className="h-3.5 w-3.5 text-violet-300" />
+                      Express 35m
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSession(buildRecoverySession(activeSession, allExercises))
+                    }
+                    className="flex h-8 items-center gap-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-2 text-[11px] font-medium text-slate-300 hover:border-amber-500/40"
+                  >
+                    <BatteryCharging className="h-3.5 w-3.5 text-amber-400" />
+                    Recovery
+                  </button>
+                </div>
               )}
           </div>
         </div>
@@ -1869,16 +1891,35 @@ export function WorkoutScreen({
                                     ? 'border-sky-500/45 bg-sky-500/15 text-sky-200'
                                     : 'border-violet-500/45 bg-violet-500/15 text-violet-200';
                               return (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateSet(ex.id, set.id, { technique: nextTech })
-                                  }
-                                  aria-label={`Set ${idx + 1} technique: ${TECHNIQUE_LABELS[activeTech]}`}
-                                  className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${techTone}`}
-                                >
-                                  {TECHNIQUE_LABELS[activeTech]}
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateSet(ex.id, set.id, { technique: nextTech })
+                                    }
+                                    aria-label={`Set ${idx + 1} technique: ${TECHNIQUE_LABELS[activeTech]}`}
+                                    className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${techTone}`}
+                                  >
+                                    {TECHNIQUE_LABELS[activeTech]}
+                                  </button>
+                                  {activeTech === 'myo_rep' && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setActiveMyoSetId((cur) =>
+                                          cur === set.id ? null : set.id
+                                        )
+                                      }
+                                      className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
+                                        activeMyoSetId === set.id
+                                          ? 'border-violet-400 bg-violet-500/30 text-white'
+                                          : 'border-violet-500/45 bg-violet-500/12 text-violet-200'
+                                      }`}
+                                    >
+                                      Cluster Pacer
+                                    </button>
+                                  )}
+                                </>
                               );
                             })()}
                             {def.unilateral && (
@@ -2074,6 +2115,18 @@ export function WorkoutScreen({
                             <Check className="h-5 w-5" />
                           </button>
                         </div>
+
+                        {activeMyoSetId === set.id && (
+                          <MyoRepPacer
+                            initialActivationReps={set.reps ?? set.targetRepsMax}
+                            soundEnabled={profile.restSoundEnabled !== false}
+                            onSaveActivationReps={(activationReps) => {
+                              updateSet(ex.id, set.id, { reps: activationReps });
+                              setActiveMyoSetId(null);
+                            }}
+                            onClose={() => setActiveMyoSetId(null)}
+                          />
+                        )}
                       </div>
                     );
                   })}
@@ -2473,6 +2526,7 @@ export function WorkoutScreen({
           initialPainJoint={maxPainForMuscleInSession(feedbackMuscle).joint}
           existingFeedback={activeSession.feedback[feedbackMuscle]}
           profile={profile}
+          allMesocycles={allMesocycles}
           onSave={(fb) => {
             onUpdateSession({
               ...activeSession,
@@ -2519,6 +2573,9 @@ export function WorkoutScreen({
       {summarySession && summaryStats && (
         <WorkoutSummaryModal
           dayName={summarySession.dayName}
+          mesoName={meso.name}
+          weekNumber={summarySession.weekNumber}
+          isExpress={summarySession.isExpressSession}
           stats={summaryStats}
           stimulus={summaryStimulus}
           unit={profile.unit}

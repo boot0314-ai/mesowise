@@ -11,6 +11,7 @@ import {
   Gauge,
   Plus,
   RefreshCw,
+  Ruler,
   Scale,
   ShieldAlert,
   ShieldCheck,
@@ -40,6 +41,7 @@ import { shouldSuggestDeloadOrRecovery } from '../engine/feedback';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from '../engine/injuryAdvisor';
 import { getMaxSessionSetsPerMuscle } from '../engine/landmarks';
 import {
+  analyzePhysiqueSymmetry,
   calculatePeriodizedMacros,
   calibratePersonalLandmarks,
   generateWeeklyCoachReview,
@@ -49,10 +51,12 @@ import {
   BodyweightEntry,
   ExerciseDefinition,
   JointRegion,
+  LengthUnit,
   Mesocycle,
   MuscleGroup,
   NutritionGoal,
   PainEvent,
+  PhysiqueEntry,
 } from '../types/models';
 
 interface CoachScreenProps {
@@ -64,6 +68,9 @@ interface CoachScreenProps {
   bodyweightLog: BodyweightEntry[];
   onLogBodyweight: (weight: number, date?: string) => void;
   onDeleteBodyweightEntry: (entryId: string) => void;
+  physiqueLog: PhysiqueEntry[];
+  onLogPhysique: (entry: Omit<PhysiqueEntry, 'id'>) => void;
+  onDeletePhysiqueEntry: (entryId: string) => void;
   onUpdateProfile: (profile: AthleteProfile) => void;
   onApplyGlobalSwap: (oldExerciseId: string, replacement: ExerciseDefinition, reason: string) => void;
   onOpenSpecializationBuilder: () => void;
@@ -132,6 +139,9 @@ export function CoachScreen({
   bodyweightLog,
   onLogBodyweight,
   onDeleteBodyweightEntry,
+  physiqueLog,
+  onLogPhysique,
+  onDeletePhysiqueEntry,
   onUpdateProfile,
   onApplyGlobalSwap,
   onOpenSpecializationBuilder,
@@ -178,6 +188,55 @@ export function CoachScreen({
   const [weighInInput, setWeighInInput] = useState<string>(
     String(profile.bodyweight ?? (profile.unit === 'lb' ? 185 : 84))
   );
+  const [showPhysiqueForm, setShowPhysiqueForm] = useState<boolean>(false);
+  const [tapeShoulders, setTapeShoulders] = useState<string>('');
+  const [tapeChest, setTapeChest] = useState<string>('');
+  const [tapeWaist, setTapeWaist] = useState<string>('');
+  const [tapeArmL, setTapeArmL] = useState<string>('');
+  const [tapeArmR, setTapeArmR] = useState<string>('');
+  const [tapeThighL, setTapeThighL] = useState<string>('');
+  const [tapeThighR, setTapeThighR] = useState<string>('');
+  const [tapeCalfL, setTapeCalfL] = useState<string>('');
+  const [tapeCalfR, setTapeCalfR] = useState<string>('');
+
+  const lengthUnit: LengthUnit = profile.unit === 'lb' ? 'in' : 'cm';
+  const physiqueReport = useMemo(
+    () => analyzePhysiqueSymmetry(physiqueLog, lengthUnit),
+    [physiqueLog, lengthUnit]
+  );
+
+  const handleSavePhysique = () => {
+    const parsePos = (raw: string): number | undefined => {
+      const n = Number(raw);
+      return raw.trim() !== '' && Number.isFinite(n) && n > 0 ? Number(n.toFixed(2)) : undefined;
+    };
+    const payload: Omit<PhysiqueEntry, 'id'> = {
+      date: new Date().toISOString().slice(0, 10),
+      unitLength: lengthUnit,
+      shoulders: parsePos(tapeShoulders),
+      chest: parsePos(tapeChest),
+      waist: parsePos(tapeWaist),
+      armLeft: parsePos(tapeArmL),
+      armRight: parsePos(tapeArmR),
+      thighLeft: parsePos(tapeThighL),
+      thighRight: parsePos(tapeThighR),
+      calfLeft: parsePos(tapeCalfL),
+      calfRight: parsePos(tapeCalfR),
+    };
+    const hasAny =
+      payload.shoulders ||
+      payload.chest ||
+      payload.waist ||
+      payload.armLeft ||
+      payload.armRight ||
+      payload.thighLeft ||
+      payload.thighRight ||
+      payload.calfLeft ||
+      payload.calfRight;
+    if (!hasAny) return;
+    onLogPhysique(payload);
+    setShowPhysiqueForm(false);
+  };
   const activeChartExId =
     selectedChartExId && trackedExercises.some((e) => e.id === selectedChartExId)
       ? selectedChartExId
@@ -1079,6 +1138,222 @@ export function CoachScreen({
                   type="button"
                   onClick={() => onDeleteBodyweightEntry(entry.id)}
                   aria-label={`Remove weigh-in from ${entry.date}`}
+                  className="text-slate-500 hover:text-rose-400"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Physique Tape Measurements & V-Taper Symmetry */}
+      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <Ruler className="h-4 w-4 text-emerald-400" />
+            Physique Tape &amp; V-Taper Symmetry
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowPhysiqueForm((o) => !o)}
+            className="flex h-8 shrink-0 items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-2.5 text-[11px] font-bold text-emerald-300"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {showPhysiqueForm ? 'Close' : 'Log Tape'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3">
+            <div className="text-[10px] text-slate-400">Shoulder : Waist Ratio</div>
+            <div className="mt-0.5 text-lg font-bold text-emerald-300 tabular-nums">
+              {physiqueReport.shoulderToWaistRatio !== null
+                ? `${physiqueReport.shoulderToWaistRatio}:1`
+                : '—'}
+            </div>
+            <div className="text-[10px] text-slate-400">Classic target ≥1.55:1</div>
+          </div>
+          <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3">
+            <div className="text-[10px] text-slate-400">Chest – Waist Drop</div>
+            <div className="mt-0.5 text-lg font-bold text-white tabular-nums">
+              {physiqueReport.chestToWaistDiff !== null
+                ? `${physiqueReport.chestToWaistDiff > 0 ? '+' : ''}${physiqueReport.chestToWaistDiff} ${lengthUnit}`
+                : '—'}
+            </div>
+            <div className="text-[10px] text-slate-400">
+              {physiqueReport.entryCount} check-in{physiqueReport.entryCount === 1 ? '' : 's'} logged
+            </div>
+          </div>
+        </div>
+
+        <p className="rounded-xl border border-slate-800 bg-[#0B0E14] px-3 py-2 text-[11px] text-slate-300">
+          {physiqueReport.vTaperLabel}
+        </p>
+
+        {physiqueReport.recompDetected && (
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-3 py-2 text-[11px] font-semibold text-emerald-200">
+            True Body Recomposition Detected: waist tightened ({physiqueReport.deltas.waist} {lengthUnit}) while lean muscle sites expanded!
+          </div>
+        )}
+
+        {physiqueReport.asymmetryAlerts.map((al) => (
+          <div
+            key={al.limb}
+            className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-100"
+          >
+            <div className="font-bold text-amber-300">
+              {al.limb} Asymmetry Alert (L {al.left} vs R {al.right} {lengthUnit})
+            </div>
+            <p className="mt-0.5 text-slate-200">{al.recommendation}</p>
+          </div>
+        ))}
+
+        {showPhysiqueForm && (
+          <div className="space-y-2.5 rounded-2xl border border-emerald-500/35 bg-[#0B0E14] p-3">
+            <div className="text-[11px] font-semibold text-emerald-300">
+              Enter Measurements ({lengthUnit}) — fill any sites you tracked today
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <label className="text-[10px] text-slate-400">
+                Shoulders
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.1"
+                  value={tapeShoulders}
+                  onChange={(e) => setTapeShoulders(e.target.value)}
+                  aria-label="Shoulders measurement"
+                  placeholder={lengthUnit === 'in' ? '48.0' : '122'}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-xs font-bold text-white tabular-nums"
+                />
+              </label>
+              <label className="text-[10px] text-slate-400">
+                Chest
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.1"
+                  value={tapeChest}
+                  onChange={(e) => setTapeChest(e.target.value)}
+                  aria-label="Chest measurement"
+                  placeholder={lengthUnit === 'in' ? '44.0' : '112'}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-xs font-bold text-white tabular-nums"
+                />
+              </label>
+              <label className="text-[10px] text-slate-400">
+                Waist
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.1"
+                  value={tapeWaist}
+                  onChange={(e) => setTapeWaist(e.target.value)}
+                  aria-label="Waist measurement"
+                  placeholder={lengthUnit === 'in' ? '32.0' : '81'}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-xs font-bold text-white tabular-nums"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="text-[10px] text-slate-400">
+                Arm Left ({lengthUnit})
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.1"
+                  value={tapeArmL}
+                  onChange={(e) => setTapeArmL(e.target.value)}
+                  aria-label="Left arm measurement"
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-xs font-bold text-white tabular-nums"
+                />
+              </label>
+              <label className="text-[10px] text-slate-400">
+                Arm Right ({lengthUnit})
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.1"
+                  value={tapeArmR}
+                  onChange={(e) => setTapeArmR(e.target.value)}
+                  aria-label="Right arm measurement"
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-xs font-bold text-white tabular-nums"
+                />
+              </label>
+              <label className="text-[10px] text-slate-400">
+                Thigh Left ({lengthUnit})
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.1"
+                  value={tapeThighL}
+                  onChange={(e) => setTapeThighL(e.target.value)}
+                  aria-label="Left thigh measurement"
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-xs font-bold text-white tabular-nums"
+                />
+              </label>
+              <label className="text-[10px] text-slate-400">
+                Thigh Right ({lengthUnit})
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.1"
+                  value={tapeThighR}
+                  onChange={(e) => setTapeThighR(e.target.value)}
+                  aria-label="Right thigh measurement"
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-xs font-bold text-white tabular-nums"
+                />
+              </label>
+              <label className="text-[10px] text-slate-400">
+                Calf Left ({lengthUnit})
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.1"
+                  value={tapeCalfL}
+                  onChange={(e) => setTapeCalfL(e.target.value)}
+                  aria-label="Left calf measurement"
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-xs font-bold text-white tabular-nums"
+                />
+              </label>
+              <label className="text-[10px] text-slate-400">
+                Calf Right ({lengthUnit})
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.1"
+                  value={tapeCalfR}
+                  onChange={(e) => setTapeCalfR(e.target.value)}
+                  aria-label="Right calf measurement"
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-xs font-bold text-white tabular-nums"
+                />
+              </label>
+            </div>
+            <button
+              type="button"
+              onClick={handleSavePhysique}
+              className="h-10 w-full rounded-xl bg-emerald-500 text-xs font-bold text-slate-950"
+            >
+              Save Tape Measurements
+            </button>
+          </div>
+        )}
+
+        {physiqueLog.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {physiqueLog.slice(-3).reverse().map((entry) => (
+              <span
+                key={entry.id}
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-[#0B0E14] px-2.5 py-1 text-[11px] text-slate-300 tabular-nums"
+              >
+                {entry.date.slice(5)}
+                {entry.waist ? ` • W ${entry.waist}` : ''}
+                {entry.shoulders ? ` • S ${entry.shoulders}` : ''}
+                <button
+                  type="button"
+                  onClick={() => onDeletePhysiqueEntry(entry.id)}
+                  aria-label={`Remove physique check-in from ${entry.date}`}
                   className="text-slate-500 hover:text-rose-400"
                 >
                   <X className="h-3 w-3" />
