@@ -1,9 +1,10 @@
 import { ArrowRightLeft, Search, ShieldCheck, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { EQUIPMENT_LABELS, JOINT_LABELS, MUSCLE_LABELS } from '../data/constants';
+import { ALL_EQUIPMENT, EQUIPMENT_LABELS, JOINT_LABELS, MUSCLE_LABELS } from '../data/constants';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from '../engine/injuryAdvisor';
 import {
   AthleteProfile,
+  EquipmentType,
   ExerciseDefinition,
   JointRegion,
   PainEvent,
@@ -33,6 +34,7 @@ export function SwapDrawer({
 }: SwapDrawerProps) {
   const [focusJoint, setFocusJoint] = useState<JointRegion | undefined>(initialPainJoint);
   const [scope, setScope] = useState<SwapScope>('session');
+  const [equipFilter, setEquipFilter] = useState<EquipmentType | 'all'>('all');
   const [query, setQuery] = useState('');
 
   const flaggedJoints = (Object.keys(profile.joints) as JointRegion[]).filter(
@@ -54,31 +56,45 @@ export function SwapDrawer({
 
   const displayedCandidates = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return recommendedCandidates;
+    if (!q && equipFilter === 'all') return recommendedCandidates;
 
     return allExercises
-      .filter(
-        (ex) =>
-          ex.id !== currentExercise.id &&
-          (ex.name.toLowerCase().includes(q) ||
+      .filter((ex) => {
+        if (ex.id === currentExercise.id) return false;
+        if (equipFilter !== 'all' && ex.equipment !== equipFilter) return false;
+        if (q) {
+          return (
+            ex.name.toLowerCase().includes(q) ||
             MUSCLE_LABELS[ex.primaryMuscle].toLowerCase().includes(q) ||
-            EQUIPMENT_LABELS[ex.equipment].toLowerCase().includes(q))
-      )
+            EQUIPMENT_LABELS[ex.equipment].toLowerCase().includes(q)
+          );
+        }
+        return ex.primaryMuscle === currentExercise.primaryMuscle;
+      })
       .map((ex) => {
         const safety = assessExerciseSafety(ex, profile, painHistory);
+        const safetyBonus =
+          safety.level === 'safe'
+            ? 30
+            : safety.level === 'modify'
+              ? 15
+              : safety.level === 'caution'
+                ? 0
+                : -40;
+        const groupBonus = ex.swapGroup === currentExercise.swapGroup ? 10 : 0;
         return {
           exercise: ex,
           safety,
-          score: ex.sfrScore * 10,
+          score: ex.sfrScore * 10 + safetyBonus + groupBonus,
           rationale:
             ex.primaryMuscle === currentExercise.primaryMuscle
-              ? `Direct ${MUSCLE_LABELS[ex.primaryMuscle]} alternative (SFR ${ex.sfrScore}/10).`
+              ? `Direct ${MUSCLE_LABELS[ex.primaryMuscle]} ${EQUIPMENT_LABELS[ex.equipment]} option (SFR ${ex.sfrScore}/10).`
               : `Custom library swap (${MUSCLE_LABELS[ex.primaryMuscle]}, SFR ${ex.sfrScore}/10).`,
         };
       })
-      .sort((a, b) => b.exercise.sfrScore - a.exercise.sfrScore)
-      .slice(0, 20);
-  }, [query, recommendedCandidates, allExercises, currentExercise, profile, painHistory]);
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 24);
+  }, [query, equipFilter, recommendedCandidates, allExercises, currentExercise, profile, painHistory]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-xs sm:items-center">
@@ -140,12 +156,40 @@ export function SwapDrawer({
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
             <input
               type="text"
-              placeholder="Search all 84+ exercises or machines..."
+              placeholder="Search all 142+ exercises or gear..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="Search replacement exercise"
               className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
             />
+          </div>
+
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+            <button
+              type="button"
+              onClick={() => setEquipFilter('all')}
+              className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                equipFilter === 'all'
+                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                  : 'border-slate-700 bg-[#0B0E14] text-slate-300'
+              }`}
+            >
+              All Gear
+            </button>
+            {ALL_EQUIPMENT.map((eq) => (
+              <button
+                key={eq}
+                type="button"
+                onClick={() => setEquipFilter(eq)}
+                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  equipFilter === eq
+                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                    : 'border-slate-700 bg-[#0B0E14] text-slate-300'
+                }`}
+              >
+                {EQUIPMENT_LABELS[eq]}
+              </button>
+            ))}
           </div>
 
           {!query.trim() && (flaggedJoints.length > 0 || initialPainJoint) && (

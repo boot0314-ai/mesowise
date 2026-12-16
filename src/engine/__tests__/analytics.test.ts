@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultProfile } from '../../data/constants';
+import { ALL_MUSCLES, createDefaultProfile } from '../../data/constants';
 import { BUILTIN_EXERCISES } from '../../data/exercises';
 import { MESO_TEMPLATES } from '../../data/templates';
 import {
@@ -395,10 +395,25 @@ describe('Analytics, Plate Calculator, Structural Balance & CSV Export', () => {
     expect(w2Day0.exercises[1].supersetGroup).toBe('A');
   });
 
-  it('validates 102 unique exercises, auto-seeds Week 1 weights from history, and summarizes block e1RM gains', () => {
+  it('validates 142 unique exercises (including 56 dumbbell movements across all muscles), auto-seeds Week 1 weights, and summarizes block e1RM gains', () => {
     const uniqueIds = new Set(BUILTIN_EXERCISES.map((e) => e.id));
-    expect(BUILTIN_EXERCISES.length).toBe(102);
-    expect(uniqueIds.size).toBe(102);
+    expect(BUILTIN_EXERCISES.length).toBe(142);
+    expect(uniqueIds.size).toBe(142);
+    expect(BUILTIN_EXERCISES.some((e) => e.id === 'flat_db_fly')).toBe(true);
+    const dbExercises = BUILTIN_EXERCISES.filter((e) => e.equipment === 'dumbbell');
+    expect(dbExercises.length).toBeGreaterThanOrEqual(55);
+    for (const muscle of ALL_MUSCLES) {
+      const dbForMuscle = dbExercises.filter((e) => e.primaryMuscle === muscle);
+      expect(dbForMuscle.length).toBeGreaterThanOrEqual(2);
+    }
+    // Every built-in template slot must reference a valid built-in exercise ID
+    for (const tpl of MESO_TEMPLATES) {
+      for (const day of tpl.days) {
+        for (const slot of day.slots) {
+          expect(uniqueIds.has(slot.exerciseId)).toBe(true);
+        }
+      }
+    }
     expect(
       BUILTIN_EXERCISES.every(
         (e) => e.sfrScore >= 1 && e.sfrScore <= 10 && e.defaultRepRange.max > e.defaultRepRange.min

@@ -98,7 +98,7 @@ const SCIENCE_PLAYBOOK: { id: string; title: string; summary: string; detail: st
     title: '3. Stimulus-to-Fatigue Ratio (SFR) & Axial Load Budgeting',
     summary: 'Prioritizes stable, chest-supported & cable movements over high-compression grinds.',
     detail:
-      'Every exercise in the 84-movement library is scored 1–10 on SFR and tagged for spinal/axial load and per-joint stress (0–3). When adding weekly sets, MesoWise allocates sets to your highest-SFR, lowest-pain slots first.',
+      'Every exercise in the 142-movement library is scored 1–10 on SFR and tagged for spinal/axial load and per-joint stress (0–3). When adding weekly sets, MesoWise allocates sets to your highest-SFR, lowest-pain slots first.',
   },
   {
     id: 'rom',
