@@ -208,7 +208,8 @@ export function calculateE1RM(weight: number, reps: number): number {
 export function calculatePlatesPerSide(
   targetWeight: number,
   unit: WeightUnit,
-  barWeight?: number
+  barWeight?: number,
+  customPlates?: number[]
 ): PlateBreakdown {
   const defaultBar = unit === 'lb' ? 45 : 20;
   const bar = barWeight !== undefined && Number.isFinite(barWeight) && barWeight >= 0
@@ -224,7 +225,13 @@ export function calculatePlatesPerSide(
     };
   }
 
-  const plates = unit === 'lb' ? [45, 35, 25, 10, 5, 2.5] : [20, 15, 10, 5, 2.5, 1.25];
+  const defaultList = unit === 'lb' ? [45, 35, 25, 10, 5, 2.5] : [20, 15, 10, 5, 2.5, 1.25];
+  const plates =
+    customPlates && customPlates.length > 0
+      ? Array.from(new Set(customPlates.filter((p) => Number.isFinite(p) && p > 0))).sort(
+          (a, b) => b - a
+        )
+      : defaultList;
   let remainingPerSide = (targetWeight - bar) / 2;
   const perSide: number[] = [];
 
@@ -1398,4 +1405,63 @@ export function evaluateIntraSessionSet(
   }
 
   return { prTargetText, repDropAlert };
+}
+
+/**
+ * Returns the completed working sets from the most recent prior session of `exerciseId`
+ * (excluding `excludeSessionId`) so each set row can show an inline "Last Week Ghost" reference.
+ */
+export function getPreviousSessionWorkingSets(
+  exerciseId: string,
+  mesocycles: Mesocycle[],
+  excludeSessionId?: string
+): SetLog[] {
+  const history = getExerciseHistory(exerciseId, mesocycles).filter(
+    (h) => !excludeSessionId || h.sessionId !== excludeSessionId
+  );
+  if (history.length === 0) return [];
+  const latest = history[history.length - 1];
+  return latest.sets
+    .filter((s) => !s.isWarmup && s.completed)
+    .sort((a, b) => a.setNumber - b.setNumber);
+}
+
+export interface UnilateralStrengthGapReport {
+  weakerSide: 'left' | 'right';
+  avgGap: number;
+  alert: string;
+}
+
+/**
+ * Detects consistent left-vs-right unilateral rep asymmetry (>=2 reps average gap)
+ * from split L/R rep logs to guide post-injury rehab and symmetry work.
+ */
+export function analyzeUnilateralStrengthGap(
+  sets: SetLog[]
+): UnilateralStrengthGapReport | null {
+  const splitSets = sets.filter(
+    (s) =>
+      !s.isWarmup &&
+      s.completed &&
+      typeof s.leftReps === 'number' &&
+      typeof s.rightReps === 'number' &&
+      s.leftReps > 0 &&
+      s.rightReps > 0
+  );
+  if (splitSets.length === 0) return null;
+
+  const totalDiff = splitSets.reduce(
+    (sum, s) => sum + ((s.leftReps as number) - (s.rightReps as number)),
+    0
+  );
+  const avgDiff = totalDiff / splitSets.length;
+  if (Math.abs(avgDiff) < 2) return null;
+
+  const weakerSide: 'left' | 'right' = avgDiff < 0 ? 'left' : 'right';
+  const avgGap = Number(Math.abs(avgDiff).toFixed(1));
+  return {
+    weakerSide,
+    avgGap,
+    alert: `Unilateral Strength Gap (${avgGap} reps weaker on ${weakerSide} side): Start every unilateral set with your ${weakerSide} side first and cap the stronger side at matching reps.`,
+  };
 }

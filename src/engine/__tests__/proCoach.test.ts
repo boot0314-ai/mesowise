@@ -15,6 +15,7 @@ import {
   calibratePersonalLandmarks,
   detectStaleOrPainfulExercises,
   generateWeeklyCoachReview,
+  getJointPainTrend,
 } from '../proCoach';
 
 describe('Pro Coach Engine (v6)', () => {
@@ -286,5 +287,36 @@ describe('Pro Coach Engine (v6)', () => {
     const postReset = analyzeMacrocycleSeason([b1, b2, b3, b4]);
     expect(postReset.consecutiveGrowthBlocks).toBe(0);
     expect(postReset.recommendedNextPhase).toBe('accumulation');
+  });
+
+  it('aggregates chronological peak joint pain trend from sessions and logged pain events', () => {
+    const trend = getJointPainTrend(
+      [],
+      [
+        {
+          id: 'pe1',
+          timestamp: '2026-12-01T10:00:00.000Z',
+          exerciseId: 'barbell_bench_press',
+          exerciseName: 'Barbell Bench',
+          joint: 'shoulder',
+          painScore: 5,
+          weight: 185,
+          reps: 8,
+        },
+        {
+          id: 'pe2',
+          timestamp: '2026-12-08T10:00:00.000Z',
+          exerciseId: 'flat_db_fly',
+          exerciseName: 'Flat DB Fly',
+          joint: 'shoulder',
+          painScore: 2,
+          weight: 30,
+          reps: 14,
+        },
+      ]
+    );
+    expect(trend).toHaveLength(2);
+    expect(trend[0].maxPain).toBe(5);
+    expect(trend[1].maxPain).toBe(2);
   });
 });

@@ -6,11 +6,13 @@ import {
   ArrowRightLeft,
   ArrowUp,
   BatteryCharging,
+  BookOpen,
   Calculator,
   Check,
   ChevronDown,
   ChevronUp,
   Clock,
+  Dumbbell,
   Flame,
   HeartPulse,
   History,
@@ -33,6 +35,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { ExerciseGuideModal } from '../components/ExerciseGuideModal';
 import { ExerciseHistoryModal } from '../components/ExerciseHistoryModal';
 import { ExercisePickerModal } from '../components/ExercisePickerModal';
 import { FeedbackDrawer } from '../components/FeedbackDrawer';
@@ -43,19 +46,30 @@ import { SafetyBadge, SfrBadge } from '../components/SafetyBadge';
 import { SwapDrawer, SwapScope } from '../components/SwapDrawer';
 import { TempoPacer } from '../components/TempoPacer';
 import { WorkoutSummaryModal } from '../components/WorkoutSummaryModal';
-import { EQUIPMENT_LABELS, JOINT_LABELS, MUSCLE_LABELS } from '../data/constants';
+import {
+  BUILTIN_GYM_PRESETS,
+  EQUIPMENT_LABELS,
+  JOINT_LABELS,
+  MUSCLE_LABELS,
+} from '../data/constants';
 import { JOINT_PREHAB_PROTOCOLS } from '../data/prehab';
 import {
+  analyzeUnilateralStrengthGap,
   areExercisesAntagonistSafe,
   calculateStimulusQuality,
   evaluateIntraSessionSet,
   evaluateReadiness,
   getExercisePRs,
+  getPreviousSessionWorkingSets,
   getSeedWeightFromHistory,
   getSessionSummaryStats,
   scoreReadiness,
 } from '../engine/analytics';
-import { buildExpressSession, buildRecoverySession } from '../engine/deload';
+import {
+  adaptSessionForEquipment,
+  buildExpressSession,
+  buildRecoverySession,
+} from '../engine/deload';
 import {
   checkMuscleRecoverySpacing,
   shouldSuggestDeloadOrRecovery,
@@ -142,6 +156,7 @@ interface WorkoutScreenProps {
   soundEnabled: boolean;
   onToggleWakeLock: () => void;
   onUpdateSession: (updatedSession: WorkoutSession) => void;
+  onUpdateProfile: (profile: AthleteProfile) => void;
   onApplyGlobalSwap: (oldExerciseId: string, replacement: ExerciseDefinition, reason: string) => void;
   onUpdateExerciseNote: (exerciseId: string, note: string) => void;
   onRecordPainEvent: (event: PainEvent) => void;
@@ -163,6 +178,7 @@ export function WorkoutScreen({
   soundEnabled,
   onToggleWakeLock,
   onUpdateSession,
+  onUpdateProfile,
   onApplyGlobalSwap,
   onUpdateExerciseNote,
   onRecordPainEvent,
@@ -206,8 +222,16 @@ export function WorkoutScreen({
     suggestedJoints: JointRegion[];
   } | null>(null);
   const [feedbackMuscle, setFeedbackMuscle] = useState<MuscleGroup | null>(null);
-  const [plateCalcWeight, setPlateCalcWeight] = useState<number | null>(null);
+  const [plateCalcTarget, setPlateCalcTarget] = useState<{
+    weight: number;
+    sessionExerciseId?: string;
+    setId?: string;
+  } | null>(null);
   const [historyExercise, setHistoryExercise] = useState<ExerciseDefinition | null>(null);
+  const [guideExercise, setGuideExercise] = useState<ExerciseDefinition | null>(null);
+  const [gymModeOpen, setGymModeOpen] = useState<boolean>(false);
+  const [gymModeToast, setGymModeToast] = useState<string | null>(null);
+  const [splitRepSetIds, setSplitRepSetIds] = useState<Record<string, boolean>>({});
   const [showExercisePicker, setShowExercisePicker] = useState<boolean>(false);
   const [summarySessionId, setSummarySessionId] = useState<string | null>(null);
   const [elapsedTick, setElapsedTick] = useState<number>(() => Date.now());
@@ -858,7 +882,9 @@ export function WorkoutScreen({
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => setPlateCalcWeight(profile.unit === 'lb' ? 135 : 60)}
+                onClick={() =>
+                  setPlateCalcTarget({ weight: profile.unit === 'lb' ? 135 : 60 })
+                }
                 aria-label="Open plate calculator"
                 className="flex h-8 items-center gap-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-2 text-[11px] font-medium text-slate-300"
               >
@@ -874,6 +900,21 @@ export function WorkoutScreen({
                 <Timer className="h-3.5 w-3.5 text-sky-400" />
                 Rest
               </button>
+              {!activeSession.isDeload && activeSession.status !== 'completed' && (
+                <button
+                  type="button"
+                  onClick={() => setGymModeOpen((o) => !o)}
+                  aria-label="Switch gym equipment preset for today"
+                  className={`flex h-8 items-center gap-1 rounded-xl border px-2 text-[11px] font-semibold ${
+                    gymModeOpen
+                      ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                      : 'border-slate-700 bg-[#0B0E14] text-slate-300'
+                  }`}
+                >
+                  <Dumbbell className="h-3.5 w-3.5 text-emerald-400" />
+                  Gym
+                </button>
+              )}
             </div>
             {!activeSession.isDeload &&
               !activeSession.isRecoverySession &&
@@ -905,6 +946,69 @@ export function WorkoutScreen({
               )}
           </div>
         </div>
+
+        {/* 1-Tap Multi-Gym Session Adapter (Today Only) */}
+        {gymModeOpen && !activeSession.isDeload && activeSession.status !== 'completed' && (
+          <div className="mt-3 space-y-2 rounded-2xl border border-emerald-500/35 bg-[#0B0E14] p-3 text-xs">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5 font-bold text-emerald-300">
+                <Dumbbell className="h-3.5 w-3.5" />
+                Adapt Today&apos;s Session to Gym (Today Only)
+              </div>
+              <button
+                type="button"
+                onClick={() => setGymModeOpen(false)}
+                aria-label="Close gym mode picker"
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {BUILTIN_GYM_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    const res = adaptSessionForEquipment(
+                      activeSession,
+                      preset.equipment,
+                      allExercises,
+                      profile,
+                      preset.name,
+                      painHistory
+                    );
+                    onUpdateSession(res.session);
+                    setGymModeOpen(false);
+                    setGymModeToast(
+                      res.swappedCount > 0
+                        ? `Adapted ${res.swappedCount} lift${res.swappedCount === 1 ? '' : 's'} for ${preset.name} (today only).`
+                        : `All lifts already fit ${preset.name}!`
+                    );
+                  }}
+                  className="rounded-xl border border-slate-800 bg-[#141923] p-2 text-left hover:border-emerald-500/50"
+                >
+                  <div className="text-[11px] font-bold text-white">{preset.name}</div>
+                  <div className="text-[10px] text-slate-400">{preset.subtitle}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {gymModeToast && (
+          <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/12 px-3 py-1.5 text-[11px] font-semibold text-emerald-200">
+            <span>{gymModeToast}</span>
+            <button
+              type="button"
+              onClick={() => setGymModeToast(null)}
+              aria-label="Dismiss gym mode notice"
+              className="text-emerald-300"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
 
         {/* 10-Second Pre-Session Readiness Check-In */}
         {readinessOpen &&
@@ -1464,6 +1568,14 @@ export function WorkoutScreen({
                     </button>
                     <button
                       type="button"
+                      onClick={() => setGuideExercise(def)}
+                      aria-label={`Guide for ${def.name}`}
+                      className="flex h-9 w-8 items-center justify-center rounded-xl border border-slate-800 bg-[#0B0E14] text-slate-300 hover:border-emerald-500/40"
+                    >
+                      <BookOpen className="h-3.5 w-3.5 text-emerald-400" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setHistoryExercise(def)}
                       aria-label={`History for ${def.name}`}
                       className="flex h-9 w-8 items-center justify-center rounded-xl border border-slate-800 bg-[#0B0E14] text-slate-300 hover:border-emerald-500/40"
@@ -1837,10 +1949,23 @@ export function WorkoutScreen({
                 )}
 
                 {/* Working Sets Table */}
+                {(() => {
+                  const prevWorkingSets = getPreviousSessionWorkingSets(
+                    def.id,
+                    allMesocycles,
+                    activeSession.id
+                  );
+                  const unilateralGap = def.unilateral
+                    ? analyzeUnilateralStrengthGap(workingSets)
+                    : null;
+                  return (
                 <div className="mt-3 space-y-2">
                   <div className="grid grid-cols-[34px_1fr_62px_52px_44px_44px] items-center gap-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                     <span>Set</span>
-                    <span>{profile.unit}</span>
+                    <span>
+                      {profile.unit}
+                      {def.equipment === 'dumbbell' ? ' / DB' : ''}
+                    </span>
                     <span>Reps</span>
                     <span>RIR</span>
                     <span>Pain</span>
@@ -1857,6 +1982,15 @@ export function WorkoutScreen({
 
                     const curWeightVal =
                       set.weight ?? (set.targetWeight > 0 ? set.targetWeight : 0);
+                    const ghostSet =
+                      prevWorkingSets[idx] ??
+                      prevWorkingSets[prevWorkingSets.length - 1] ??
+                      null;
+                    const isSplitLR =
+                      def.unilateral &&
+                      (Boolean(splitRepSetIds[set.id]) ||
+                        (set.leftReps !== undefined && set.leftReps !== null) ||
+                        (set.rightReps !== undefined && set.rightReps !== null));
 
                     return (
                       <div
@@ -1926,22 +2060,19 @@ export function WorkoutScreen({
                               <button
                                 type="button"
                                 onClick={() =>
-                                  updateSet(ex.id, set.id, {
-                                    side:
-                                      set.side === 'both'
-                                        ? 'left'
-                                        : set.side === 'left'
-                                          ? 'right'
-                                          : 'both',
-                                  })
+                                  setSplitRepSetIds((prev) => ({
+                                    ...prev,
+                                    [set.id]: !isSplitLR,
+                                  }))
                                 }
-                                className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-300"
+                                aria-label={`Toggle split left right reps for set ${idx + 1}`}
+                                className={`rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                  isSplitLR
+                                    ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
+                                    : 'border-slate-700 bg-slate-800 text-slate-300'
+                                }`}
                               >
-                                {set.side === 'left'
-                                  ? 'L'
-                                  : set.side === 'right'
-                                    ? 'R'
-                                    : 'L+R'}
+                                {isSplitLR ? 'Split L/R' : 'L+R'}
                               </button>
                             )}
                             <button
@@ -2009,7 +2140,13 @@ export function WorkoutScreen({
                               curWeightVal > 0 && (
                                 <button
                                   type="button"
-                                  onClick={() => setPlateCalcWeight(curWeightVal)}
+                                  onClick={() =>
+                                    setPlateCalcTarget({
+                                      weight: curWeightVal,
+                                      sessionExerciseId: ex.id,
+                                      setId: set.id,
+                                    })
+                                  }
                                   aria-label="Calculate plates for weight"
                                   className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300"
                                 >
@@ -2028,6 +2165,52 @@ export function WorkoutScreen({
                             )}
                           </div>
                         </div>
+
+                        {/* Inline Last Week Ghost Row + 1-Tap Beat (+1r) */}
+                        {ghostSet && ghostSet.weight !== null && ghostSet.reps !== null && (
+                          <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-[10px] text-slate-500 tabular-nums">
+                            <span>
+                              Last wk:{' '}
+                              <span className="font-semibold text-slate-300">
+                                {ghostSet.weight} {profile.unit} × {ghostSet.reps}
+                                {ghostSet.leftReps && ghostSet.rightReps
+                                  ? ` (L${ghostSet.leftReps}/R${ghostSet.rightReps})`
+                                  : ''}
+                                {ghostSet.rir !== null ? ` @ ${ghostSet.rir} RIR` : ''}
+                              </span>
+                            </span>
+                            {!set.completed && !activeSession.isDeload && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextW =
+                                    set.targetWeight > 0
+                                      ? set.targetWeight
+                                      : ghostSet.weight ?? set.weight ?? 0;
+                                  const beatReps =
+                                    nextW > (ghostSet.weight ?? 0)
+                                      ? set.targetRepsMin
+                                      : (ghostSet.reps ?? set.targetRepsMin) + 1;
+                                  updateSet(
+                                    ex.id,
+                                    set.id,
+                                    {
+                                      weight: nextW,
+                                      reps: beatReps,
+                                      rir: set.targetRir,
+                                    },
+                                    idx === 0
+                                  );
+                                }}
+                                className="rounded-md border border-emerald-500/40 bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300"
+                              >
+                                {set.targetWeight > (ghostSet.weight ?? 0)
+                                  ? `Load ${set.targetWeight}×${set.targetRepsMin}`
+                                  : `Beat (+1r → ${ghostSet.reps + 1})`}
+                              </button>
+                            )}
+                          </div>
+                        )}
 
                         <div className="grid grid-cols-[34px_1fr_62px_52px_44px_44px] items-center gap-1.5">
                           <div className="flex h-11 items-center justify-center rounded-xl bg-slate-900 text-xs font-bold text-slate-300 tabular-nums">
@@ -2116,6 +2299,60 @@ export function WorkoutScreen({
                           </button>
                         </div>
 
+                        {/* Split Left / Right Independent Rep Inputs (Unilateral Symmetry) */}
+                        {isSplitLR && (
+                          <div className="mt-1.5 grid grid-cols-2 gap-2 rounded-xl border border-sky-500/30 bg-sky-500/8 px-2.5 py-1.5 text-[11px]">
+                            <label className="flex items-center justify-between gap-2 text-sky-200">
+                              <span className="font-bold">Left Reps</span>
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                value={set.leftReps ?? ''}
+                                placeholder={String(set.reps ?? set.targetRepsMin)}
+                                aria-label={`Set ${idx + 1} left side reps`}
+                                onChange={(e) => {
+                                  const lVal =
+                                    e.target.value === '' ? null : Number(e.target.value);
+                                  const rVal = set.rightReps ?? lVal;
+                                  const syncedReps =
+                                    lVal !== null && rVal !== null
+                                      ? Math.min(lVal, rVal)
+                                      : lVal ?? rVal ?? set.reps;
+                                  updateSet(ex.id, set.id, {
+                                    leftReps: lVal,
+                                    reps: syncedReps,
+                                  });
+                                }}
+                                className="h-8 w-14 rounded-lg border border-slate-700 bg-[#141923] px-1 text-center text-xs font-bold text-white tabular-nums"
+                              />
+                            </label>
+                            <label className="flex items-center justify-between gap-2 text-sky-200">
+                              <span className="font-bold">Right Reps</span>
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                value={set.rightReps ?? ''}
+                                placeholder={String(set.reps ?? set.targetRepsMin)}
+                                aria-label={`Set ${idx + 1} right side reps`}
+                                onChange={(e) => {
+                                  const rVal =
+                                    e.target.value === '' ? null : Number(e.target.value);
+                                  const lVal = set.leftReps ?? rVal;
+                                  const syncedReps =
+                                    lVal !== null && rVal !== null
+                                      ? Math.min(lVal, rVal)
+                                      : rVal ?? lVal ?? set.reps;
+                                  updateSet(ex.id, set.id, {
+                                    rightReps: rVal,
+                                    reps: syncedReps,
+                                  });
+                                }}
+                                className="h-8 w-14 rounded-lg border border-slate-700 bg-[#141923] px-1 text-center text-xs font-bold text-white tabular-nums"
+                              />
+                            </label>
+                          </div>
+                        )}
+
                         {activeMyoSetId === set.id && (
                           <MyoRepPacer
                             initialActivationReps={set.reps ?? set.targetRepsMax}
@@ -2130,8 +2367,14 @@ export function WorkoutScreen({
                       </div>
                     );
                   })}
+                  {unilateralGap && (
+                    <div className="rounded-xl border border-amber-500/40 bg-amber-500/12 px-3 py-2 text-[11px] font-medium text-amber-100">
+                      {unilateralGap.alert}
+                    </div>
+                  )}
                 </div>
-
+                  );
+                })()}
                 {/* Add Extra Set & Remove Exercise Row */}
                 <div className="mt-2.5 flex items-center gap-2">
                   <button
@@ -2541,11 +2784,46 @@ export function WorkoutScreen({
         />
       )}
 
-      {plateCalcWeight !== null && (
+      {plateCalcTarget !== null && (
         <PlateCalculatorModal
           unit={profile.unit}
-          initialWeight={plateCalcWeight}
-          onClose={() => setPlateCalcWeight(null)}
+          initialWeight={plateCalcTarget.weight}
+          availablePlates={
+            profile.unit === 'lb'
+              ? profile.availablePlatesLb
+              : profile.availablePlatesKg
+          }
+          onChangeAvailablePlates={(nextPlates) =>
+            onUpdateProfile({
+              ...profile,
+              ...(profile.unit === 'lb'
+                ? { availablePlatesLb: nextPlates }
+                : { availablePlatesKg: nextPlates }),
+            })
+          }
+          onApplyWeight={
+            plateCalcTarget.sessionExerciseId && plateCalcTarget.setId
+              ? (w) =>
+                  updateSet(
+                    plateCalcTarget.sessionExerciseId!,
+                    plateCalcTarget.setId!,
+                    { weight: w }
+                  )
+              : undefined
+          }
+          onClose={() => setPlateCalcTarget(null)}
+        />
+      )}
+
+      {guideExercise && (
+        <ExerciseGuideModal
+          exercise={guideExercise}
+          safety={assessExerciseSafety(guideExercise, profile, painHistory)}
+          prs={getExercisePRs(guideExercise.id, allMesocycles)}
+          unit={profile.unit}
+          setupNote={exerciseNotes[guideExercise.id] ?? ''}
+          onSaveSetupNote={(note) => onUpdateExerciseNote(guideExercise.id, note)}
+          onClose={() => setGuideExercise(null)}
         />
       )}
 

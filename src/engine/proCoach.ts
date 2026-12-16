@@ -1079,3 +1079,71 @@ export function buildResensitizationTemplate(
     days,
   };
 }
+
+export interface JointPainTrendPoint {
+  label: string;
+  maxPain: number;
+  avgPain: number;
+  eventCount: number;
+}
+
+/**
+ * Aggregates chronological peak & average joint pain across completed workout sessions
+ * and logged pain events (last 10 entries) for the Coach Joint Health Trend chart.
+ */
+export function getJointPainTrend(
+  mesocycles: Mesocycle[],
+  painHistory: PainEvent[]
+): JointPainTrendPoint[] {
+  const byDate = new Map<string, { maxPain: number; sumPain: number; count: number; events: number }>();
+
+  const record = (isoDate: string, pain: number, isEvent = false) => {
+    const key = isoDate.slice(0, 10);
+    if (!key) return;
+    const prev = byDate.get(key) ?? { maxPain: 0, sumPain: 0, count: 0, events: 0 };
+    byDate.set(key, {
+      maxPain: Math.max(prev.maxPain, pain),
+      sumPain: prev.sumPain + pain,
+      count: prev.count + 1,
+      events: prev.events + (isEvent ? 1 : 0),
+    });
+  };
+
+  for (const m of mesocycles) {
+    for (const s of m.sessions) {
+      if (s.status !== 'completed' || s.isDeload) continue;
+      const dateStr = s.completedAt ?? s.startedAt;
+      if (!dateStr) continue;
+      let sessMax = 0;
+      for (const ex of s.exercises) {
+        for (const st of ex.sets) {
+          if (!st.isWarmup && st.completed && st.painScore > sessMax) {
+            sessMax = st.painScore;
+          }
+        }
+      }
+      for (const fb of Object.values(s.feedback)) {
+        if (fb && fb.jointPainMax > sessMax) {
+          sessMax = fb.jointPainMax;
+        }
+      }
+      record(dateStr, sessMax, false);
+    }
+  }
+
+  for (const ev of painHistory) {
+    if (ev.timestamp) {
+      record(ev.timestamp, ev.painScore, true);
+    }
+  }
+
+  return Array.from(byDate.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(-10)
+    .map(([date, agg]) => ({
+      label: date.slice(5), // MM-DD
+      maxPain: agg.maxPain,
+      avgPain: Number((agg.sumPain / Math.max(1, agg.count)).toFixed(1)),
+      eventCount: agg.events,
+    }));
+}

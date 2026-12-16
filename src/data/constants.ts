@@ -2,6 +2,7 @@ import {
   AgeTier,
   AthleteProfile,
   EquipmentType,
+  GymProfilePreset,
   JointRegion,
   JointStatus,
   MuscleGroup,
@@ -93,6 +94,38 @@ export const ALL_MUSCLES: MuscleGroup[] = [
   'triceps',
   'calves',
   'abs',
+];
+
+export const ALL_PLATES_LB: number[] = [45, 35, 25, 10, 5, 2.5, 1.25];
+export const ALL_PLATES_KG: number[] = [20, 15, 10, 5, 2.5, 1.25, 0.5];
+export const DEFAULT_PLATES_LB: number[] = [45, 35, 25, 10, 5, 2.5];
+export const DEFAULT_PLATES_KG: number[] = [20, 15, 10, 5, 2.5, 1.25];
+
+export const BUILTIN_GYM_PRESETS: GymProfilePreset[] = [
+  {
+    id: 'commercial',
+    name: 'Commercial Gym',
+    subtitle: 'Full machines, cables, DBs & barbells',
+    equipment: ['machine', 'cable', 'dumbbell', 'barbell', 'smith', 'bodyweight', 'bands'],
+  },
+  {
+    id: 'home_db',
+    name: 'Home Dumbbells & Bench',
+    subtitle: 'Dumbbells, bodyweight & bands',
+    equipment: ['dumbbell', 'bodyweight', 'bands'],
+  },
+  {
+    id: 'home_garage',
+    name: 'Home Garage (BB + DB)',
+    subtitle: 'Barbell, dumbbells, bodyweight & bands',
+    equipment: ['barbell', 'dumbbell', 'bodyweight', 'bands'],
+  },
+  {
+    id: 'hotel_travel',
+    name: 'Hotel / Travel',
+    subtitle: 'Bands & bodyweight anywhere',
+    equipment: ['bodyweight', 'bands'],
+  },
 ];
 
 export function createDefaultProfile(): AthleteProfile {

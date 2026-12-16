@@ -24,7 +24,7 @@ import {
 import { useMemo, useState } from 'react';
 import { MuscleBodyMap } from '../components/MuscleBodyMap';
 import { SimpleBarChart, SimpleLineChart } from '../components/SimpleCharts';
-import { JOINT_LABELS, JOINT_STATUS_LABELS, MUSCLE_LABELS } from '../data/constants';
+import { ALL_JOINTS, JOINT_LABELS, JOINT_STATUS_LABELS, MUSCLE_LABELS } from '../data/constants';
 import {
   analyzeBodyweightTrend,
   analyzeStructuralBalance,
@@ -45,12 +45,14 @@ import {
   calculatePeriodizedMacros,
   calibratePersonalLandmarks,
   generateWeeklyCoachReview,
+  getJointPainTrend,
 } from '../engine/proCoach';
 import {
   AthleteProfile,
   BodyweightEntry,
   ExerciseDefinition,
   JointRegion,
+  JointStatus,
   LengthUnit,
   Mesocycle,
   MuscleGroup,
@@ -72,6 +74,7 @@ interface CoachScreenProps {
   onLogPhysique: (entry: Omit<PhysiqueEntry, 'id'>) => void;
   onDeletePhysiqueEntry: (entryId: string) => void;
   onUpdateProfile: (profile: AthleteProfile) => void;
+  onTriggerJointFlareUp: (joint: JointRegion, status: JointStatus, note: string) => void;
   onApplyGlobalSwap: (oldExerciseId: string, replacement: ExerciseDefinition, reason: string) => void;
   onOpenSpecializationBuilder: () => void;
   onTriggerEarlyDeload: () => void;
@@ -143,6 +146,7 @@ export function CoachScreen({
   onLogPhysique,
   onDeletePhysiqueEntry,
   onUpdateProfile,
+  onTriggerJointFlareUp,
   onApplyGlobalSwap,
   onOpenSpecializationBuilder,
   onTriggerEarlyDeload,
@@ -189,6 +193,11 @@ export function CoachScreen({
     String(profile.bodyweight ?? (profile.unit === 'lb' ? 185 : 84))
   );
   const [showPhysiqueForm, setShowPhysiqueForm] = useState<boolean>(false);
+  const [showFlareWizard, setShowFlareWizard] = useState<boolean>(false);
+  const [flareJoint, setFlareJoint] = useState<JointRegion>('shoulder');
+  const [flareStatus, setFlareStatus] = useState<JointStatus>('recovering');
+  const [flareNote, setFlareNote] = useState<string>('');
+  const [flareToast, setFlareToast] = useState<string | null>(null);
   const [tapeShoulders, setTapeShoulders] = useState<string>('');
   const [tapeChest, setTapeChest] = useState<string>('');
   const [tapeWaist, setTapeWaist] = useState<string>('');
@@ -203,6 +212,10 @@ export function CoachScreen({
   const physiqueReport = useMemo(
     () => analyzePhysiqueSymmetry(physiqueLog, lengthUnit),
     [physiqueLog, lengthUnit]
+  );
+  const jointPainTrend = useMemo(
+    () => getJointPainTrend(allMesocycles, painHistory),
+    [allMesocycles, painHistory]
   );
 
   const handleSavePhysique = () => {
@@ -1593,12 +1606,107 @@ export function CoachScreen({
         </div>
       )}
 
-      {/* Active Joint Flags & Pain Log */}
+      {/* Active Joint Flags, Pain Trend & Flare-Up Wizard */}
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
-        <div className="flex items-center gap-2 text-sm font-bold text-white">
-          <AlertTriangle className="h-4 w-4 text-amber-400" />
-          Joint Health & Pain History
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <AlertTriangle className="h-4 w-4 text-amber-400" />
+            Joint Health &amp; Pain History
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowFlareWizard((o) => !o)}
+            className="flex h-8 shrink-0 items-center gap-1 rounded-xl border border-amber-500/45 bg-amber-500/15 px-2.5 text-[11px] font-bold text-amber-200"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {showFlareWizard ? 'Close' : 'Log Joint Flare-Up'}
+          </button>
         </div>
+
+        {flareToast && (
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-3 py-2 text-[11px] font-semibold text-emerald-200">
+            {flareToast}
+          </div>
+        )}
+
+        {showFlareWizard && (
+          <div className="space-y-2.5 rounded-2xl border border-amber-500/40 bg-[#0B0E14] p-3 text-xs">
+            <div className="font-bold text-amber-200">
+              Active Rehab &amp; Flare-Up Protocol
+            </div>
+            <p className="text-[11px] text-slate-300">
+              Temporarily flags the joint, swaps high-stress lifts in this week, and scales loading sets to a 75% Return-to-Load Ramp (+1 RIR).
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="text-[10px] text-slate-400">
+                Affected Joint
+                <select
+                  value={flareJoint}
+                  onChange={(e) => setFlareJoint(e.target.value as JointRegion)}
+                  aria-label="Affected joint for flare-up"
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-xs font-semibold text-white"
+                >
+                  {ALL_JOINTS.map((j) => (
+                    <option key={j} value={j}>
+                      {JOINT_LABELS[j]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-[10px] text-slate-400">
+                Severity Tier
+                <select
+                  value={flareStatus}
+                  onChange={(e) => setFlareStatus(e.target.value as JointStatus)}
+                  aria-label="Joint flare-up severity"
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-xs font-semibold text-white"
+                >
+                  <option value="sensitive">Sensitive (Modify)</option>
+                  <option value="recovering">Recovering (75% Ramp)</option>
+                  <option value="avoid">Avoid (Swap Out)</option>
+                </select>
+              </label>
+            </div>
+            <input
+              type="text"
+              value={flareNote}
+              onChange={(e) => setFlareNote(e.target.value)}
+              placeholder="Optional note (e.g. tweaked front delt on incline press)..."
+              className="h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2.5 text-xs text-white placeholder:text-slate-500"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                onTriggerJointFlareUp(flareJoint, flareStatus, flareNote);
+                setShowFlareWizard(false);
+                setFlareNote('');
+                setFlareToast(
+                  `Flare-Up Guard activated for ${JOINT_LABELS[flareJoint]} (${JOINT_STATUS_LABELS[flareStatus]} + 75% Return Ramp).`
+                );
+              }}
+              className="h-10 w-full rounded-xl bg-amber-500 text-xs font-bold text-slate-950"
+            >
+              Activate Flare-Up Guard &amp; 75% Return Ramp
+            </button>
+          </div>
+        )}
+
+        {jointPainTrend.length >= 2 && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] text-slate-400">
+              <span>Peak Joint Pain Trend (0–10)</span>
+              <span>Red dot = ≥4/10 flare</span>
+            </div>
+            <SimpleLineChart
+              points={jointPainTrend.map((pt) => ({
+                label: pt.label,
+                value: pt.maxPain,
+                alert: pt.maxPain >= 4,
+              }))}
+              unit="/10"
+            />
+          </div>
+        )}
 
         {activeJoints.length === 0 ? (
           <p className="text-xs text-slate-400">

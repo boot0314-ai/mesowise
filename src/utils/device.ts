@@ -123,6 +123,46 @@ export function triggerRestCompleteFeedback(
 }
 
 /**
+ * Triggers a subtle 10-second "Get Ready" warning haptic + soft tone before rest ends.
+ */
+export function triggerRestWarningFeedback(soundEnabled = true): void {
+  try {
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      navigator.vibrate([80, 60, 80]);
+    }
+  } catch {
+    // Ignore vibration denial
+  }
+  if (!soundEnabled) return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    [0, 0.14].forEach((offset) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(660, now + offset);
+      gain.gain.setValueAtTime(0.001, now + offset);
+      gain.gain.exponentialRampToValueAtTime(0.09, now + offset + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.1);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.11);
+    });
+    setTimeout(() => {
+      void ctx.close();
+    }, 450);
+  } catch {
+    // Ignore audio denial
+  }
+}
+
+/**
  * Plays a gentle short tick for eccentric tempo pacer phase transitions.
  */
 export function playTempoTick(highPitch = false): void {

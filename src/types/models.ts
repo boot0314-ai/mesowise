@@ -24,6 +24,15 @@ export interface JointEntry {
   status: JointStatus;
   notes: string;
   painBaseline: number;
+  /** Optional active return-to-load ramp weeks remaining after a logged joint flare-up */
+  returnRampWeeksRemaining?: number;
+}
+
+export interface GymProfilePreset {
+  id: string;
+  name: string;
+  subtitle: string;
+  equipment: EquipmentType[];
 }
 
 export type EquipmentType =
@@ -142,6 +151,16 @@ export interface AthleteProfile {
   restSoundEnabled?: boolean;
   /** Whether to fire a system Web Notification when the rest timer finishes in background. */
   restNotificationsEnabled?: boolean;
+  /** Optional 10-second pre-rest "Get Ready" haptic & soft tone alert (default true). */
+  restWarning10s?: boolean;
+  /** Fixed dumbbell rack step size for micro-load rep/tempo bridging (default 5 lb / 2 kg). */
+  dumbbellRackStepLb?: 2.5 | 5;
+  dumbbellRackStepKg?: 1 | 2 | 2.5;
+  /** Active gym equipment preset id (e.g. 'commercial', 'home_db', 'home_garage', 'hotel_travel'). */
+  activeGymPresetId?: string;
+  /** Custom gym plate inventory for the Plate Calculator (includes optional fractional micro-plates). */
+  availablePlatesLb?: number[];
+  availablePlatesKg?: number[];
   deloadConfig: DeloadConfig;
   onboardingComplete: boolean;
 }
@@ -159,6 +178,9 @@ export interface SetLog {
   targetRir: number;
   weight: number | null;
   reps: number | null;
+  /** Optional independent left/right reps on unilateral exercises for symmetry & rehab tracking */
+  leftReps?: number | null;
+  rightReps?: number | null;
   rir: number | null;
   painScore: number;
   painJoint?: JointRegion;
@@ -262,6 +284,7 @@ export interface AppState {
   bodyweightLog?: BodyweightEntry[];
   physiqueLog?: PhysiqueEntry[];
   savedTemplates?: MesoTemplate[];
+  customGymPresets?: GymProfilePreset[];
   lastExportedAt?: string;
 }
 

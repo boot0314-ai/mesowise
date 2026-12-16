@@ -4,6 +4,8 @@ import { BUILTIN_EXERCISES } from '../../data/exercises';
 import { JOINT_PREHAB_PROTOCOLS } from '../../data/prehab';
 import { MESO_TEMPLATES } from '../../data/templates';
 import {
+  adaptSessionForEquipment,
+  applyJointFlareUpToWeek,
   buildDeloadSession,
   buildExpressSession,
   buildRecoverySession,
@@ -357,5 +359,43 @@ describe('Feedback Engine, Deload Automation & Meso Lifecycle', () => {
       ex.sets.some((s) => !s.isWarmup && s.technique === 'myo_rep')
     );
     expect(hasMyoFinisher).toBe(true);
+  });
+
+  it('adapts a commercial-gym session on the fly for Home Dumbbells & Bench and applies a Joint Flare-Up 75% return ramp', () => {
+    const profile = createDefaultProfile();
+    const tpl = MESO_TEMPLATES.find((t) => t.id === 'masters-upper-lower-4')!;
+    const meso = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    const upperA = meso.sessions[0];
+
+    const adapted = adaptSessionForEquipment(
+      upperA,
+      ['dumbbell', 'bodyweight', 'bands'],
+      BUILTIN_EXERCISES,
+      profile,
+      'Home Dumbbells & Bench'
+    );
+    expect(adapted.swappedCount).toBeGreaterThan(0);
+    const byId = new Map(BUILTIN_EXERCISES.map((e) => [e.id, e]));
+    for (const ex of adapted.session.exercises) {
+      const def = byId.get(ex.exerciseId)!;
+      expect(['dumbbell', 'bodyweight', 'bands']).toContain(def.equipment);
+    }
+
+    // Joint flare-up on shoulder: scales remaining uncompleted sets loading shoulder to 75%
+    upperA.exercises[0].sets.forEach((s) => {
+      s.targetWeight = 100;
+      s.weight = 100;
+    });
+    const flaredProfile = {
+      ...profile,
+      joints: {
+        ...profile.joints,
+        shoulder: { status: 'recovering' as const, notes: 'Tweaked', painBaseline: 3, returnRampWeeksRemaining: 2 },
+      },
+    };
+    const flared = applyJointFlareUpToWeek(meso, 'shoulder', BUILTIN_EXERCISES, flaredProfile, []);
+    expect(flared.rampedCount + flared.swappedCount).toBeGreaterThan(0);
+    const rampedEx = flared.meso.sessions[0].exercises[0];
+    expect(rampedEx.sets[0].targetWeight).toBe(75);
   });
 });

@@ -1,15 +1,12 @@
 import {
   ChevronRight,
-  Pencil,
   Plus,
   Search,
   ShieldCheck,
-  StickyNote,
-  Trash2,
-  Trophy,
   X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { ExerciseGuideModal } from '../components/ExerciseGuideModal';
 import { SafetyBadge, SfrBadge } from '../components/SafetyBadge';
 import {
   ALL_EQUIPMENT,
@@ -330,171 +327,20 @@ export function LibraryScreen({
         })}
       </div>
 
-      {/* Exercise Biomechanical Detail Sheet */}
+      {/* Shared Exercise Biomechanics Guide Modal */}
       {detailEx && detailSafety && detailPrs && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center">
-          <div className="flex max-h-[88vh] w-full max-w-[460px] flex-col rounded-t-3xl border border-[#1E2635] bg-[#141923] shadow-2xl sm:rounded-3xl">
-            <div className="flex items-start justify-between border-b border-[#1E2635] px-5 py-4">
-              <div className="pr-3">
-                <div className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                  {MUSCLE_LABELS[detailEx.primaryMuscle]} • {EQUIPMENT_LABELS[detailEx.equipment]}
-                </div>
-                <h3 className="mt-0.5 text-base font-bold text-white">{detailEx.name}</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDetailEx(null)}
-                aria-label="Close exercise details"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-slate-300"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 space-y-4 overflow-y-auto p-4">
-              <div className="flex flex-wrap gap-1.5">
-                <SfrBadge score={detailEx.sfrScore} />
-                <SafetyBadge level={detailSafety.level} />
-                <span className="rounded-full border border-slate-700 bg-[#0B0E14] px-2.5 py-0.5 text-[11px] text-slate-300">
-                  Axial Load: {detailEx.axialLoad}
-                </span>
-                <span className="rounded-full border border-slate-700 bg-[#0B0E14] px-2.5 py-0.5 text-[11px] text-slate-300 tabular-nums">
-                  {detailEx.defaultRepRange.min}–{detailEx.defaultRepRange.max} base reps
-                </span>
-              </div>
-
-              {detailEx.secondaryMuscles.length > 0 && (
-                <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] px-3.5 py-2.5 text-xs">
-                  <span className="font-semibold text-slate-300">
-                    Fractional Synergists (0.5×):
-                  </span>{' '}
-                  <span className="text-emerald-300">
-                    {detailEx.secondaryMuscles.map((m) => MUSCLE_LABELS[m]).join(', ')}
-                  </span>
-                </div>
-              )}
-
-              {detailPrs.bestE1RM > 0 && (
-                <div className="flex items-center justify-between rounded-2xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs">
-                  <span className="flex items-center gap-1.5 font-bold text-amber-300">
-                    <Trophy className="h-4 w-4" />
-                    Personal Best e1RM: {detailPrs.bestE1RM} {profile.unit}
-                  </span>
-                  <span className="text-slate-300 tabular-nums">{detailPrs.bestSetLabel}</span>
-                </div>
-              )}
-
-              {/* Joint Stress Breakdown */}
-              <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3.5 space-y-2">
-                <div className="text-xs font-bold text-white">Joint Stress Profile</div>
-                {Object.keys(detailEx.jointStress).length === 0 ? (
-                  <p className="text-xs text-emerald-300">Minimal joint stress across all regions.</p>
-                ) : (
-                  <div className="space-y-1.5">
-                    {(Object.entries(detailEx.jointStress) as [JointRegion, number][]).map(
-                      ([joint, val]) => (
-                        <div key={joint} className="flex items-center justify-between text-xs">
-                          <span className="text-slate-300">{JOINT_LABELS[joint]}</span>
-                          <div className="flex items-center gap-1">
-                            {[1, 2, 3].map((dot) => (
-                              <span
-                                key={dot}
-                                className={`h-2 w-6 rounded-full ${
-                                  dot <= val
-                                    ? val >= 3
-                                      ? 'bg-rose-500'
-                                      : val === 2
-                                        ? 'bg-amber-400'
-                                        : 'bg-emerald-500'
-                                    : 'bg-slate-800'
-                                }`}
-                              />
-                            ))}
-                            <span className="ml-1 w-6 text-right text-[11px] text-slate-400 tabular-nums">
-                              {val}/3
-                            </span>
-                          </div>
-                        </div>
-                      )
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Cues & Biomechanics */}
-              <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3.5 space-y-2 text-xs">
-                <p className="text-slate-200">
-                  <strong>Eccentric Tempo:</strong> {detailSafety.tempoCue}
-                </p>
-                {detailSafety.romGuidance && (
-                  <p className="text-slate-300">
-                    <strong>ROM Guidance:</strong> {detailSafety.romGuidance}
-                  </p>
-                )}
-                <p className="text-slate-400">
-                  <strong>Form Notes:</strong> {detailEx.formNotes}
-                </p>
-                {detailSafety.finisherTip && (
-                  <p className="text-emerald-300">{detailSafety.finisherTip}</p>
-                )}
-              </div>
-
-              {/* Persistent Machine Setup Note */}
-              <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3.5">
-                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-200">
-                  <StickyNote className="h-3.5 w-3.5 text-emerald-400" />
-                  Machine Setup / Seat Pin Note
-                </label>
-                <input
-                  type="text"
-                  defaultValue={exerciseNotes[detailEx.id] ?? ''}
-                  onBlur={(e) => onUpdateExerciseNote(detailEx.id, e.target.value)}
-                  placeholder="e.g. Seat pin 4, chest pad 2, neutral grip..."
-                  className="h-10 w-full rounded-xl border border-slate-700 bg-[#141923] px-3 text-xs text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="flex gap-2 border-t border-[#1E2635] p-4">
-              {hasActiveMeso && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onAddToWorkout(detailEx);
-                    setDetailEx(null);
-                  }}
-                  className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-2xl bg-emerald-500 text-xs font-bold text-slate-950"
-                >
-                  <Plus className="h-4 w-4" />
-                  Add to Workout
-                </button>
-              )}
-              {detailEx.isCustom && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => openEditModal(detailEx)}
-                    className="flex h-11 items-center justify-center gap-1.5 rounded-2xl border border-sky-500/40 bg-sky-500/15 px-3.5 text-xs font-bold text-sky-300"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onDeleteCustomExercise(detailEx.id);
-                      setDetailEx(null);
-                    }}
-                    aria-label={`Delete ${detailEx.name}`}
-                    className="flex h-11 items-center justify-center gap-1.5 rounded-2xl border border-rose-500/40 bg-rose-500/15 px-3.5 text-xs font-bold text-rose-300"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
+        <ExerciseGuideModal
+          exercise={detailEx}
+          safety={detailSafety}
+          prs={detailPrs}
+          unit={profile.unit}
+          setupNote={exerciseNotes[detailEx.id] ?? ''}
+          onSaveSetupNote={(note) => onUpdateExerciseNote(detailEx.id, note)}
+          onAddToWorkout={hasActiveMeso ? onAddToWorkout : undefined}
+          onEditCustom={detailEx.isCustom ? openEditModal : undefined}
+          onDeleteCustom={detailEx.isCustom ? onDeleteCustomExercise : undefined}
+          onClose={() => setDetailEx(null)}
+        />
       )}
 
       {/* Create / Edit Custom Exercise Modal */}

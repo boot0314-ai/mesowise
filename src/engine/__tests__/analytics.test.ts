@@ -11,6 +11,7 @@ import {
 import {
   analyzeBodyweightTrend,
   analyzeStructuralBalance,
+  analyzeUnilateralStrengthGap,
   areExercisesAntagonistSafe,
   calculateE1RM,
   calculateMastersNutritionTargets,
@@ -22,6 +23,7 @@ import {
   getExerciseHistory,
   getExercisePRs,
   getJointGraduationCandidates,
+  getPreviousSessionWorkingSets,
   getSeedWeightFromHistory,
   getSessionSummaryStats,
   getTrainingConsistencyCalendar,
@@ -473,5 +475,58 @@ describe('Analytics, Plate Calculator, Structural Balance & CSV Export', () => {
     expect(seededSlot.lastWeight).toBe(145);
     expect(seededSlot.sets[0].targetWeight).toBe(145);
     expect(seededSlot.coachNote).toContain('Auto-seeded');
+  });
+
+  it('supports custom plate inventory (fractional micro-plates), previous-session ghost sets, and unilateral strength gap detection', () => {
+    // 140 lb total - 45 lb bar = 95 lb => 47.5 lb per side = [45, 2.5]; 142.5 lb => 48.75/side = [45, 2.5, 1.25]
+    const micro = calculatePlatesPerSide(142.5, 'lb', 45, [45, 25, 10, 5, 2.5, 1.25]);
+    expect(micro.perSide).toEqual([45, 2.5, 1.25]);
+    expect(micro.achievableWeight).toBe(142.5);
+    expect(micro.remainder).toBe(0);
+
+    // Without 35 lb plates, 115 lb (35/side) uses [25, 10]
+    const no35 = calculatePlatesPerSide(115, 'lb', 45, [45, 25, 10, 5, 2.5]);
+    expect(no35.perSide).toEqual([25, 10]);
+
+    // Previous session ghost sets exclude active session
+    const profile = createDefaultProfile();
+    const tpl = MESO_TEMPLATES[0];
+    const meso = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    const ex0 = meso.sessions[0].exercises[0];
+    meso.sessions[0].status = 'completed';
+    ex0.sets.forEach((s) => {
+      s.weight = 130;
+      s.reps = 12;
+      s.rir = 2;
+      s.completed = true;
+    });
+    const w2 = advanceToNextWeek(meso, BUILTIN_EXERCISES, profile);
+    const w2Day0 = w2.sessions.find((s) => s.weekNumber === 2 && s.dayIndex === 0)!;
+    const ghosts = getPreviousSessionWorkingSets(ex0.exerciseId, [w2], w2Day0.id);
+    expect(ghosts.length).toBeGreaterThanOrEqual(3);
+    expect(ghosts[0].weight).toBe(130);
+    expect(ghosts[0].reps).toBe(12);
+
+    // Unilateral split L/R rep gap (>=2 reps)
+    const gap = analyzeUnilateralStrengthGap([
+      {
+        id: 'u1',
+        setNumber: 1,
+        targetWeight: 40,
+        targetRepsMin: 10,
+        targetRepsMax: 15,
+        targetRir: 2,
+        weight: 40,
+        reps: 10,
+        leftReps: 10,
+        rightReps: 13,
+        rir: 2,
+        painScore: 0,
+        completed: true,
+      },
+    ]);
+    expect(gap).not.toBeNull();
+    expect(gap!.weakerSide).toBe('left');
+    expect(gap!.avgGap).toBe(3);
   });
 });

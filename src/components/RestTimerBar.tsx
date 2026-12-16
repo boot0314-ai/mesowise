@@ -31,24 +31,41 @@ export function RestTimerBar({
   onSkip,
 }: RestTimerBarProps) {
   const pct = totalSec > 0 ? Math.max(0, Math.min(100, (remainingSec / totalSec) * 100)) : 0;
+  const isWarning = remainingSec > 0 && remainingSec <= 10 && !paused;
 
   return (
-    <div className="fixed bottom-[70px] left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-[440px] -translate-x-1/2 rounded-2xl border border-emerald-500/35 bg-[#141923]/95 p-3 shadow-2xl backdrop-blur-md">
+    <div
+      className={`fixed bottom-[70px] left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-[440px] -translate-x-1/2 rounded-2xl border bg-[#141923]/95 p-3 shadow-2xl backdrop-blur-md transition-colors ${
+        isWarning ? 'border-amber-400/70' : 'border-emerald-500/35'
+      }`}
+    >
       <div className="mb-2 h-1 w-full overflow-hidden rounded-full bg-slate-800">
         <div
-          className="h-full bg-emerald-500 transition-all duration-300"
+          className={`h-full transition-all duration-300 ${
+            isWarning ? 'bg-amber-400' : 'bg-emerald-500'
+          }`}
           style={{ width: `${pct}%` }}
         />
       </div>
 
       <div className="flex items-center justify-between gap-1.5">
         <div className="flex min-w-0 items-center gap-2">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+          <div
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+              isWarning
+                ? 'bg-amber-500/20 text-amber-300'
+                : 'bg-emerald-500/15 text-emerald-400'
+            }`}
+          >
             <Timer className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <div className="truncate text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              {label}
+            <div
+              className={`truncate text-[10px] font-semibold uppercase tracking-wider ${
+                isWarning ? 'text-amber-300' : 'text-slate-400'
+              }`}
+            >
+              {isWarning ? 'Get Ready — Almost Up' : label}
             </div>
             <div className="text-xl font-bold leading-none text-white tabular-nums">
               {formatTime(remainingSec)}

@@ -278,4 +278,89 @@ describe('Progression, Pain-Monitoring Traffic Lights & Auto Down-Sets', () => {
     expect(next.numSets).toBe(2);
     expect(next.coachNote).toContain('24-hour pain rule');
   });
+
+  it('activates Dumbbell Micro-Load Bridge when next fixed DB rack jump exceeds 10% and bumps normally on heavier DBs', () => {
+    const profile = { ...createDefaultProfile(), dumbbellRackStepLb: 5 as const };
+    const flatFly = BUILTIN_EXERCISES.find((e) => e.id === 'flat_db_fly')!;
+
+    // 25 lb DB -> +5 lb jump is +20% (>10%) -> extends rep ceiling +3 + 1s pause instead of jumping
+    const lightDb = makeSessionExercise({
+      exerciseId: flatFly.id,
+      targetMinReps: 10,
+      targetMaxReps: 16,
+      increment: 2.5,
+      sets: [
+        {
+          id: 's1',
+          setNumber: 1,
+          targetWeight: 25,
+          targetRepsMin: 10,
+          targetRepsMax: 16,
+          targetRir: 2,
+          weight: 25,
+          reps: 16,
+          rir: 2,
+          painScore: 0,
+          completed: true,
+        },
+        {
+          id: 's2',
+          setNumber: 2,
+          targetWeight: 25,
+          targetRepsMin: 10,
+          targetRepsMax: 16,
+          targetRir: 2,
+          weight: 25,
+          reps: 16,
+          rir: 2,
+          painScore: 0,
+          completed: true,
+        },
+      ],
+    });
+    const bridged = calculateNextExercisePrescription(lightDb, undefined, 2, profile, flatFly);
+    expect(bridged.targetWeight).toBe(25);
+    expect(bridged.weightIncreasedThisWeek).toBe(false);
+    expect(bridged.targetMaxReps).toBe(19);
+    expect(bridged.coachNote).toContain('DB Rack Bridge');
+
+    // 60 lb DB -> +5 lb jump is +8.3% (<=10%) -> bumps cleanly to 65 lb per DB
+    const heavyDb = makeSessionExercise({
+      exerciseId: flatFly.id,
+      targetMinReps: 10,
+      targetMaxReps: 14,
+      increment: 5,
+      sets: [
+        {
+          id: 's1',
+          setNumber: 1,
+          targetWeight: 60,
+          targetRepsMin: 10,
+          targetRepsMax: 14,
+          targetRir: 2,
+          weight: 60,
+          reps: 14,
+          rir: 2,
+          painScore: 0,
+          completed: true,
+        },
+        {
+          id: 's2',
+          setNumber: 2,
+          targetWeight: 60,
+          targetRepsMin: 10,
+          targetRepsMax: 14,
+          targetRir: 2,
+          weight: 60,
+          reps: 14,
+          rir: 2,
+          painScore: 0,
+          completed: true,
+        },
+      ],
+    });
+    const bumped = calculateNextExercisePrescription(heavyDb, undefined, 2, profile, flatFly);
+    expect(bumped.targetWeight).toBe(65);
+    expect(bumped.weightIncreasedThisWeek).toBe(true);
+  });
 });

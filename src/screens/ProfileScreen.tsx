@@ -14,6 +14,7 @@ import {
   AGE_TIER_LABELS,
   ALL_EQUIPMENT,
   ALL_JOINTS,
+  BUILTIN_GYM_PRESETS,
   EQUIPMENT_LABELS,
   JOINT_LABELS,
   JOINT_STATUS_LABELS,
@@ -291,6 +292,62 @@ export function ProfileScreen({
           </select>
         </div>
 
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <span className="text-xs font-semibold text-slate-200">Dumbbell Rack Step</span>
+            <p className="text-[10px] text-slate-500">
+              Auto-bridges reps + tempo when next DB jump &gt;10%
+            </p>
+          </div>
+          <div className="flex rounded-xl border border-slate-700 bg-[#0B0E14] p-1">
+            {profile.unit === 'lb'
+              ? ([2.5, 5] as const).map((step) => (
+                  <button
+                    key={step}
+                    type="button"
+                    onClick={() =>
+                      onUpdateProfile({ ...profile, dumbbellRackStepLb: step })
+                    }
+                    className={`min-w-[46px] rounded-lg px-2.5 py-1 text-xs font-bold tabular-nums ${
+                      (profile.dumbbellRackStepLb ?? 5) === step
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    {step} lb
+                  </button>
+                ))
+              : ([1, 2, 2.5] as const).map((step) => (
+                  <button
+                    key={step}
+                    type="button"
+                    onClick={() =>
+                      onUpdateProfile({ ...profile, dumbbellRackStepKg: step })
+                    }
+                    className={`min-w-[44px] rounded-lg px-2 py-1 text-xs font-bold tabular-nums ${
+                      (profile.dumbbellRackStepKg ?? 2) === step
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    {step} kg
+                  </button>
+                ))}
+          </div>
+        </div>
+
+        <label className="flex items-center justify-between gap-2 text-xs text-slate-200">
+          <span>10-Second &ldquo;Get Ready&rdquo; Rest Warning</span>
+          <input
+            type="checkbox"
+            checked={profile.restWarning10s !== false}
+            onChange={(e) =>
+              onUpdateProfile({ ...profile, restWarning10s: e.target.checked })
+            }
+            className="h-5 w-5 accent-emerald-500"
+          />
+        </label>
+
         <label className="flex items-center justify-between gap-2 text-xs text-slate-200">
           <span>Joint-Safe 1 RIR Floor (no 0 RIR failure)</span>
           <input
@@ -436,11 +493,42 @@ export function ProfileScreen({
         )}
       </div>
 
-      {/* Equipment */}
+      {/* Equipment & Multi-Gym Presets */}
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
         <div className="flex items-center gap-2 text-sm font-bold text-white">
           <Dumbbell className="h-4 w-4 text-emerald-400" />
-          Gym Equipment Available
+          Gym Equipment &amp; Multi-Gym Presets
+        </div>
+        <div>
+          <div className="mb-1.5 text-[11px] font-medium text-slate-400">
+            1-Tap Gym Profiles:
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {BUILTIN_GYM_PRESETS.map((preset) => {
+              const active = profile.activeGymPresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() =>
+                    onUpdateProfile({
+                      ...profile,
+                      activeGymPresetId: preset.id,
+                      equipment: [...preset.equipment],
+                    })
+                  }
+                  className={`rounded-xl border p-2.5 text-left transition ${
+                    active
+                      ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200'
+                      : 'border-slate-800 bg-[#0B0E14] text-slate-300 hover:border-slate-600'
+                  }`}
+                >
+                  <div className="text-xs font-bold text-white">{preset.name}</div>
+                  <div className="mt-0.5 text-[10px] text-slate-400">{preset.subtitle}</div>
+                </button>
+              );
+            })}
+          </div>
         </div>
         <div className="flex flex-wrap gap-1.5">
           {ALL_EQUIPMENT.map((eq) => {

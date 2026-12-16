@@ -1,11 +1,20 @@
-import { Calculator, X } from 'lucide-react';
+import { Calculator, Check, X } from 'lucide-react';
 import { useState } from 'react';
+import {
+  ALL_PLATES_KG,
+  ALL_PLATES_LB,
+  DEFAULT_PLATES_KG,
+  DEFAULT_PLATES_LB,
+} from '../data/constants';
 import { calculatePlatesPerSide } from '../engine/analytics';
 import { WeightUnit } from '../types/models';
 
 interface PlateCalculatorModalProps {
   unit: WeightUnit;
   initialWeight?: number;
+  availablePlates?: number[];
+  onChangeAvailablePlates?: (plates: number[]) => void;
+  onApplyWeight?: (weight: number) => void;
   onClose: () => void;
 }
 
@@ -27,16 +36,37 @@ function plateVisualStyle(plate: number, unit: WeightUnit): { h: string; color: 
 export function PlateCalculatorModal({
   unit,
   initialWeight,
+  availablePlates,
+  onChangeAvailablePlates,
+  onApplyWeight,
   onClose,
 }: PlateCalculatorModalProps) {
   const defaultBar = unit === 'lb' ? 45 : 20;
+  const allPossiblePlates = unit === 'lb' ? ALL_PLATES_LB : ALL_PLATES_KG;
+  const defaultPlates = unit === 'lb' ? DEFAULT_PLATES_LB : DEFAULT_PLATES_KG;
+  const [localPlates, setLocalPlates] = useState<number[]>(
+    availablePlates && availablePlates.length > 0 ? availablePlates : defaultPlates
+  );
+  const activePlates =
+    availablePlates && availablePlates.length > 0 ? availablePlates : localPlates;
+
+  const togglePlate = (plate: number) => {
+    const exists = activePlates.includes(plate);
+    const next = exists
+      ? activePlates.filter((p) => p !== plate)
+      : [...activePlates, plate].sort((a, b) => b - a);
+    if (next.length === 0) return;
+    setLocalPlates(next);
+    onChangeAvailablePlates?.(next);
+  };
+
   const [targetWeight, setTargetWeight] = useState<string>(
     initialWeight && initialWeight > 0 ? String(initialWeight) : unit === 'lb' ? '135' : '60'
   );
   const [barWeight, setBarWeight] = useState<number>(defaultBar);
 
   const numericTarget = Number(targetWeight) || 0;
-  const breakdown = calculatePlatesPerSide(numericTarget, unit, barWeight);
+  const breakdown = calculatePlatesPerSide(numericTarget, unit, barWeight, activePlates);
 
   const barPresets =
     unit === 'lb'
@@ -144,10 +174,51 @@ export function PlateCalculatorModal({
 
             {breakdown.remainder > 0 && (
               <p className="mt-2 text-center text-[11px] text-amber-300">
-                Closest standard plate combo is {breakdown.achievableWeight} {unit} ({breakdown.remainder} {unit} under target).
+                Closest combo with your plates is {breakdown.achievableWeight} {unit} ({breakdown.remainder} {unit} under target).
               </p>
             )}
           </div>
+
+          {/* Custom Gym Plate Inventory (including fractional micro-plates) */}
+          <div>
+            <div className="mb-1.5 flex items-center justify-between text-[11px] text-slate-400">
+              <span>My Gym Plates ({unit})</span>
+              <span>Tap to toggle fractional / missing plates</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {allPossiblePlates.map((plate) => {
+                const enabled = activePlates.includes(plate);
+                return (
+                  <button
+                    key={plate}
+                    type="button"
+                    onClick={() => togglePlate(plate)}
+                    className={`h-8 min-w-[44px] rounded-lg border px-2 text-xs font-bold tabular-nums transition ${
+                      enabled
+                        ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
+                        : 'border-slate-800 bg-[#0B0E14] text-slate-500 line-through'
+                    }`}
+                  >
+                    {plate}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {onApplyWeight && breakdown.achievableWeight > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                onApplyWeight(breakdown.achievableWeight);
+                onClose();
+              }}
+              className="flex h-11 w-full items-center justify-center gap-1.5 rounded-2xl bg-emerald-500 text-xs font-bold text-slate-950"
+            >
+              <Check className="h-4 w-4" />
+              Apply {breakdown.achievableWeight} {unit} to Set
+            </button>
+          )}
         </div>
       </div>
     </div>

@@ -1,6 +1,8 @@
 import {
   AthleteProfile,
+  EquipmentType,
   ExerciseDefinition,
+  JointRegion,
   Mesocycle,
   MesoTemplate,
   PainEvent,
@@ -296,6 +298,207 @@ export function buildExpressSession(
     status: session.status === 'planned' ? 'in_progress' : session.status,
     startedAt: session.startedAt ?? new Date().toISOString(),
     exercises: expressExercises,
+  };
+}
+
+/**
+ * Adapts uncompleted exercises in a single session on the fly to match an alternate
+ * gym equipment preset (e.g. Home Dumbbells & Bench, Hotel/Travel) without altering
+ * next week's commercial-gym plan.
+ */
+export function adaptSessionForEquipment(
+  session: WorkoutSession,
+  availableEquipment: EquipmentType[],
+  allExercises: ExerciseDefinition[],
+  profile: AthleteProfile,
+  presetLabel: string,
+  painHistory: PainEvent[] = []
+): { session: WorkoutSession; swappedCount: number } {
+  const byId = new Map(allExercises.map((e) => [e.id, e]));
+  const equipSet = new Set(availableEquipment);
+  const tempProfile: AthleteProfile = { ...profile, equipment: availableEquipment };
+  let swappedCount = 0;
+
+  const updatedExercises = session.exercises.map((ex) => {
+    const def = byId.get(ex.exerciseId);
+    if (!def || equipSet.has(def.equipment)) return ex;
+    const allDone = ex.sets
+      .filter((s) => !s.isWarmup && !s.isDownSet)
+      .every((s) => s.completed);
+    if (allDone) return ex;
+
+    const swaps = recommendJointFriendlySwaps(
+      def,
+      allExercises,
+      tempProfile,
+      undefined,
+      1,
+      painHistory
+    );
+    const chosen = swaps[0]?.exercise;
+    if (!chosen || !equipSet.has(chosen.equipment)) return ex;
+
+    swappedCount += 1;
+    const safety = assessExerciseSafety(chosen, tempProfile, painHistory);
+    const adjRange = getAgeAdjustedRepRange(
+      chosen.defaultRepRange,
+      profile.ageTier,
+      safety.level
+    );
+    const newInc =
+      profile.unit === 'lb' ? chosen.defaultIncrementLb : chosen.defaultIncrementKg;
+
+    return {
+      ...ex,
+      exerciseId: chosen.id,
+      muscle: chosen.primaryMuscle,
+      targetMinReps: adjRange.min,
+      targetMaxReps: adjRange.max,
+      increment: newInc,
+      lastWeight: null,
+      swappedFromId: def.id,
+      swapReason: `Gym Mode (${presetLabel}): adapted from ${def.name} for today only.`,
+      coachNote: `Gym Mode (${presetLabel}): swapped from ${def.name} to ${chosen.name} for today's workout.`,
+      sets: ex.sets.map((s) =>
+        s.completed
+          ? s
+          : {
+              ...s,
+              targetWeight: 0,
+              weight: null,
+              targetRepsMin: adjRange.min,
+              targetRepsMax: adjRange.max,
+            }
+      ),
+    };
+  });
+
+  return {
+    session: {
+      ...session,
+      exercises: updatedExercises,
+    },
+    swappedCount,
+  };
+}
+
+/**
+ * Applies a guided Joint Flare-Up protocol across remaining uncompleted sessions in the active week:
+ * - Auto-swaps any exercise now rated 'avoid' under the updated joint status.
+ * - Scales remaining uncompleted exercises that load `joint` to a 75% Return-to-Load Ramp + +1 RIR buffer.
+ */
+export function applyJointFlareUpToWeek(
+  meso: Mesocycle,
+  joint: JointRegion,
+  allExercises: ExerciseDefinition[],
+  updatedProfile: AthleteProfile,
+  painHistory: PainEvent[]
+): { meso: Mesocycle; swappedCount: number; rampedCount: number } {
+  const byId = new Map(allExercises.map((e) => [e.id, e]));
+  let swappedCount = 0;
+  let rampedCount = 0;
+
+  const sessions = meso.sessions.map((sess) => {
+    if (
+      sess.weekNumber !== meso.currentWeek ||
+      sess.status === 'completed' ||
+      sess.status === 'skipped' ||
+      sess.isDeload
+    ) {
+      return sess;
+    }
+
+    const updatedExercises = sess.exercises.map((ex) => {
+      const allDone = ex.sets
+        .filter((s) => !s.isWarmup && !s.isDownSet)
+        .every((s) => s.completed);
+      if (allDone) return ex;
+
+      const def = byId.get(ex.exerciseId);
+      if (!def) return ex;
+
+      const safety = assessExerciseSafety(def, updatedProfile, painHistory);
+      if (safety.level === 'avoid') {
+        const swaps = recommendJointFriendlySwaps(
+          def,
+          allExercises,
+          updatedProfile,
+          joint,
+          1,
+          painHistory
+        );
+        if (swaps[0]) {
+          const rep = swaps[0].exercise;
+          swappedCount += 1;
+          const adjRange = getAgeAdjustedRepRange(
+            rep.defaultRepRange,
+            updatedProfile.ageTier,
+            swaps[0].safety.level
+          );
+          const inc =
+            updatedProfile.unit === 'lb'
+              ? rep.defaultIncrementLb
+              : rep.defaultIncrementKg;
+          return {
+            ...ex,
+            exerciseId: rep.id,
+            targetMinReps: adjRange.min,
+            targetMaxReps: adjRange.max,
+            increment: inc,
+            lastWeight: null,
+            swappedFromId: def.id,
+            swapReason: `Flare-Up Guard (${joint.replace('_', ' ')}): swapped from ${def.name}.`,
+            eccentricOverride: '3s controlled eccentric (flare-up protection)',
+            coachNote: `Flare-Up Guard: auto-swapped to ${rep.name} to offload ${joint.replace('_', ' ')}.`,
+            sets: ex.sets.map((s) =>
+              s.completed
+                ? s
+                : {
+                    ...s,
+                    targetWeight: 0,
+                    weight: null,
+                    targetRepsMin: adjRange.min,
+                    targetRepsMax: adjRange.max,
+                    targetRir: Math.min(4, s.targetRir + 1),
+                  }
+            ),
+          };
+        }
+      }
+
+      if ((def.jointStress[joint] ?? 0) >= 1) {
+        rampedCount += 1;
+        return {
+          ...ex,
+          eccentricOverride: '3s controlled eccentric (75% flare-up return ramp)',
+          coachNote: `75% Flare-Up Return Ramp active for ${joint.replace('_', ' ')} — crisp pain-free reps @ +1 RIR.`,
+          sets: ex.sets.map((s) => {
+            if (s.completed || s.isWarmup) return s;
+            const base = s.weight ?? s.targetWeight;
+            const ramped = base > 0 ? roundToIncrement(base * 0.75, ex.increment) : 0;
+            return {
+              ...s,
+              targetWeight: ramped,
+              weight: ramped > 0 ? ramped : null,
+              targetRir: Math.min(4, s.targetRir + 1),
+            };
+          }),
+        };
+      }
+
+      return ex;
+    });
+
+    return {
+      ...sess,
+      exercises: updatedExercises,
+    };
+  });
+
+  return {
+    meso: { ...meso, sessions },
+    swappedCount,
+    rampedCount,
   };
 }
 

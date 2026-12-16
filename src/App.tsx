@@ -7,12 +7,12 @@ import {
   User,
   WifiOff,
 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { RestTimerBar } from './components/RestTimerBar';
 import { BUILTIN_EXERCISES } from './data/exercises';
 import { MESO_TEMPLATES } from './data/templates';
 import { getSeedWeightFromHistory } from './engine/analytics';
-import { generateNextMesocycle } from './engine/deload';
+import { applyJointFlareUpToWeek, generateNextMesocycle } from './engine/deload';
 import { assessExerciseSafety } from './engine/injuryAdvisor';
 import { advanceToNextWeek, createMesocycleFromTemplate } from './engine/mesoGenerator';
 import { convertWeight } from './engine/progression';
@@ -29,6 +29,8 @@ import {
   AthleteProfile,
   BodyweightEntry,
   ExerciseDefinition,
+  JointRegion,
+  JointStatus,
   Mesocycle,
   MesoTemplate,
   MuscleGroup,
@@ -42,6 +44,7 @@ import {
   releaseWakeLock,
   requestWakeLock,
   triggerRestCompleteFeedback,
+  triggerRestWarningFeedback,
   useAutoWakeLock,
   useOnlineStatus,
   useSwUpdateAvailable,
@@ -100,9 +103,11 @@ export function App() {
   const [restTotal, setRestTotal] = useState<number>(120);
   const [restLabel, setRestLabel] = useState<string>('Rest Timer');
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const warned10sEndRef = useRef<number | null>(null);
 
   const restSoundEnabled = appState?.profile.restSoundEnabled !== false;
   const restNotificationsEnabled = appState?.profile.restNotificationsEnabled === true;
+  const restWarning10s = appState?.profile.restWarning10s !== false;
 
   // Load persisted state from IndexedDB / localStorage & request durable storage
   useEffect(() => {
@@ -128,6 +133,17 @@ export function App() {
     const check = () => {
       const now = Date.now();
       setNowTick(now);
+      const remSec = Math.ceil((restEndTimeMs - now) / 1000);
+      if (
+        restWarning10s &&
+        restTotal >= 25 &&
+        remSec <= 10 &&
+        remSec > 0 &&
+        warned10sEndRef.current !== restEndTimeMs
+      ) {
+        warned10sEndRef.current = restEndTimeMs;
+        triggerRestWarningFeedback(restSoundEnabled);
+      }
       if (now >= restEndTimeMs) {
         triggerRestCompleteFeedback(
           restSoundEnabled,
@@ -148,7 +164,7 @@ export function App() {
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [restEndTimeMs, pausedRemainingSec, restSoundEnabled, restNotificationsEnabled, restLabel]);
+  }, [restEndTimeMs, pausedRemainingSec, restSoundEnabled, restNotificationsEnabled, restWarning10s, restTotal, restLabel]);
 
   const restRemaining: number | null =
     pausedRemainingSec !== null
@@ -545,6 +561,58 @@ export function App() {
     );
   };
 
+  const handleTriggerJointFlareUp = (
+    joint: JointRegion,
+    status: JointStatus,
+    note: string
+  ) => {
+    setAppState((prev) => {
+      if (!prev) return prev;
+      const nextProfile: AthleteProfile = {
+        ...prev.profile,
+        joints: {
+          ...prev.profile.joints,
+          [joint]: {
+            ...prev.profile.joints[joint],
+            status,
+            notes: note.trim() || prev.profile.joints[joint].notes,
+            returnRampWeeksRemaining: 2,
+          },
+        },
+      };
+      const flareEvent: PainEvent = {
+        id: `flare-${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        exerciseId: 'flare_up_wizard',
+        exerciseName: `Flare-Up Protocol (${status})`,
+        joint,
+        painScore: status === 'avoid' ? 6 : status === 'recovering' ? 5 : 3,
+        weight: null,
+        reps: null,
+        actionTaken: note.trim()
+          ? `75% Return Ramp + ${note.trim()}`
+          : 'Activated 75% Return-to-Load Ramp & joint swap guard',
+      };
+      const nextPainHistory = [...prev.painHistory, flareEvent];
+      const nextMesos = prev.mesocycles.map((m) => {
+        if (m.id !== prev.activeMesoId) return m;
+        return applyJointFlareUpToWeek(
+          m,
+          joint,
+          allExercises,
+          nextProfile,
+          nextPainHistory
+        ).meso;
+      });
+      return {
+        ...prev,
+        profile: nextProfile,
+        painHistory: nextPainHistory,
+        mesocycles: nextMesos,
+      };
+    });
+  };
+
   const handleUpdateExerciseNote = (exerciseId: string, note: string) => {
     setAppState((prev) => {
       if (!prev) return prev;
@@ -746,6 +814,7 @@ export function App() {
           soundEnabled={restSoundEnabled}
           onToggleWakeLock={() => void handleToggleWakeLock()}
           onUpdateSession={handleUpdateSession}
+          onUpdateProfile={handleUpdateProfile}
           onApplyGlobalSwap={handleApplyGlobalSwap}
           onUpdateExerciseNote={handleUpdateExerciseNote}
           onRecordPainEvent={(ev: PainEvent) =>
@@ -801,6 +870,7 @@ export function App() {
             onLogPhysique={handleLogPhysique}
             onDeletePhysiqueEntry={handleDeletePhysiqueEntry}
             onUpdateProfile={handleUpdateProfile}
+            onTriggerJointFlareUp={handleTriggerJointFlareUp}
             onApplyGlobalSwap={handleApplyGlobalSwap}
             onOpenSpecializationBuilder={() => setShowSpecBuilder(true)}
             onTriggerEarlyDeload={() => {

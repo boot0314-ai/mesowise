@@ -166,8 +166,9 @@ export function calculateNextExercisePrescription(
   prevExercise: SessionExercise,
   feedback: MuscleGroupFeedback | undefined,
   nextTargetRir: number,
-  profile: Pick<AthleteProfile, 'ageTier' | 'autoDownSetMode'>,
-  _exerciseDef?: ExerciseDefinition
+  profile: Pick<AthleteProfile, 'ageTier' | 'autoDownSetMode'> &
+    Partial<Pick<AthleteProfile, 'unit' | 'dumbbellRackStepLb' | 'dumbbellRackStepKg'>>,
+  exerciseDef?: ExerciseDefinition
 ): NextExercisePrescription {
   const workingSets = prevExercise.sets.filter((s) => !s.isWarmup && !s.isDownSet);
   const completedSets = workingSets.filter((s) => s.completed);
@@ -286,7 +287,16 @@ export function calculateNextExercisePrescription(
     };
   }
 
+  let nextEccentricOverride = prevExercise.eccentricOverride;
+
   if (prevExercise.progressionType === 'double') {
+    const effectiveIncrement =
+      exerciseDef?.equipment === 'dumbbell'
+        ? profile.unit === 'lb'
+          ? (profile.dumbbellRackStepLb ?? prevExercise.increment)
+          : (profile.dumbbellRackStepKg ?? prevExercise.increment)
+        : prevExercise.increment;
+
     if (baseWeight > 0 && topReps >= prevExercise.targetMaxReps && rirMet) {
       if (
         needsConsolidation &&
@@ -296,11 +306,23 @@ export function calculateNextExercisePrescription(
         nextSuggested = Math.min(nextMax, Math.max(nextMin, avgReps + 1));
         weightIncreased = false;
         note = `Tendon-safe progression: Set 1 hit ceiling (${topReps}), now consolidate all sets to ${prevExercise.targetMaxReps - 1}+ reps at ${nextWeight} before adding load so tendon stiffness keeps pace with muscle strength.`;
+      } else if (
+        exerciseDef?.equipment === 'dumbbell' &&
+        effectiveIncrement / baseWeight > 0.1 &&
+        prevExercise.targetMaxReps < 22
+      ) {
+        const jumpPct = Math.round((effectiveIncrement / baseWeight) * 100);
+        const targetNextDb = roundToIncrement(baseWeight + effectiveIncrement, effectiveIncrement);
+        nextMax = Math.min(24, prevExercise.targetMaxReps + 3);
+        nextSuggested = Math.min(nextMax, topReps + 1);
+        weightIncreased = false;
+        nextEccentricOverride = '3s eccentric + 1s stretch pause (DB rack bridge)';
+        note = `DB Rack Bridge: +${effectiveIncrement} ${profile.unit} jump from ${baseWeight} is +${jumpPct}% (>10%). Extending ceiling to ${nextMax} reps + 1s stretch pause to safely bridge to ${targetNextDb} ${profile.unit}/DB.`;
       } else {
-        nextWeight = roundToIncrement(baseWeight + prevExercise.increment, prevExercise.increment);
+        nextWeight = roundToIncrement(baseWeight + effectiveIncrement, effectiveIncrement);
         nextSuggested = nextMin;
         weightIncreased = true;
-        note = `Hit ceiling (${topReps} reps) — weight bumped +${prevExercise.increment}; reset reps to ${nextMin}.`;
+        note = `Hit ceiling (${topReps} reps) — weight bumped +${effectiveIncrement}; reset reps to ${nextMin}.`;
       }
     } else {
       nextSuggested = Math.min(nextMax, Math.max(nextMin, avgReps + 1));
@@ -346,7 +368,7 @@ export function calculateNextExercisePrescription(
     targetWeight: nextWeight,
     numSets: nextNumSets,
     weightIncreasedThisWeek: weightIncreased,
-    eccentricOverride: prevExercise.eccentricOverride,
+    eccentricOverride: nextEccentricOverride,
     coachNote: note,
   };
 }
