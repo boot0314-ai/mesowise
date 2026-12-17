@@ -13,10 +13,21 @@ import {
 import { areExercisesAntagonistSafe } from './analytics';
 import { getAgeAdjustedRepRange, getWeekTargetRir } from './rirAndMeso';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from './injuryAdvisor';
-import { generateWarmupSets, roundToIncrement } from './progression';
+import {
+  generateWarmupSets,
+  getEffectiveExerciseIncrement,
+  roundToIncrement,
+} from './progression';
 
 function makeId(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function cloneExercises(exercises: SessionExercise[]): SessionExercise[] {
+  return exercises.map((ex) => ({
+    ...ex,
+    sets: ex.sets.map((s) => ({ ...s })),
+  }));
 }
 
 function createWorkingSetsForPrescription(
@@ -163,6 +174,8 @@ export function buildRecoverySession(
 
   return {
     ...session,
+    preAdapterExercises: session.preAdapterExercises ?? cloneExercises(session.exercises),
+    preAdapterTargetRir: session.preAdapterTargetRir ?? session.targetRir,
     isRecoverySession: true,
     targetRir: 4,
     status: 'in_progress',
@@ -294,10 +307,30 @@ export function buildExpressSession(
 
   return {
     ...session,
+    preAdapterExercises: session.preAdapterExercises ?? cloneExercises(session.exercises),
+    preAdapterTargetRir: session.preAdapterTargetRir ?? session.targetRir,
     isExpressSession: true,
     status: session.status === 'planned' ? 'in_progress' : session.status,
     startedAt: session.startedAt ?? new Date().toISOString(),
     exercises: expressExercises,
+  };
+}
+
+/**
+ * Restores a session back to its pre-adapter exercises & RIR snapshot
+ * (undoing Recovery Day, Express 35m, or Today-Only Gym Mode).
+ */
+export function restoreOriginalSession(session: WorkoutSession): WorkoutSession {
+  if (!session.preAdapterExercises) return session;
+  return {
+    ...session,
+    exercises: cloneExercises(session.preAdapterExercises),
+    targetRir: session.preAdapterTargetRir ?? session.targetRir,
+    isRecoverySession: false,
+    isExpressSession: false,
+    gymModeLabel: undefined,
+    preAdapterExercises: undefined,
+    preAdapterTargetRir: undefined,
   };
 }
 
@@ -345,8 +378,7 @@ export function adaptSessionForEquipment(
       profile.ageTier,
       safety.level
     );
-    const newInc =
-      profile.unit === 'lb' ? chosen.defaultIncrementLb : chosen.defaultIncrementKg;
+    const newInc = getEffectiveExerciseIncrement(chosen, profile);
 
     return {
       ...ex,
@@ -374,10 +406,17 @@ export function adaptSessionForEquipment(
   });
 
   return {
-    session: {
-      ...session,
-      exercises: updatedExercises,
-    },
+    session:
+      swappedCount > 0
+        ? {
+            ...session,
+            preAdapterExercises:
+              session.preAdapterExercises ?? cloneExercises(session.exercises),
+            preAdapterTargetRir: session.preAdapterTargetRir ?? session.targetRir,
+            gymModeLabel: presetLabel,
+            exercises: updatedExercises,
+          }
+        : session,
     swappedCount,
   };
 }
@@ -591,9 +630,7 @@ export function generateNextMesocycle(
         );
 
         const increment = def
-          ? profile.unit === 'lb'
-            ? def.defaultIncrementLb
-            : def.defaultIncrementKg
+          ? getEffectiveExerciseIncrement(def, profile)
           : prevEx.increment;
 
         const peak = peakWeights.get(def?.id ?? prevEx.exerciseId) ?? 0;

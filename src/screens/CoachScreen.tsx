@@ -8,6 +8,8 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
+  Download,
+  FileText,
   Gauge,
   Plus,
   RefreshCw,
@@ -47,6 +49,10 @@ import {
   generateWeeklyCoachReview,
   getJointPainTrend,
 } from '../engine/proCoach';
+import {
+  downloadCoachReportMarkdown,
+  openPrintableCoachReport,
+} from '../utils/coachReport';
 import {
   AthleteProfile,
   BodyweightEntry,
@@ -556,6 +562,47 @@ export function CoachScreen({
             <Target className="h-4 w-4" />
             Design Specialization Block (Weak-Point Architect)
           </button>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                openPrintableCoachReport({
+                  meso,
+                  profile,
+                  weeklyReview,
+                  progress: mesoProgress,
+                  volumeRows: effectiveVolumeRows,
+                  bwTrend,
+                  physique: physiqueReport,
+                  painHistory,
+                })
+              }
+              className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-[#0B0E14] text-[11px] font-semibold text-slate-200 hover:border-emerald-500/45"
+            >
+              <FileText className="h-3.5 w-3.5 text-emerald-400" />
+              Coach &amp; Physio Report (PDF)
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                downloadCoachReportMarkdown({
+                  meso,
+                  profile,
+                  weeklyReview,
+                  progress: mesoProgress,
+                  volumeRows: effectiveVolumeRows,
+                  bwTrend,
+                  physique: physiqueReport,
+                  painHistory,
+                })
+              }
+              className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-[#0B0E14] text-[11px] font-semibold text-slate-200 hover:border-sky-500/45"
+            >
+              <Download className="h-3.5 w-3.5 text-sky-400" />
+              Export Markdown (.md)
+            </button>
+          </div>
         </div>
       )}
 

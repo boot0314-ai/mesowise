@@ -7,6 +7,7 @@ import {
   convertWeight,
   evaluateAutoDownSet,
   generateWarmupSets,
+  getEffectiveExerciseIncrement,
   getRecommendedRestSeconds,
   roundToIncrement,
 } from '../progression';
@@ -362,5 +363,9 @@ describe('Progression, Pain-Monitoring Traffic Lights & Auto Down-Sets', () => {
     const bumped = calculateNextExercisePrescription(heavyDb, undefined, 2, profile, flatFly);
     expect(bumped.targetWeight).toBe(65);
     expect(bumped.weightIncreasedThisWeek).toBe(true);
+
+    // Effective increment respects user's configured 5 lb dumbbell rack step on flat_db_fly (default 2.5 lb)
+    expect(getEffectiveExerciseIncrement(flatFly, profile)).toBe(5);
+    expect(getEffectiveExerciseIncrement(flatFly, { ...profile, dumbbellRackStepLb: 2.5 })).toBe(2.5);
   });
 });

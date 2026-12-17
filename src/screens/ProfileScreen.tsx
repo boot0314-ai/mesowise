@@ -4,9 +4,11 @@ import {
   Dumbbell,
   FileSpreadsheet,
   HardDrive,
+  Plus,
   RotateCcw,
   ShieldAlert,
   Smartphone,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { ChangeEvent, useRef, useState } from 'react';
@@ -27,6 +29,7 @@ import {
   AthleteProfile,
   EquipmentType,
   ExerciseDefinition,
+  GymProfilePreset,
   JointRegion,
   JointStatus,
   WeightUnit,
@@ -40,6 +43,9 @@ import {
 interface ProfileScreenProps {
   appState: AppState;
   allExercises: ExerciseDefinition[];
+  customGymPresets: GymProfilePreset[];
+  onSaveCustomGymPreset: (preset: GymProfilePreset) => void;
+  onDeleteCustomGymPreset: (presetId: string) => void;
   onUpdateProfile: (profile: AthleteProfile) => void;
   onMarkBackupExported: () => void;
   onImportState: (imported: AppState) => void;
@@ -118,6 +124,9 @@ const INJURY_PRESETS: {
 export function ProfileScreen({
   appState,
   allExercises,
+  customGymPresets,
+  onSaveCustomGymPreset,
+  onDeleteCustomGymPreset,
   onUpdateProfile,
   onMarkBackupExported,
   onImportState,
@@ -129,6 +138,16 @@ export function ProfileScreen({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [newGymName, setNewGymName] = useState('');
+
+  const allGymPresets = [...BUILTIN_GYM_PRESETS, ...customGymPresets];
+
+  const findMatchingPresetId = (equip: EquipmentType[]): string | undefined => {
+    const sortedKey = [...equip].sort().join(',');
+    return allGymPresets.find(
+      (p) => [...p.equipment].sort().join(',') === sortedKey
+    )?.id;
+  };
 
   const completedWorkoutsCount = appState.mesocycles.reduce(
     (sum, m) => sum + m.sessions.filter((s) => s.status === 'completed').length,
@@ -152,9 +171,11 @@ export function ProfileScreen({
     const next = exists
       ? profile.equipment.filter((e) => e !== eq)
       : [...profile.equipment, eq];
+    const finalEquip: EquipmentType[] = next.length > 0 ? next : ['bodyweight'];
     onUpdateProfile({
       ...profile,
-      equipment: next.length > 0 ? next : ['bodyweight'],
+      equipment: finalEquip,
+      activeGymPresetId: findMatchingPresetId(finalEquip),
     });
   };
 
@@ -504,31 +525,85 @@ export function ProfileScreen({
             1-Tap Gym Profiles:
           </div>
           <div className="grid grid-cols-2 gap-1.5">
-            {BUILTIN_GYM_PRESETS.map((preset) => {
+            {allGymPresets.map((preset) => {
+              const isCustom = customGymPresets.some((c) => c.id === preset.id);
               const active = profile.activeGymPresetId === preset.id;
               return (
-                <button
+                <div
                   key={preset.id}
-                  type="button"
-                  onClick={() =>
-                    onUpdateProfile({
-                      ...profile,
-                      activeGymPresetId: preset.id,
-                      equipment: [...preset.equipment],
-                    })
-                  }
-                  className={`rounded-xl border p-2.5 text-left transition ${
+                  className={`relative rounded-xl border p-2.5 text-left transition ${
                     active
                       ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200'
                       : 'border-slate-800 bg-[#0B0E14] text-slate-300 hover:border-slate-600'
                   }`}
                 >
-                  <div className="text-xs font-bold text-white">{preset.name}</div>
-                  <div className="mt-0.5 text-[10px] text-slate-400">{preset.subtitle}</div>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateProfile({
+                        ...profile,
+                        activeGymPresetId: preset.id,
+                        equipment: [...preset.equipment],
+                      })
+                    }
+                    className="w-full pr-5 text-left"
+                  >
+                    <div className="truncate text-xs font-bold text-white">{preset.name}</div>
+                    <div className="mt-0.5 truncate text-[10px] text-slate-400">
+                      {preset.subtitle}
+                    </div>
+                  </button>
+                  {isCustom && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteCustomGymPreset(preset.id)}
+                      aria-label={`Delete custom gym ${preset.name}`}
+                      className="absolute right-1.5 top-1.5 rounded-md p-1 text-slate-500 hover:text-rose-400"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>
+        </div>
+
+        {/* Save Current Gear as Custom Gym Preset */}
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            value={newGymName}
+            onChange={(e) => setNewGymName(e.target.value)}
+            placeholder="Save current gear as gym (e.g. Basement Gym)..."
+            aria-label="Custom gym preset name"
+            className="h-9 flex-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-2.5 text-xs text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+          />
+          <button
+            type="button"
+            disabled={!newGymName.trim()}
+            onClick={() => {
+              const trimmed = newGymName.trim();
+              if (!trimmed) return;
+              const id = `custom-gym-${Date.now()}`;
+              onSaveCustomGymPreset({
+                id,
+                name: trimmed,
+                subtitle: profile.equipment
+                  .slice(0, 3)
+                  .map((eq) => EQUIPMENT_LABELS[eq])
+                  .join(', '),
+                equipment: [...profile.equipment],
+              });
+              onUpdateProfile({ ...profile, activeGymPresetId: id });
+              setNewGymName('');
+              setStatusMsg(`Saved custom gym profile "${trimmed}".`);
+            }}
+            className="flex h-9 shrink-0 items-center gap-1 rounded-xl bg-emerald-500 px-3 text-xs font-bold text-slate-950 disabled:opacity-40"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Save Gym
+          </button>
         </div>
         <div className="flex flex-wrap gap-1.5">
           {ALL_EQUIPMENT.map((eq) => {
@@ -560,15 +635,17 @@ export function ProfileScreen({
             <input
               type="number"
               value={Math.round(profile.deloadConfig.weightRatio * 100)}
-              onChange={(e) =>
+              onChange={(e) => {
+                const raw = Number(e.target.value);
+                if (!Number.isFinite(raw) || raw <= 0) return;
                 onUpdateProfile({
                   ...profile,
                   deloadConfig: {
                     ...profile.deloadConfig,
-                    weightRatio: Math.max(0.3, Math.min(0.9, Number(e.target.value) / 100)),
+                    weightRatio: Math.max(0.3, Math.min(0.9, raw / 100)),
                   },
-                })
-              }
+                });
+              }}
               className="mt-1 h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-center font-bold text-white tabular-nums"
             />
           </div>
@@ -577,15 +654,17 @@ export function ProfileScreen({
             <input
               type="number"
               value={Math.round(profile.deloadConfig.repsRatio * 100)}
-              onChange={(e) =>
+              onChange={(e) => {
+                const raw = Number(e.target.value);
+                if (!Number.isFinite(raw) || raw <= 0) return;
                 onUpdateProfile({
                   ...profile,
                   deloadConfig: {
                     ...profile.deloadConfig,
-                    repsRatio: Math.max(0.4, Math.min(1, Number(e.target.value) / 100)),
+                    repsRatio: Math.max(0.4, Math.min(1, raw / 100)),
                   },
-                })
-              }
+                });
+              }}
               className="mt-1 h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-center font-bold text-white tabular-nums"
             />
           </div>
@@ -594,15 +673,17 @@ export function ProfileScreen({
             <input
               type="number"
               value={Math.round(profile.deloadConfig.setsRatio * 100)}
-              onChange={(e) =>
+              onChange={(e) => {
+                const raw = Number(e.target.value);
+                if (!Number.isFinite(raw) || raw <= 0) return;
                 onUpdateProfile({
                   ...profile,
                   deloadConfig: {
                     ...profile.deloadConfig,
-                    setsRatio: Math.max(0.25, Math.min(1, Number(e.target.value) / 100)),
+                    setsRatio: Math.max(0.25, Math.min(1, raw / 100)),
                   },
-                })
-              }
+                });
+              }}
               className="mt-1 h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-center font-bold text-white tabular-nums"
             />
           </div>

@@ -15,7 +15,7 @@ import { getSeedWeightFromHistory } from './engine/analytics';
 import { applyJointFlareUpToWeek, generateNextMesocycle } from './engine/deload';
 import { assessExerciseSafety } from './engine/injuryAdvisor';
 import { advanceToNextWeek, createMesocycleFromTemplate } from './engine/mesoGenerator';
-import { convertWeight } from './engine/progression';
+import { convertWeight, getEffectiveExerciseIncrement } from './engine/progression';
 import { getAgeAdjustedRepRange } from './engine/rirAndMeso';
 import { OnboardingScreen } from './screens/OnboardingScreen';
 import { WorkoutScreen } from './screens/WorkoutScreen';
@@ -29,6 +29,7 @@ import {
   AthleteProfile,
   BodyweightEntry,
   ExerciseDefinition,
+  GymProfilePreset,
   JointRegion,
   JointStatus,
   Mesocycle,
@@ -321,9 +322,38 @@ export function App() {
   };
 
   const handleAdvanceWeek = (forceDeload = false) => {
-    handleUpdateActiveMeso((meso) =>
-      advanceToNextWeek(meso, allExercises, appState.profile, forceDeload)
-    );
+    setAppState((prev) => {
+      if (!prev || !prev.activeMesoId) return prev;
+      const updatedMesos = prev.mesocycles.map((m) =>
+        m.id === prev.activeMesoId
+          ? advanceToNextWeek(m, allExercises, prev.profile, forceDeload)
+          : m
+      );
+      // Decrement any active Joint Flare-Up return-to-load ramp counters on accumulation week advance
+      let nextProfile = prev.profile;
+      if (!forceDeload) {
+        const nextJoints = { ...prev.profile.joints };
+        let changed = false;
+        for (const j of Object.keys(nextJoints) as JointRegion[]) {
+          const rem = nextJoints[j].returnRampWeeksRemaining ?? 0;
+          if (rem > 0) {
+            nextJoints[j] = {
+              ...nextJoints[j],
+              returnRampWeeksRemaining: rem - 1 > 0 ? rem - 1 : undefined,
+            };
+            changed = true;
+          }
+        }
+        if (changed) {
+          nextProfile = { ...prev.profile, joints: nextJoints };
+        }
+      }
+      return {
+        ...prev,
+        profile: nextProfile,
+        mesocycles: updatedMesos,
+      };
+    });
     setSelectedWorkoutSessionId(null);
   };
 
@@ -613,6 +643,34 @@ export function App() {
     });
   };
 
+  const handleSaveCustomGymPreset = (preset: GymProfilePreset) => {
+    setAppState((prev) =>
+      prev
+        ? {
+            ...prev,
+            customGymPresets: [...(prev.customGymPresets ?? []), preset],
+          }
+        : prev
+    );
+  };
+
+  const handleDeleteCustomGymPreset = (presetId: string) => {
+    setAppState((prev) =>
+      prev
+        ? {
+            ...prev,
+            customGymPresets: (prev.customGymPresets ?? []).filter(
+              (p) => p.id !== presetId
+            ),
+            profile:
+              prev.profile.activeGymPresetId === presetId
+                ? { ...prev.profile, activeGymPresetId: undefined }
+                : prev.profile,
+          }
+        : prev
+    );
+  };
+
   const handleUpdateExerciseNote = (exerciseId: string, note: string) => {
     setAppState((prev) => {
       if (!prev) return prev;
@@ -645,10 +703,7 @@ export function App() {
       appState.profile.ageTier,
       safety.level
     );
-    const inc =
-      appState.profile.unit === 'lb'
-        ? exercise.defaultIncrementLb
-        : exercise.defaultIncrementKg;
+    const inc = getEffectiveExerciseIncrement(exercise, appState.profile);
     const targetRir = targetSession.stiffToday
       ? Math.min(4, targetSession.targetRir + 1)
       : targetSession.targetRir;
@@ -706,10 +761,7 @@ export function App() {
       appState.profile.ageTier,
       safety.level
     );
-    const newInc =
-      appState.profile.unit === 'lb'
-        ? replacement.defaultIncrementLb
-        : replacement.defaultIncrementKg;
+    const newInc = getEffectiveExerciseIncrement(replacement, appState.profile);
     const seed = getSeedWeightFromHistory(replacement.id, appState.mesocycles, newInc, 1.0);
     const seedWt = seed?.weight ?? 0;
     handleUpdateActiveMeso((meso) => ({
@@ -729,7 +781,7 @@ export function App() {
                   targetMinReps: adjRange.min,
                   targetMaxReps: adjRange.max,
                   increment: newInc,
-                  lastWeight: seedWt > 0 ? seedWt : ex.lastWeight,
+                  lastWeight: seedWt > 0 ? seedWt : null,
                   swappedFromId: oldExerciseId,
                   swapReason: reason,
                   coachNote: seed
@@ -808,6 +860,7 @@ export function App() {
           allExercises={allExercises}
           painHistory={appState.painHistory}
           exerciseNotes={appState.exerciseNotes ?? {}}
+          customGymPresets={appState.customGymPresets ?? []}
           selectedSessionId={selectedWorkoutSessionId}
           onSelectSessionId={setSelectedWorkoutSessionId}
           wakeLockEnabled={wakeLockEnabled}
@@ -936,6 +989,9 @@ export function App() {
           <ProfileScreen
             appState={appState}
             allExercises={allExercises}
+            customGymPresets={appState.customGymPresets ?? []}
+            onSaveCustomGymPreset={handleSaveCustomGymPreset}
+            onDeleteCustomGymPreset={handleDeleteCustomGymPreset}
             onUpdateProfile={handleUpdateProfile}
             onMarkBackupExported={() =>
               setAppState((prev) =>

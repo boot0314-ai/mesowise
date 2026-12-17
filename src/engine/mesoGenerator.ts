@@ -1,6 +1,7 @@
 import {
   AthleteProfile,
   ExerciseDefinition,
+  JointRegion,
   Mesocycle,
   MesoPhaseType,
   MesoTemplate,
@@ -18,7 +19,9 @@ import { getMaxSessionSetsPerMuscle, getMaxSetsPerExercise } from './landmarks';
 import {
   calculateNextExercisePrescription,
   generateWarmupSets,
+  getEffectiveExerciseIncrement,
   NextExercisePrescription,
+  roundToIncrement,
 } from './progression';
 import { getAgeAdjustedRepRange, getWeekTargetRir, isDeloadWeek } from './rirAndMeso';
 
@@ -87,8 +90,7 @@ export function createMesocycleFromTemplate(
       const chosenSafety = assessExerciseSafety(chosenDef, profile, painHistory);
       const baseRange = slot.repRange ?? chosenDef.defaultRepRange;
       const adjRange = getAgeAdjustedRepRange(baseRange, profile.ageTier, chosenSafety.level);
-      const increment =
-        profile.unit === 'lb' ? chosenDef.defaultIncrementLb : chosenDef.defaultIncrementKg;
+      const increment = getEffectiveExerciseIncrement(chosenDef, profile);
 
       const historicalSeed = getSeedWeightFromHistory(
         chosenDef.id,
@@ -194,7 +196,45 @@ export function advanceToNextWeek(
     }
   }
 
-  const refSessions = Array.from(latestByDay.values()).sort((a, b) => a.dayIndex - b.dayIndex);
+  // If a session used a temporary adapter (Today-Only Gym Mode, Express 35m, or Recovery Day),
+  // restore its original exercise lineup & base set counts so temporary changes never leak into next week.
+  const refSessions = Array.from(latestByDay.values())
+    .sort((a, b) => a.dayIndex - b.dayIndex)
+    .map((sess) => {
+      if (!sess.preAdapterExercises || sess.preAdapterExercises.length === 0) {
+        return sess;
+      }
+      const completedByExId = new Map<string, SetLog[]>();
+      if (!sess.isRecoverySession) {
+        for (const ex of sess.exercises) {
+          const done = ex.sets.filter((s) => !s.isWarmup && !s.isDownSet && s.completed);
+          if (done.length > 0) {
+            completedByExId.set(ex.exerciseId, done);
+          }
+        }
+      }
+      const restoredExercises: SessionExercise[] = sess.preAdapterExercises.map((origEx) => {
+        const logged = completedByExId.get(origEx.exerciseId);
+        if (!logged || logged.length === 0) return origEx;
+        return {
+          ...origEx,
+          sets: origEx.sets.map((s) => {
+            if (s.isWarmup) return s;
+            const match = logged.find((l) => l.setNumber === s.setNumber);
+            return match ? { ...s, ...match } : s;
+          }),
+        };
+      });
+      return {
+        ...sess,
+        exercises: restoredExercises,
+        isRecoverySession: false,
+        isExpressSession: false,
+        gymModeLabel: undefined,
+        preAdapterExercises: undefined,
+        preAdapterTargetRir: undefined,
+      };
+    });
 
   if (deload) {
     const deloadSessions = refSessions.map((refSession) =>
@@ -242,6 +282,36 @@ export function advanceToNextWeek(
         profile,
         def
       );
+
+      // Active Joint Flare-Up 2-Week Return-to-Load Ramp (75% -> 90% -> 100%)
+      if (def) {
+        const loadedRampingJoints = (Object.keys(def.jointStress) as JointRegion[]).filter(
+          (j) =>
+            (def.jointStress[j] ?? 0) >= 1 &&
+            (profile.joints[j]?.returnRampWeeksRemaining ?? 0) > 0
+        );
+        if (loadedRampingJoints.length > 0) {
+          const maxRampRem = Math.max(
+            ...loadedRampingJoints.map((j) => profile.joints[j]?.returnRampWeeksRemaining ?? 0)
+          );
+          const maxPain = prevEx.sets
+            .filter((s) => !s.isWarmup && s.completed)
+            .reduce((m, s) => Math.max(m, s.painScore || 0), 0);
+          if (maxRampRem >= 2 && maxPain <= 2 && prescription.targetWeight > 0) {
+            const stepped = roundToIncrement(
+              prescription.targetWeight * 1.15,
+              prevEx.increment
+            );
+            prescription.targetWeight = Math.max(prescription.targetWeight, stepped);
+            prescription.eccentricOverride = '3s controlled eccentric (90% return ramp)';
+            prescription.coachNote =
+              '90% Return-to-Load Ramp (Week 2 of flare-up recovery — smooth step back toward full load @ +1 RIR).';
+          } else if (maxRampRem === 1 && maxPain <= 2) {
+            prescription.coachNote +=
+              ' Return-to-Load Ramp complete — cleared for normal 100% progression!';
+          }
+        }
+      }
       const painReduction = Math.max(0, prevEx.numSets - prescription.numSets);
       if (painReduction > 0) {
         const curBudget = muscleBudget.get(prevEx.muscle) ?? 0;

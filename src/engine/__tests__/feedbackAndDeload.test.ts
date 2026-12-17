@@ -10,6 +10,7 @@ import {
   buildExpressSession,
   buildRecoverySession,
   generateNextMesocycle,
+  restoreOriginalSession,
 } from '../deload';
 import {
   checkMuscleRecoverySpacing,
@@ -397,5 +398,59 @@ describe('Feedback Engine, Deload Automation & Meso Lifecycle', () => {
     expect(flared.rampedCount + flared.swappedCount).toBeGreaterThan(0);
     const rampedEx = flared.meso.sessions[0].exercises[0];
     expect(rampedEx.sets[0].targetWeight).toBe(75);
+  });
+
+  it('restores original session via undo and prevents temporary Gym Mode / Express / Recovery from leaking into next week', () => {
+    const profile = createDefaultProfile();
+    const tpl = MESO_TEMPLATES.find((t) => t.id === 'masters-upper-lower-4')!;
+    const meso = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    const origEx0Id = meso.sessions[0].exercises[0].exerciseId; // machine_chest_press
+    const origSets0 = meso.sessions[0].exercises[0].numSets; // 3
+
+    // Adapt Day 1 to Home Dumbbells (today only)
+    const homeAdapted = adaptSessionForEquipment(
+      meso.sessions[0],
+      ['dumbbell', 'bodyweight', 'bands'],
+      BUILTIN_EXERCISES,
+      profile,
+      'Home Dumbbells & Bench'
+    ).session;
+    expect(homeAdapted.exercises[0].exerciseId).not.toBe(origEx0Id);
+    expect(homeAdapted.preAdapterExercises).toBeDefined();
+
+    // Undo / Restore recovers exact original commercial gym exercise & set count
+    const restored = restoreOriginalSession(homeAdapted);
+    expect(restored.exercises[0].exerciseId).toBe(origEx0Id);
+    expect(restored.exercises[0].numSets).toBe(origSets0);
+    expect(restored.preAdapterExercises).toBeUndefined();
+
+    // Even if user completes the Home DB session without undoing, advancing to Week 2 restores original commercial gym lineup!
+    meso.sessions[0] = { ...homeAdapted, status: 'completed' };
+    const week2 = advanceToNextWeek(meso, BUILTIN_EXERCISES, profile);
+    const w2Day0 = week2.sessions.find((s) => s.weekNumber === 2 && s.dayIndex === 0)!;
+    expect(w2Day0.exercises[0].exerciseId).toBe(origEx0Id);
+    expect(w2Day0.exercises[0].numSets).toBe(origSets0);
+
+    // Joint Flare-Up 2-week ramp: Week 1 @ 75% (75 lb) -> Week 2 steps cleanly to ~90% (+15% -> 85 lb)
+    const flaredProfile = {
+      ...profile,
+      joints: {
+        ...profile.joints,
+        shoulder: { status: 'recovering' as const, notes: 'Flare', painBaseline: 2, returnRampWeeksRemaining: 2 },
+      },
+    };
+    const mesoRamp = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, flaredProfile);
+    mesoRamp.sessions[0].status = 'completed';
+    mesoRamp.sessions[0].exercises[0].sets.forEach((s) => {
+      s.weight = 75;
+      s.reps = 10;
+      s.rir = 3;
+      s.painScore = 1;
+      s.completed = true;
+    });
+    const rampW2 = advanceToNextWeek(mesoRamp, BUILTIN_EXERCISES, flaredProfile);
+    const rampW2Ex0 = rampW2.sessions.find((s) => s.weekNumber === 2 && s.dayIndex === 0)!.exercises[0];
+    expect(rampW2Ex0.sets.find((s) => !s.isWarmup)!.targetWeight).toBe(85);
+    expect(rampW2Ex0.coachNote).toContain('90% Return-to-Load Ramp');
   });
 });

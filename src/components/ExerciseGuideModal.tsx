@@ -1,4 +1,5 @@
 import { ExternalLink, Pencil, Plus, StickyNote, Trash2, Trophy, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { EQUIPMENT_LABELS, JOINT_LABELS, MUSCLE_LABELS } from '../data/constants';
 import { ExercisePRStats } from '../engine/analytics';
 import {
@@ -34,6 +35,12 @@ export function ExerciseGuideModal({
   onDeleteCustom,
   onClose,
 }: ExerciseGuideModalProps) {
+  const [noteDraft, setNoteDraft] = useState(setupNote);
+
+  useEffect(() => {
+    setNoteDraft(setupNote);
+  }, [exercise.id, setupNote]);
+
   const youtubeSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
     `${exercise.name} proper form hypertrophy`
   )}`;
@@ -185,8 +192,13 @@ export function ExerciseGuideModal({
             </label>
             <input
               type="text"
-              defaultValue={setupNote}
-              onBlur={(e) => onSaveSetupNote(e.target.value)}
+              value={noteDraft}
+              onChange={(e) => setNoteDraft(e.target.value)}
+              onBlur={() => {
+                if (noteDraft.trim() !== setupNote) {
+                  onSaveSetupNote(noteDraft.trim());
+                }
+              }}
               placeholder="e.g. Seat pin 4, chest pad 2, neutral grip..."
               className="h-10 w-full rounded-xl border border-slate-700 bg-[#141923] px-3 text-xs text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
             />

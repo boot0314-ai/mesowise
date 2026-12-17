@@ -38,6 +38,23 @@ export function roundToIncrement(weight: number, increment: number): number {
 }
 
 /**
+ * Returns the effective load increment for an exercise, respecting the user's
+ * fixed Dumbbell Rack Step (e.g. 5 lb / 2 kg) on dumbbell movements.
+ */
+export function getEffectiveExerciseIncrement(
+  exercise: Pick<ExerciseDefinition, 'equipment' | 'defaultIncrementLb' | 'defaultIncrementKg'>,
+  profile: Pick<AthleteProfile, 'unit'> &
+    Partial<Pick<AthleteProfile, 'dumbbellRackStepLb' | 'dumbbellRackStepKg'>>
+): number {
+  if (exercise.equipment === 'dumbbell') {
+    return profile.unit === 'lb'
+      ? (profile.dumbbellRackStepLb ?? exercise.defaultIncrementLb)
+      : (profile.dumbbellRackStepKg ?? exercise.defaultIncrementKg);
+  }
+  return profile.unit === 'lb' ? exercise.defaultIncrementLb : exercise.defaultIncrementKg;
+}
+
+/**
  * Converts a weight between lb and kg and rounds cleanly to the target increment.
  */
 export function convertWeight(

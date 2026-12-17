@@ -69,6 +69,7 @@ import {
   adaptSessionForEquipment,
   buildExpressSession,
   buildRecoverySession,
+  restoreOriginalSession,
 } from '../engine/deload';
 import {
   checkMuscleRecoverySpacing,
@@ -83,6 +84,7 @@ import {
 import {
   evaluateAutoDownSet,
   generateWarmupSets,
+  getEffectiveExerciseIncrement,
   getRecommendedRestSeconds,
   roundToIncrement,
 } from '../engine/progression';
@@ -90,6 +92,7 @@ import { getAgeAdjustedRepRange } from '../engine/rirAndMeso';
 import {
   AthleteProfile,
   ExerciseDefinition,
+  GymProfilePreset,
   JointRegion,
   Mesocycle,
   MuscleGroup,
@@ -150,6 +153,7 @@ interface WorkoutScreenProps {
   allExercises: ExerciseDefinition[];
   painHistory: PainEvent[];
   exerciseNotes: Record<string, string>;
+  customGymPresets: GymProfilePreset[];
   selectedSessionId: string | null;
   onSelectSessionId: (id: string | null) => void;
   wakeLockEnabled: boolean;
@@ -172,6 +176,7 @@ export function WorkoutScreen({
   allExercises,
   painHistory,
   exerciseNotes,
+  customGymPresets,
   selectedSessionId,
   onSelectSessionId,
   wakeLockEnabled,
@@ -436,8 +441,7 @@ export function WorkoutScreen({
       profile.ageTier,
       safety.level
     );
-    const inc =
-      profile.unit === 'lb' ? exercise.defaultIncrementLb : exercise.defaultIncrementKg;
+    const inc = getEffectiveExerciseIncrement(exercise, profile);
     const targetRir = activeSession.stiffToday
       ? Math.min(4, activeSession.targetRir + 1)
       : activeSession.targetRir;
@@ -698,10 +702,7 @@ export function WorkoutScreen({
       profile.ageTier,
       safety.level
     );
-    const newInc =
-      profile.unit === 'lb'
-        ? replacement.defaultIncrementLb
-        : replacement.defaultIncrementKg;
+    const newInc = getEffectiveExerciseIncrement(replacement, profile);
     const seed = getSeedWeightFromHistory(replacement.id, allMesocycles, newInc, 1.0);
     const seedWt = seed?.weight ?? 0;
 
@@ -712,7 +713,7 @@ export function WorkoutScreen({
       targetMinReps: adjRange.min,
       targetMaxReps: adjRange.max,
       increment: newInc,
-      lastWeight: seedWt > 0 ? seedWt : cur.lastWeight,
+      lastWeight: seedWt > 0 ? seedWt : null,
       swappedFromId: cur.exerciseId,
       swapReason: reason,
       eccentricOverride:
@@ -965,7 +966,7 @@ export function WorkoutScreen({
               </button>
             </div>
             <div className="grid grid-cols-2 gap-1.5">
-              {BUILTIN_GYM_PRESETS.map((preset) => (
+              {[...BUILTIN_GYM_PRESETS, ...customGymPresets].map((preset) => (
                 <button
                   key={preset.id}
                   type="button"
@@ -988,11 +989,36 @@ export function WorkoutScreen({
                   }}
                   className="rounded-xl border border-slate-800 bg-[#141923] p-2 text-left hover:border-emerald-500/50"
                 >
-                  <div className="text-[11px] font-bold text-white">{preset.name}</div>
-                  <div className="text-[10px] text-slate-400">{preset.subtitle}</div>
+                  <div className="truncate text-[11px] font-bold text-white">{preset.name}</div>
+                  <div className="truncate text-[10px] text-slate-400">{preset.subtitle}</div>
                 </button>
               ))}
             </div>
+          </div>
+        )}
+
+        {/* 1-Tap Undo / Restore Full Session for Recovery, Express 35m, or Today-Only Gym Mode */}
+        {activeSession.preAdapterExercises && activeSession.status !== 'completed' && (
+          <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px]">
+            <span className="font-semibold text-amber-100">
+              {activeSession.isRecoverySession
+                ? 'Recovery Day active'
+                : activeSession.isExpressSession
+                  ? 'Express 35m active'
+                  : `Gym Mode (${activeSession.gymModeLabel ?? 'Today Only'}) active`}
+              {' — next week stays unchanged.'}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                onUpdateSession(restoreOriginalSession(activeSession));
+                setGymModeToast(null);
+              }}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-[10px] font-bold text-slate-950"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Undo / Restore Full Session
+            </button>
           </div>
         )}
 
@@ -1115,7 +1141,7 @@ export function WorkoutScreen({
               <span className="font-semibold text-slate-300">
                 {sessionStats.completedSets} / {sessionStats.totalPlannedSets} sets ({progressPct}%)
               </span>
-              <div className="flex items-center gap-2.5 text-slate-400">
+              <div className="flex items-center gap-2 text-slate-400">
                 {elapsedMin > 0 && (
                   <span className="inline-flex items-center gap-1">
                     <Clock className="h-3 w-3 text-sky-400" />
@@ -1125,6 +1151,23 @@ export function WorkoutScreen({
                 <span>
                   {sessionStats.totalVolume.toLocaleString()} {profile.unit}
                 </span>
+                {sessionStats.completedSets < sessionStats.totalPlannedSets && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextEx = activeSession.exercises.find((e) =>
+                        e.sets.some((s) => !s.isWarmup && !s.completed)
+                      );
+                      if (!nextEx) return;
+                      document
+                        .getElementById(`ex-card-${nextEx.id}`)
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }}
+                    className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300"
+                  >
+                    Next Set ↓
+                  </button>
+                )}
               </div>
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
@@ -1518,6 +1561,7 @@ export function WorkoutScreen({
           return (
             <div key={ex.id} className="space-y-2.5">
               <div
+                id={`ex-card-${ex.id}`}
                 className={`rounded-3xl border bg-[#141923] p-4 ${
                   ex.supersetGroup
                     ? 'border-violet-500/40 border-l-4 border-l-violet-400'
@@ -1992,6 +2036,10 @@ export function WorkoutScreen({
                         (set.leftReps !== undefined && set.leftReps !== null) ||
                         (set.rightReps !== undefined && set.rightReps !== null));
 
+                    const stepInc =
+                      def.equipment === 'dumbbell'
+                        ? getEffectiveExerciseIncrement(def, profile)
+                        : ex.increment;
                     return (
                       <div
                         key={set.id}
@@ -2084,7 +2132,7 @@ export function WorkoutScreen({
                                   {
                                     weight: Math.max(
                                       0,
-                                      roundToIncrement(curWeightVal - ex.increment, ex.increment)
+                                      roundToIncrement(curWeightVal - stepInc, stepInc)
                                     ),
                                   },
                                   idx === 0
@@ -2093,7 +2141,7 @@ export function WorkoutScreen({
                               aria-label={`Decrease set ${idx + 1} weight`}
                               className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-slate-300"
                             >
-                              -{ex.increment}
+                              -{stepInc}
                             </button>
                             <button
                               type="button"
@@ -2103,8 +2151,8 @@ export function WorkoutScreen({
                                   set.id,
                                   {
                                     weight: roundToIncrement(
-                                      curWeightVal + ex.increment,
-                                      ex.increment
+                                      curWeightVal + stepInc,
+                                      stepInc
                                     ),
                                   },
                                   idx === 0
@@ -2113,7 +2161,7 @@ export function WorkoutScreen({
                               aria-label={`Increase set ${idx + 1} weight`}
                               className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-slate-300"
                             >
-                              +{ex.increment}
+                              +{stepInc}
                             </button>
                             {idx > 0 &&
                               workingSets[idx - 1]?.weight !== null &&

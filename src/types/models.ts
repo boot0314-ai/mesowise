@@ -238,6 +238,10 @@ export interface WorkoutSession {
   isDeload: boolean;
   isRecoverySession: boolean;
   isExpressSession?: boolean;
+  gymModeLabel?: string;
+  /** Snapshot of original exercises before Recovery / Express / Today-Only Gym Mode */
+  preAdapterExercises?: SessionExercise[];
+  preAdapterTargetRir?: number;
   stiffToday?: boolean;
   readiness?: SessionReadiness;
   targetRir: number;

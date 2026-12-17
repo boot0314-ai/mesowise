@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createDefaultProfile } from '../../data/constants';
 import { BUILTIN_EXERCISES } from '../../data/exercises';
 import { MESO_TEMPLATES } from '../../data/templates';
+import { buildCoachReportMarkdown } from '../../utils/coachReport';
 import { analyzeBodyweightTrend, evaluateIntraSessionSet } from '../analytics';
 import { generateNextMesocycle } from '../deload';
 import { advanceToNextWeek, createMesocycleFromTemplate } from '../mesoGenerator';
@@ -318,5 +319,20 @@ describe('Pro Coach Engine (v6)', () => {
     expect(trend).toHaveLength(2);
     expect(trend[0].maxPain).toBe(5);
     expect(trend[1].maxPain).toBe(2);
+
+    const profile = createDefaultProfile();
+    const meso = createMesocycleFromTemplate(MESO_TEMPLATES[0], { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    const md = buildCoachReportMarkdown({
+      meso,
+      profile,
+      weeklyReview: null,
+      progress: null,
+      volumeRows: [],
+      bwTrend: analyzeBodyweightTrend([], 'lb'),
+      physique: analyzePhysiqueSymmetry([], 'in'),
+      painHistory: [],
+    });
+    expect(md).toContain('# MesoWise Coach & Physio Report');
+    expect(md).toContain(meso.name);
   });
 });
