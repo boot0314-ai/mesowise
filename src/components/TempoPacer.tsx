@@ -19,18 +19,58 @@ export function TempoPacer({ soundEnabled, onClose }: TempoPacerProps) {
   const [cadence, setCadence] = useState<CadenceKey>('3-1-1');
   const [running, setRunning] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
+  const startTimeRef = useRef<number | null>(null);
+  const baseElapsedRef = useRef<number>(0);
   const lastPhaseRef = useRef<string>('lower');
 
   const cfg = CADENCES[cadence];
   const cycleMs = (cfg.lower + cfg.pause + cfg.lift) * 1000;
 
   useEffect(() => {
-    if (!running) return;
-    const id = window.setInterval(() => {
-      setElapsedMs((prev) => prev + 100);
-    }, 100);
-    return () => window.clearInterval(id);
+    if (!running) {
+      startTimeRef.current = null;
+      return;
+    }
+    startTimeRef.current = Date.now();
+    const tick = () => {
+      if (startTimeRef.current === null) return;
+      setElapsedMs(baseElapsedRef.current + (Date.now() - startTimeRef.current));
+    };
+    const id = window.setInterval(tick, 80);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') tick();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (startTimeRef.current !== null) {
+        baseElapsedRef.current += Date.now() - startTimeRef.current;
+        startTimeRef.current = null;
+      }
+    };
   }, [running]);
+
+  const handleToggleRunning = () => {
+    if (running) {
+      if (startTimeRef.current !== null) {
+        const next = baseElapsedRef.current + (Date.now() - startTimeRef.current);
+        baseElapsedRef.current = next;
+        startTimeRef.current = null;
+        setElapsedMs(next);
+      }
+      setRunning(false);
+    } else {
+      setRunning(true);
+    }
+  };
+
+  const handleReset = () => {
+    startTimeRef.current = null;
+    baseElapsedRef.current = 0;
+    setRunning(false);
+    setElapsedMs(0);
+  };
 
   const repCount = Math.floor(elapsedMs / cycleMs) + 1;
   const inCycleMs = elapsedMs % cycleMs;
@@ -86,6 +126,8 @@ export function TempoPacer({ soundEnabled, onClose }: TempoPacerProps) {
               type="button"
               onClick={() => {
                 setCadence(key);
+                startTimeRef.current = running ? Date.now() : null;
+                baseElapsedRef.current = 0;
                 setElapsedMs(0);
               }}
               className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold ${
@@ -119,7 +161,7 @@ export function TempoPacer({ soundEnabled, onClose }: TempoPacerProps) {
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setRunning((r) => !r)}
+            onClick={handleToggleRunning}
             className={`flex h-8 items-center gap-1 rounded-xl px-3 text-xs font-bold ${
               running
                 ? 'border border-amber-400/50 bg-amber-500/20 text-amber-200'
@@ -131,10 +173,7 @@ export function TempoPacer({ soundEnabled, onClose }: TempoPacerProps) {
           </button>
           <button
             type="button"
-            onClick={() => {
-              setRunning(false);
-              setElapsedMs(0);
-            }}
+            onClick={handleReset}
             aria-label="Reset tempo pacer"
             className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-700 bg-[#141923] text-slate-300"
           >

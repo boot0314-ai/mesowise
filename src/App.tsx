@@ -91,6 +91,7 @@ export function App() {
   const [selectedWorkoutSessionId, setSelectedWorkoutSessionId] = useState<string | null>(null);
   const [showMesoBuilder, setShowMesoBuilder] = useState(false);
   const [showSpecBuilder, setShowSpecBuilder] = useState(false);
+  const [backupNudgeDismissed, setBackupNudgeDismissed] = useState(false);
 
   // Wake Lock state (auto-reacquires on Android Chrome visibilitychange)
   const [wakeLockEnabled, setWakeLockEnabled] = useState(false);
@@ -459,6 +460,21 @@ export function App() {
     setSelectedWorkoutSessionId(null);
   };
 
+  const handleRenameMesocycle = (mesoId: string, nextName: string) => {
+    const trimmed = nextName.trim();
+    if (!trimmed) return;
+    setAppState((prev) =>
+      prev
+        ? {
+            ...prev,
+            mesocycles: prev.mesocycles.map((m) =>
+              m.id === mesoId ? { ...m, name: trimmed } : m
+            ),
+          }
+        : prev
+    );
+  };
+
   const handleUpdateProfile = (nextProfile: AthleteProfile) => {
     setAppState((prev) => {
       if (!prev) return prev;
@@ -476,6 +492,39 @@ export function App() {
           ? convertWeight(nextProfile.bodyweight, fromUnit, toUnit, 0.5)
           : nextProfile.bodyweight;
 
+      const convertExerciseList = (exercises: SessionExercise[]): SessionExercise[] =>
+        exercises.map((ex) => {
+          const def = byId.get(ex.exerciseId);
+          const newInc = def
+            ? getEffectiveExerciseIncrement(def, nextProfile)
+            : toUnit === 'lb'
+              ? 5
+              : 2.5;
+          return {
+            ...ex,
+            increment: newInc,
+            lastWeight:
+              ex.lastWeight !== null && ex.lastWeight > 0
+                ? convertWeight(ex.lastWeight, fromUnit, toUnit, newInc)
+                : ex.lastWeight,
+            sets: ex.sets.map((s) =>
+              s.completed
+                ? s
+                : {
+                    ...s,
+                    targetWeight:
+                      s.targetWeight > 0
+                        ? convertWeight(s.targetWeight, fromUnit, toUnit, newInc)
+                        : 0,
+                    weight:
+                      s.weight !== null && s.weight > 0
+                        ? convertWeight(s.weight, fromUnit, toUnit, newInc)
+                        : s.weight,
+                  }
+            ),
+          };
+        });
+
       const updatedMesos = prev.mesocycles.map((m) => {
         if (m.id !== prev.activeMesoId) return m;
         return {
@@ -486,39 +535,10 @@ export function App() {
             }
             return {
               ...sess,
-              exercises: sess.exercises.map((ex) => {
-                const def = byId.get(ex.exerciseId);
-                const newInc = def
-                  ? toUnit === 'lb'
-                    ? def.defaultIncrementLb
-                    : def.defaultIncrementKg
-                  : toUnit === 'lb'
-                    ? 5
-                    : 2.5;
-                return {
-                  ...ex,
-                  increment: newInc,
-                  lastWeight:
-                    ex.lastWeight !== null && ex.lastWeight > 0
-                      ? convertWeight(ex.lastWeight, fromUnit, toUnit, newInc)
-                      : ex.lastWeight,
-                  sets: ex.sets.map((s) =>
-                    s.completed
-                      ? s
-                      : {
-                          ...s,
-                          targetWeight:
-                            s.targetWeight > 0
-                              ? convertWeight(s.targetWeight, fromUnit, toUnit, newInc)
-                              : 0,
-                          weight:
-                            s.weight !== null && s.weight > 0
-                              ? convertWeight(s.weight, fromUnit, toUnit, newInc)
-                              : s.weight,
-                        }
-                  ),
-                };
-              }),
+              exercises: convertExerciseList(sess.exercises),
+              preAdapterExercises: sess.preAdapterExercises
+                ? convertExerciseList(sess.preAdapterExercises)
+                : undefined,
             };
           }),
         };
@@ -829,9 +849,22 @@ export function App() {
     { id: 'profile', label: 'Profile', icon: User },
   ];
 
+  const totalCompletedSessions = appState.mesocycles.reduce(
+    (sum, m) => sum + m.sessions.filter((s) => s.status === 'completed').length,
+    0
+  );
+  const daysSinceBackup = appState.lastExportedAt
+    ? (Date.now() - new Date(appState.lastExportedAt).getTime()) / (24 * 3600000)
+    : Infinity;
+  const showBackupNudge =
+    !backupNudgeDismissed &&
+    activeTab !== 'profile' &&
+    totalCompletedSessions >= 8 &&
+    daysSinceBackup >= 30;
+
   return (
     <div className="mx-auto min-h-screen w-full max-w-[460px] bg-[#0B0E14] px-3.5 pt-3">
-      {(!isOnline || updateReady) && (
+      {(!isOnline || updateReady || showBackupNudge) && (
         <div className="mb-3 space-y-2">
           {!isOnline && (
             <div className="flex items-center justify-center gap-1.5 rounded-2xl border border-amber-500/35 bg-amber-500/12 px-3 py-1.5 text-[11px] font-semibold text-amber-200">
@@ -848,6 +881,30 @@ export function App() {
               <RefreshCw className="h-3.5 w-3.5" />
               New MesoWise Update Ready — Tap to Refresh
             </button>
+          )}
+          {showBackupNudge && (
+            <div className="flex items-center justify-between gap-2 rounded-2xl border border-sky-500/35 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-100">
+              <span>
+                <strong>{totalCompletedSessions} workouts logged</strong> — save a quick JSON backup.
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('profile')}
+                  className="rounded-lg bg-sky-500 px-2.5 py-1 text-[10px] font-bold text-slate-950"
+                >
+                  Back Up
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBackupNudgeDismissed(true)}
+                  aria-label="Dismiss backup reminder"
+                  className="px-1 text-slate-400 hover:text-white"
+                >
+                  ×
+                </button>
+              </div>
+            </div>
           )}
         </div>
       )}
@@ -901,6 +958,7 @@ export function App() {
               setAppState((prev) => (prev ? { ...prev, activeMesoId: id } : prev));
               setSelectedWorkoutSessionId(null);
             }}
+            onRenameMeso={handleRenameMesocycle}
             onDeleteMeso={handleDeleteMesocycle}
             onJumpToWorkout={(sessionId) => {
               if (sessionId) setSelectedWorkoutSessionId(sessionId);

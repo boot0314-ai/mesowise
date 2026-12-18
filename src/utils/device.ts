@@ -163,6 +163,19 @@ export function triggerRestWarningFeedback(soundEnabled = true): void {
 }
 
 /**
+ * Triggers a crisp short haptic pulse when checking off a completed set on Android.
+ */
+export function triggerSetCompleteHaptic(): void {
+  try {
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      navigator.vibrate(18);
+    }
+  } catch {
+    // Ignore vibration denial
+  }
+}
+
+/**
  * Plays a gentle short tick for eccentric tempo pacer phase transitions.
  */
 export function playTempoTick(highPitch = false): void {

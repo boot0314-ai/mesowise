@@ -12,6 +12,7 @@ import {
   AGE_TIER_LABELS,
   ALL_EQUIPMENT,
   ALL_JOINTS,
+  BUILTIN_GYM_PRESETS,
   EQUIPMENT_LABELS,
   JOINT_LABELS,
   JOINT_STATUS_LABELS,
@@ -98,17 +99,13 @@ export function OnboardingScreen({
       const next = exists
         ? prev.equipment.filter((e) => e !== eq)
         : [...prev.equipment, eq];
-      return { ...prev, equipment: next.length > 0 ? next : ['bodyweight'] };
+      const finalEquip: EquipmentType[] = next.length > 0 ? next : ['bodyweight'];
+      const sortedKey = [...finalEquip].sort().join(',');
+      const match = BUILTIN_GYM_PRESETS.find(
+        (p) => [...p.equipment].sort().join(',') === sortedKey
+      );
+      return { ...prev, equipment: finalEquip, activeGymPresetId: match?.id };
     });
-  };
-
-  const applyEquipmentPreset = (preset: 'gym' | 'home_db' | 'minimal') => {
-    const map: Record<'gym' | 'home_db' | 'minimal', EquipmentType[]> = {
-      gym: ['machine', 'cable', 'dumbbell', 'barbell', 'smith', 'bodyweight'],
-      home_db: ['dumbbell', 'cable', 'bodyweight', 'bands'],
-      minimal: ['dumbbell', 'bodyweight', 'bands'],
-    };
-    setProfile((prev) => ({ ...prev, equipment: map[preset] }));
   };
 
   const flaggedJoints = ALL_JOINTS.filter((j) => profile.joints[j].status !== 'healthy');
@@ -230,6 +227,50 @@ export function OnboardingScreen({
               </div>
             </div>
 
+            <div className="flex items-center justify-between gap-2 border-t border-[#1E2635] pt-3">
+              <div>
+                <div className="text-sm font-semibold text-white">Dumbbell Rack Step</div>
+                <div className="text-[11px] text-slate-400">
+                  Auto-bridges reps + tempo when DB jump &gt;10%
+                </div>
+              </div>
+              <div className="flex rounded-xl border border-slate-700 bg-[#0B0E14] p-1">
+                {profile.unit === 'lb'
+                  ? ([2.5, 5] as const).map((step) => (
+                      <button
+                        key={step}
+                        type="button"
+                        onClick={() =>
+                          setProfile((p) => ({ ...p, dumbbellRackStepLb: step }))
+                        }
+                        className={`min-w-[46px] rounded-lg px-2 py-1 text-xs font-bold tabular-nums ${
+                          (profile.dumbbellRackStepLb ?? 5) === step
+                            ? 'bg-emerald-500 text-slate-950'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {step} lb
+                      </button>
+                    ))
+                  : ([1, 2, 2.5] as const).map((step) => (
+                      <button
+                        key={step}
+                        type="button"
+                        onClick={() =>
+                          setProfile((p) => ({ ...p, dumbbellRackStepKg: step }))
+                        }
+                        className={`min-w-[44px] rounded-lg px-2 py-1 text-xs font-bold tabular-nums ${
+                          (profile.dumbbellRackStepKg ?? 2) === step
+                            ? 'bg-emerald-500 text-slate-950'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {step} kg
+                      </button>
+                    ))}
+              </div>
+            </div>
+
             <label className="flex cursor-pointer items-start justify-between gap-3 border-t border-[#1E2635] pt-3">
               <div>
                 <div className="text-sm font-semibold text-white">Joint-Safe 1 RIR Floor</div>
@@ -334,28 +375,31 @@ export function OnboardingScreen({
                 Available Equipment
               </div>
             </div>
-            <div className="mb-3 flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => applyEquipmentPreset('gym')}
-                className="rounded-lg border border-slate-700 bg-[#0B0E14] px-2.5 py-1 text-[11px] font-medium text-slate-300"
-              >
-                Full Gym
-              </button>
-              <button
-                type="button"
-                onClick={() => applyEquipmentPreset('home_db')}
-                className="rounded-lg border border-slate-700 bg-[#0B0E14] px-2.5 py-1 text-[11px] font-medium text-slate-300"
-              >
-                DB + Cable
-              </button>
-              <button
-                type="button"
-                onClick={() => applyEquipmentPreset('minimal')}
-                className="rounded-lg border border-slate-700 bg-[#0B0E14] px-2.5 py-1 text-[11px] font-medium text-slate-300"
-              >
-                DB + Bands
-              </button>
+            <div className="mb-3 grid grid-cols-2 gap-1.5">
+              {BUILTIN_GYM_PRESETS.map((preset) => {
+                const active = profile.activeGymPresetId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      setProfile((p) => ({
+                        ...p,
+                        activeGymPresetId: preset.id,
+                        equipment: [...preset.equipment],
+                      }))
+                    }
+                    className={`rounded-xl border p-2 text-left transition ${
+                      active
+                        ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200'
+                        : 'border-slate-800 bg-[#0B0E14] text-slate-300'
+                    }`}
+                  >
+                    <div className="text-xs font-bold text-white">{preset.name}</div>
+                    <div className="text-[10px] text-slate-400">{preset.subtitle}</div>
+                  </button>
+                );
+              })}
             </div>
             <div className="flex flex-wrap gap-1.5">
               {ALL_EQUIPMENT.map((eq) => {

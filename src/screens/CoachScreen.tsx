@@ -1751,6 +1751,8 @@ export function CoachScreen({
                 alert: pt.maxPain >= 4,
               }))}
               unit="/10"
+              yDomain={[0, 10]}
+              tone="amber"
             />
           </div>
         )}

@@ -1,3 +1,5 @@
+import { useId } from 'react';
+
 export interface LineChartPoint {
   label: string;
   value: number;
@@ -8,12 +10,19 @@ export interface LineChartPoint {
 export function SimpleLineChart({
   points,
   unit = '',
-  height = 148,
+  height = 152,
+  yDomain,
+  tone = 'emerald',
 }: {
   points: LineChartPoint[];
   unit?: string;
   height?: number;
+  yDomain?: [number, number];
+  tone?: 'emerald' | 'amber';
 }) {
+  const reactId = useId();
+  const gradientId = `mwArea-${reactId.replace(/:/g, '')}`;
+
   if (points.length === 0) {
     return (
       <div className="flex h-28 items-center justify-center rounded-2xl border border-slate-800 bg-[#0B0E14] text-xs text-slate-500">
@@ -22,10 +31,12 @@ export function SimpleLineChart({
     );
   }
 
+  const strokeColor = tone === 'amber' ? '#F59E0B' : '#10B981';
+
   const width = 340;
   const padLeft = 36;
-  const padRight = 16;
-  const padTop = 16;
+  const padRight = 18;
+  const padTop = 22;
   const padBottom = 26;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
@@ -34,8 +45,8 @@ export function SimpleLineChart({
   const rawMin = Math.min(...vals);
   const rawMax = Math.max(...vals);
   const span = Math.max(5, rawMax - rawMin);
-  const minY = Math.max(0, Math.floor(rawMin - span * 0.15));
-  const maxY = Math.ceil(rawMax + span * 0.15);
+  const minY = yDomain ? yDomain[0] : Math.max(0, Math.floor(rawMin - span * 0.15));
+  const maxY = yDomain ? yDomain[1] : Math.ceil(rawMax + span * 0.15);
   const ySpan = Math.max(1, maxY - minY);
 
   const coords = points.map((p, idx) => {
@@ -67,9 +78,9 @@ export function SimpleLineChart({
         aria-label="Progression trend chart"
       >
         <defs>
-          <linearGradient id="mwArea" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#10B981" stopOpacity="0.28" />
-            <stop offset="100%" stopColor="#10B981" stopOpacity="0.02" />
+          <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={strokeColor} stopOpacity="0.28" />
+            <stop offset="100%" stopColor={strokeColor} stopOpacity="0.02" />
           </linearGradient>
         </defs>
 
@@ -97,12 +108,12 @@ export function SimpleLineChart({
           );
         })}
 
-        {areaPath && <path d={areaPath} fill="url(#mwArea)" />}
+        {areaPath && <path d={areaPath} fill={`url(#${gradientId})`} />}
         {coords.length > 1 && (
           <path
             d={linePath}
             fill="none"
-            stroke="#10B981"
+            stroke={strokeColor}
             strokeWidth="2.5"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -115,7 +126,7 @@ export function SimpleLineChart({
               cx={c.x}
               cy={c.y}
               r={c.alert ? 5 : 4}
-              fill={c.alert ? '#F43F5E' : '#10B981'}
+              fill={c.alert ? '#F43F5E' : strokeColor}
               stroke="#0B0E14"
               strokeWidth="2"
             />

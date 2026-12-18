@@ -7,6 +7,7 @@ import {
   FastForward,
   Layers,
   Link2,
+  Pencil,
   Plus,
   RefreshCw,
   Share2,
@@ -45,6 +46,7 @@ interface MesoScreenProps {
   onLaunchResensitization: (template: MesoTemplate) => void;
   onImportSharedTemplate: (template: MesoTemplate) => void;
   onSelectMeso: (mesoId: string) => void;
+  onRenameMeso: (mesoId: string, newName: string) => void;
   onDeleteMeso: (mesoId: string) => void;
   onJumpToWorkout: (sessionId?: string) => void;
 }
@@ -62,11 +64,14 @@ export function MesoScreen({
   onLaunchResensitization,
   onImportSharedTemplate,
   onSelectMeso,
+  onRenameMeso,
   onDeleteMeso,
   onJumpToWorkout,
 }: MesoScreenProps) {
   const [viewingWeek, setViewingWeek] = useState<number>(meso?.currentWeek ?? 1);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState<boolean>(false);
+  const [nameDraft, setNameDraft] = useState<string>(meso?.name ?? '');
   const [autoRotateStale, setAutoRotateStale] = useState<boolean>(true);
   const [showShareModal, setShowShareModal] = useState<boolean>(false);
   const [copiedCode, setCopiedCode] = useState<boolean>(false);
@@ -246,7 +251,51 @@ export function MesoScreen({
             <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
               Active Mesocycle
             </div>
-            <h1 className="mt-0.5 text-lg font-bold text-white">{meso.name}</h1>
+            {editingName ? (
+              <div className="mt-1 flex items-center gap-1.5">
+                <input
+                  type="text"
+                  autoFocus
+                  value={nameDraft}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && nameDraft.trim()) {
+                      onRenameMeso(meso.id, nameDraft);
+                      setEditingName(false);
+                    } else if (e.key === 'Escape') {
+                      setEditingName(false);
+                    }
+                  }}
+                  aria-label="Rename mesocycle"
+                  className="h-9 flex-1 rounded-xl border border-emerald-500/60 bg-[#0B0E14] px-2.5 text-sm font-bold text-white focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (nameDraft.trim()) onRenameMeso(meso.id, nameDraft);
+                    setEditingName(false);
+                  }}
+                  className="h-9 rounded-xl bg-emerald-500 px-3 text-xs font-bold text-slate-950"
+                >
+                  Save
+                </button>
+              </div>
+            ) : (
+              <div className="mt-0.5 flex items-center gap-1.5">
+                <h1 className="truncate text-lg font-bold text-white">{meso.name}</h1>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNameDraft(meso.name);
+                    setEditingName(true);
+                  }}
+                  aria-label="Rename active mesocycle"
+                  className="rounded-lg p-1 text-slate-400 hover:text-emerald-300"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
             <p className="text-xs text-slate-400 tabular-nums">
               {actualDaysPerWeek} {actualDaysPerWeek === 1 ? 'day' : 'days'}/wk • Week{' '}
               {meso.currentWeek} of {meso.totalWeeks}
@@ -623,7 +672,26 @@ export function MesoScreen({
             All Mesocycles ({allMesocycles.length})
           </div>
           <div className="space-y-2">
-            {allMesocycles.map((m) => (
+            {allMesocycles.map((m) => {
+              const completedSessions = m.sessions.filter((s) => s.status === 'completed').length;
+              const generatedSessions = m.sessions.length;
+              let blockVolume = 0;
+              for (const s of m.sessions) {
+                for (const ex of s.exercises) {
+                  for (const st of ex.sets) {
+                    if (!st.isWarmup && st.completed) {
+                      blockVolume += (st.weight ?? 0) * (st.reps ?? 0);
+                    }
+                  }
+                }
+              }
+              const phaseLabel =
+                m.phaseType === 'resensitization'
+                  ? 'MV Reset'
+                  : m.phaseType === 'specialization'
+                    ? 'Spec'
+                    : 'Accum';
+              return (
               <div
                 key={m.id}
                 className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
@@ -635,12 +703,27 @@ export function MesoScreen({
                 <button
                   type="button"
                   onClick={() => onSelectMeso(m.id)}
-                  className="flex flex-1 items-center justify-between text-left"
+                  className="min-w-0 flex-1 text-left"
                 >
-                  <span className="font-semibold">{m.name}</span>
-                  <span className="text-slate-400 tabular-nums">
-                    Wk {m.currentWeek}/{m.totalWeeks}
-                  </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-semibold">{m.name}</span>
+                    <span className="shrink-0 text-slate-400 tabular-nums">
+                      Wk {m.currentWeek}/{m.totalWeeks}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400 tabular-nums">
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 font-semibold text-slate-300">
+                      {phaseLabel}
+                    </span>
+                    <span>
+                      {completedSessions}/{generatedSessions} sessions
+                    </span>
+                    {blockVolume > 0 && (
+                      <span className="text-emerald-300">
+                        • {Math.round(blockVolume).toLocaleString()} {profile.unit}
+                      </span>
+                    )}
+                  </div>
                 </button>
                 <button
                   type="button"
@@ -653,7 +736,7 @@ export function MesoScreen({
                     }
                   }}
                   aria-label={`Delete ${m.name}`}
-                  className={`flex h-8 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold ${
+                  className={`flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold ${
                     confirmDeleteId === m.id
                       ? 'bg-rose-500 text-white'
                       : 'text-slate-500 hover:text-rose-400'
@@ -663,7 +746,8 @@ export function MesoScreen({
                   {confirmDeleteId === m.id ? 'Confirm' : ''}
                 </button>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

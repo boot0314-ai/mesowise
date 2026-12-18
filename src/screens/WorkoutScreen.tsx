@@ -89,6 +89,7 @@ import {
   roundToIncrement,
 } from '../engine/progression';
 import { getAgeAdjustedRepRange } from '../engine/rirAndMeso';
+import { triggerSetCompleteHaptic } from '../utils/device';
 import {
   AthleteProfile,
   ExerciseDefinition,
@@ -236,6 +237,8 @@ export function WorkoutScreen({
   const [guideExercise, setGuideExercise] = useState<ExerciseDefinition | null>(null);
   const [gymModeOpen, setGymModeOpen] = useState<boolean>(false);
   const [gymModeToast, setGymModeToast] = useState<string | null>(null);
+  const [restPickerOpen, setRestPickerOpen] = useState<boolean>(false);
+  const [highlightedExId, setHighlightedExId] = useState<string | null>(null);
   const [splitRepSetIds, setSplitRepSetIds] = useState<Record<string, boolean>>({});
   const [showExercisePicker, setShowExercisePicker] = useState<boolean>(false);
   const [summarySessionId, setSummarySessionId] = useState<string | null>(null);
@@ -513,6 +516,7 @@ export function WorkoutScreen({
     );
 
     if (nextCompleted && !set.isWarmup) {
+      triggerSetCompleteHaptic();
       const idx =
         exIndex ?? activeSession.exercises.findIndex((item) => item.id === ex.id);
       const nextEx = idx >= 0 ? activeSession.exercises[idx + 1] : undefined;
@@ -894,9 +898,13 @@ export function WorkoutScreen({
               </button>
               <button
                 type="button"
-                onClick={() => onStartRestTimer(profile.defaultRestSec)}
-                aria-label="Start rest timer"
-                className="flex h-8 items-center gap-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-2 text-[11px] font-medium text-slate-300"
+                onClick={() => setRestPickerOpen((o) => !o)}
+                aria-label="Open quick rest timer presets"
+                className={`flex h-8 items-center gap-1 rounded-xl border px-2 text-[11px] font-medium ${
+                  restPickerOpen
+                    ? 'border-sky-500/50 bg-sky-500/15 text-sky-200'
+                    : 'border-slate-700 bg-[#0B0E14] text-slate-300'
+                }`}
               >
                 <Timer className="h-3.5 w-3.5 text-sky-400" />
                 Rest
@@ -947,6 +955,44 @@ export function WorkoutScreen({
               )}
           </div>
         </div>
+
+        {/* 1-Tap Quick Rest Timer Presets */}
+        {restPickerOpen && (
+          <div className="mt-3 rounded-2xl border border-sky-500/35 bg-[#0B0E14] p-2.5 text-xs">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="font-bold text-sky-300">Quick Rest Timer</span>
+              <button
+                type="button"
+                onClick={() => setRestPickerOpen(false)}
+                aria-label="Close rest presets"
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-5 gap-1.5">
+              {[
+                { label: '60s', sec: 60 },
+                { label: '90s', sec: 90 },
+                { label: '2:00', sec: 120 },
+                { label: '2:30', sec: 150 },
+                { label: '3:00', sec: 180 },
+              ].map((opt) => (
+                <button
+                  key={opt.sec}
+                  type="button"
+                  onClick={() => {
+                    onStartRestTimer(opt.sec, `Rest (${opt.label})`);
+                    setRestPickerOpen(false);
+                  }}
+                  className="h-8 rounded-lg border border-slate-700 bg-[#141923] text-[11px] font-bold text-slate-200 hover:border-sky-400 hover:text-sky-200 tabular-nums"
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* 1-Tap Multi-Gym Session Adapter (Today Only) */}
         {gymModeOpen && !activeSession.isDeload && activeSession.status !== 'completed' && (
@@ -1159,6 +1205,10 @@ export function WorkoutScreen({
                         e.sets.some((s) => !s.isWarmup && !s.completed)
                       );
                       if (!nextEx) return;
+                      setHighlightedExId(nextEx.id);
+                      window.setTimeout(() => {
+                        setHighlightedExId((cur) => (cur === nextEx.id ? null : cur));
+                      }, 1800);
                       document
                         .getElementById(`ex-card-${nextEx.id}`)
                         ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1207,6 +1257,28 @@ export function WorkoutScreen({
             );
           })}
         </div>
+
+        {/* Today's Target Muscles & Working-Set Pill Strip */}
+        {(() => {
+          const setsByMuscle = new Map<MuscleGroup, number>();
+          for (const ex of activeSession.exercises) {
+            setsByMuscle.set(ex.muscle, (setsByMuscle.get(ex.muscle) ?? 0) + ex.numSets);
+          }
+          const muscleEntries = Array.from(setsByMuscle.entries());
+          if (muscleEntries.length === 0) return null;
+          return (
+            <div className="mt-2 flex gap-1.5 overflow-x-auto pb-0.5">
+              {muscleEntries.map(([m, count]) => (
+                <span
+                  key={m}
+                  className="shrink-0 rounded-full border border-slate-800 bg-[#0B0E14] px-2.5 py-0.5 text-[10px] font-semibold text-slate-300 tabular-nums"
+                >
+                  {MUSCLE_LABELS[m]} <strong className="text-emerald-300">{count}</strong>
+                </span>
+              ))}
+            </div>
+          );
+        })()}
 
         {/* Session Journal Note */}
         <div className="mt-2.5 border-t border-[#1E2635] pt-2">
@@ -1562,8 +1634,10 @@ export function WorkoutScreen({
             <div key={ex.id} className="space-y-2.5">
               <div
                 id={`ex-card-${ex.id}`}
-                className={`rounded-3xl border bg-[#141923] p-4 ${
-                  ex.supersetGroup
+                className={`rounded-3xl border bg-[#141923] p-4 transition-all ${
+                  highlightedExId === ex.id
+                    ? 'ring-2 ring-emerald-400 border-emerald-400/70'
+                    : ex.supersetGroup
                     ? 'border-violet-500/40 border-l-4 border-l-violet-400'
                     : 'border-[#1E2635]'
                 }`}
