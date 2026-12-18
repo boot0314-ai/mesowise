@@ -453,4 +453,99 @@ describe('Feedback Engine, Deload Automation & Meso Lifecycle', () => {
     expect(rampW2Ex0.sets.find((s) => !s.isWarmup)!.targetWeight).toBe(85);
     expect(rampW2Ex0.coachNote).toContain('90% Return-to-Load Ramp');
   });
+
+  it('prevents debug regressions: below-MV pain clamping, duplicate deloads, protective budget priority, flare-up double-ramp, and next-meso base lineup', () => {
+    const profile = createDefaultProfile(); // 50_64: chest mv=4, mev=8
+    profile.dumbbellRackStepLb = 5;
+
+    // 1. Below MV/MEV must NEVER add sets when pain >= 5, v4Rating === -2, or desiredDelta === 0
+    const lowVolPain = computeFeedbackDecision(
+      { muscle: 'chest', soreness: 2, pump: 2, workload: 2, jointPainMax: 6, painJoint: 'shoulder' },
+      2,
+      profile
+    );
+    expect(lowVolPain.v4Rating).toBe(-2);
+    expect(lowVolPain.setsModifier).toBe(0);
+    expect(lowVolPain.rationale).toContain('holding sets');
+
+    const lowVolHold = computeFeedbackDecision(
+      { muscle: 'chest', soreness: 2, pump: 2, workload: 1, jointPainMax: 0 },
+      3,
+      profile
+    );
+    expect(lowVolHold.v4Rating).toBe(0);
+    expect(lowVolHold.setsModifier).toBe(0);
+
+    // 2. Duplicate deload prevention
+    const tpl = MESO_TEMPLATES.find((t) => t.id === 'masters-upper-lower-4')!;
+    const meso = createMesocycleFromTemplate(tpl, { totalWeeks: 4 }, BUILTIN_EXERCISES, profile);
+    const deloadOnce = advanceToNextWeek(meso, BUILTIN_EXERCISES, profile, true);
+    const deloadCountOnce = deloadOnce.sessions.filter((s) => s.weekNumber === 4).length;
+    const deloadTwice = advanceToNextWeek(deloadOnce, BUILTIN_EXERCISES, profile, true);
+    expect(deloadTwice.sessions.filter((s) => s.weekNumber === 4).length).toBe(deloadCountOnce);
+
+    // 3. Protective pain feedback earlier in week is not overwritten by later positive/neutral feedback
+    const mesoBudget = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    mesoBudget.sessions[0].feedback.chest = {
+      muscle: 'chest',
+      soreness: 2,
+      pump: 2,
+      workload: 2,
+      jointPainMax: 5,
+      v4Rating: -2,
+      setsModifier: -1,
+      rationale: 'Shoulder pain cut',
+    };
+    mesoBudget.sessions[2].feedback.chest = {
+      muscle: 'chest',
+      soreness: 0,
+      pump: 2,
+      workload: 1,
+      jointPainMax: 0,
+      v4Rating: 1,
+      setsModifier: 1,
+      rationale: 'Later session felt fine',
+    };
+    const w2Protected = advanceToNextWeek(mesoBudget, BUILTIN_EXERCISES, profile);
+    const w2ChestSets = w2Protected.sessions
+      .filter((s) => s.weekNumber === 2)
+      .flatMap((s) => s.exercises)
+      .filter((e) => e.muscle === 'chest')
+      .reduce((sum, e) => sum + e.numSets, 0);
+    const w1ChestSets = mesoBudget.sessions
+      .flatMap((s) => s.exercises)
+      .filter((e) => e.muscle === 'chest')
+      .reduce((sum, e) => sum + e.numSets, 0);
+    expect(w2ChestSets).toBeLessThan(w1ChestSets);
+
+    // 4. Flare-up wizard must NOT double-ramp (0.75 * 0.75) when run for two joints on the same lift
+    const mesoFlare = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    const benchSlot = mesoFlare.sessions[0].exercises[0];
+    benchSlot.sets.forEach((s) => {
+      if (!s.isWarmup) {
+        s.targetWeight = 100;
+        s.weight = 100;
+      }
+    });
+    const flareShoulder = applyJointFlareUpToWeek(mesoFlare, 'shoulder', BUILTIN_EXERCISES, profile, []);
+    const afterOne = flareShoulder.meso.sessions[0].exercises[0].sets.find((s) => !s.isWarmup)!.targetWeight;
+    const flareElbow = applyJointFlareUpToWeek(flareShoulder.meso, 'elbow', BUILTIN_EXERCISES, profile, []);
+    const afterTwo = flareElbow.meso.sessions[0].exercises[0].sets.find((s) => !s.isWarmup)!.targetWeight;
+    expect(afterOne).toBe(75);
+    expect(afterTwo).toBe(75);
+
+    // 5. generateNextMesocycle reads preAdapterExercises so temporary Home DB overrides never leak
+    const mesoAdapt = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    const originalFirstId = mesoAdapt.sessions[0].exercises[0].exerciseId;
+    const adaptedHome = adaptSessionForEquipment(
+      mesoAdapt.sessions[0],
+      ['dumbbell', 'bodyweight'],
+      BUILTIN_EXERCISES,
+      profile,
+      'Home DB'
+    ).session;
+    mesoAdapt.sessions[0] = adaptedHome;
+    const nextBlock = generateNextMesocycle(mesoAdapt, tpl, BUILTIN_EXERCISES, profile);
+    expect(nextBlock.sessions[0].exercises[0].exerciseId).toBe(originalFirstId);
+  });
 });

@@ -1,7 +1,7 @@
 import { ArrowRight, CheckCircle2, Clock, Flame, Share2, Sparkles, Trophy, X } from 'lucide-react';
 import { useState } from 'react';
 import { MUSCLE_LABELS } from '../data/constants';
-import { SessionSummaryStats, StimulusQualityReport } from '../engine/analytics';
+import { formatElapsedMinutes, SessionSummaryStats, StimulusQualityReport } from '../engine/analytics';
 import { MuscleGroup, WeightUnit } from '../types/models';
 import { shareOrDownloadWorkoutCard } from '../utils/shareCard';
 
@@ -97,7 +97,7 @@ export function WorkoutSummaryModal({
               Duration
             </div>
             <div className="mt-0.5 text-lg font-bold text-white tabular-nums">
-              {stats.durationMinutes} min
+              {formatElapsedMinutes(stats.durationMinutes) ?? '>12h'}
             </div>
           </div>
           <div className="rounded-2xl border border-[#1E2635] bg-[#0B0E14] p-3.5">

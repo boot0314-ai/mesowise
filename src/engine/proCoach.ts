@@ -231,10 +231,13 @@ export function detectStaleOrPainfulExercises(
     const def = byId.get(exId);
     if (!def) continue;
 
-    const history = getExerciseHistory(exId, allMesocycles);
-    const painEventsForEx = painHistory.filter(
-      (p) => p.exerciseId === exId && p.painScore >= 3
-    );
+    const history = getExerciseHistory(exId, allMesocycles, undefined, true);
+    const thirtyDaysAgoMs = Date.now() - 30 * 24 * 3600000;
+    const painEventsForEx = painHistory.filter((p) => {
+      if (p.exerciseId !== exId || p.painScore < 3) return false;
+      const ts = new Date(p.timestamp).getTime();
+      return !Number.isFinite(ts) || ts >= thirtyDaysAgoMs;
+    });
 
     const isPainProblem = painEventsForEx.length >= 2;
     let isPlateau = false;
@@ -759,7 +762,11 @@ export function analyzePhysiqueSymmetry(
 ): PhysiqueSymmetryReport {
   const sorted = [...entries]
     .filter((e) => Boolean(e.date))
-    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+    .sort((a, b) => {
+      const aMs = new Date(a.date).getTime();
+      const bMs = new Date(b.date).getTime();
+      return (Number.isFinite(aMs) ? aMs : 0) - (Number.isFinite(bMs) ? bMs : 0);
+    })
     .map((e) => ({
       date: e.date,
       shoulders: convertLength(e.shoulders, e.unitLength, targetUnit),
@@ -990,6 +997,9 @@ export function buildResensitizationTemplate(
     const latestByDay = new Map<number, Mesocycle['sessions'][number]>();
     for (const s of referenceMeso.sessions) {
       if (s.isDeload) continue;
+      if (s.isRecoverySession && (!s.preAdapterExercises || s.preAdapterExercises.length === 0)) {
+        continue;
+      }
       const prev = latestByDay.get(s.dayIndex);
       if (!prev || s.weekNumber > prev.weekNumber) {
         latestByDay.set(s.dayIndex, s);
@@ -1000,7 +1010,11 @@ export function buildResensitizationTemplate(
       .slice(0, 4);
 
     sourceDays.forEach((sess, idx) => {
-      const slots: TemplateExerciseSlot[] = sess.exercises.slice(0, 5).map((ex) => {
+      const baseExercises =
+        sess.preAdapterExercises && sess.preAdapterExercises.length > 0
+          ? sess.preAdapterExercises
+          : sess.exercises;
+      const slots: TemplateExerciseSlot[] = baseExercises.slice(0, 5).map((ex) => {
         const def = byId.get(ex.exerciseId);
         return {
           exerciseId: ex.exerciseId,

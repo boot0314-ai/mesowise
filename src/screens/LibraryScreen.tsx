@@ -168,6 +168,14 @@ export function LibraryScreen({
           ? 7.5
           : 8.4;
 
+    const safeMin = Number.isFinite(customMinReps) ? Math.max(4, Math.min(25, Math.round(customMinReps))) : 10;
+    const safeMax = Number.isFinite(customMaxReps)
+      ? Math.max(safeMin + 1, Math.min(35, Math.round(customMaxReps)))
+      : Math.max(safeMin + 2, 15);
+    const safeIncLb = Number.isFinite(customIncrementLb)
+      ? Math.max(1, customIncrementLb)
+      : 5;
+
     const def: ExerciseDefinition = {
       id: editingCustomId ?? `custom_${Date.now()}`,
       name: customName.trim(),
@@ -176,11 +184,11 @@ export function LibraryScreen({
       equipment: customEquip,
       unilateral: customUnilateral,
       defaultRepRange: {
-        min: Math.max(4, customMinReps),
-        max: Math.max(customMinReps + 2, customMaxReps),
+        min: safeMin,
+        max: safeMax,
       },
-      defaultIncrementLb: Math.max(1, customIncrementLb),
-      defaultIncrementKg: Number(Math.max(0.5, customIncrementLb / 2).toFixed(2)),
+      defaultIncrementLb: safeIncLb,
+      defaultIncrementKg: Number(Math.max(0.5, safeIncLb / 2).toFixed(2)),
       sfrScore: sfrBase,
       axialLoad: customAxial,
       jointStress: customJointStress,

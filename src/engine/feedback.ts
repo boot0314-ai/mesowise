@@ -75,19 +75,32 @@ export function computeFeedbackDecision(
     rationale = 'Sweet-spot stimulus & recovery: keeping sets unchanged and progressing weight/reps.';
   }
 
-  // Clamp sets within adapted landmarks (allow dipping to MV when injured or -2 overreached)
+  // Clamp sets within adapted landmarks (allow dipping to MV when injured or -2 overreached),
+  // without ever ADDING sets when desiredDelta <= 0 or SUBTRACTING sets when desiredDelta >= 0.
   const floorSets =
     input.jointPainMax >= 5 || v4Rating === -2
       ? Math.max(1, landmarks.mv)
       : Math.max(1, landmarks.mev);
 
-  const clampedTarget = Math.max(
-    floorSets,
-    Math.min(landmarks.mrv, currentWeeklySets + desiredDelta)
-  );
-  const setsModifier = clampedTarget - currentWeeklySets;
+  let setsModifier = 0;
+  if (desiredDelta < 0) {
+    const effectiveFloor = Math.min(currentWeeklySets, floorSets);
+    const clampedTarget = Math.max(effectiveFloor, currentWeeklySets + desiredDelta);
+    setsModifier = clampedTarget - currentWeeklySets;
+  } else if (desiredDelta > 0) {
+    const effectiveCeiling = Math.max(currentWeeklySets, landmarks.mrv);
+    const clampedTarget = Math.min(effectiveCeiling, currentWeeklySets + desiredDelta);
+    setsModifier = clampedTarget - currentWeeklySets;
+  }
 
-  if (desiredDelta > 0 && setsModifier === 0 && currentWeeklySets >= landmarks.mrv) {
+  if (desiredDelta < 0 && setsModifier === 0) {
+    rationale =
+      input.jointPainMax >= 5
+        ? `Joint pain (${input.jointPainMax}/10) triggered protection: already at/below minimum maintenance volume (${currentWeeklySets} sets/wk) — holding sets and recommending a high-SFR swap.`
+        : input.settledWithin24h === false && input.jointPainMax >= 2
+          ? `24-hour pain rule triggered (${input.jointPainMax}/10 lingered >24h): already at/below minimum volume (${currentWeeklySets} sets/wk) — holding sets and load until tendon reactivity settles.`
+          : `Excessive systemic/local fatigue (workload ${input.workload}/3, soreness ${input.soreness}/3): already at/below minimum volume (${currentWeeklySets} sets/wk) — holding sets instead of adding volume.`;
+  } else if (desiredDelta > 0 && setsModifier === 0 && currentWeeklySets >= landmarks.mrv) {
     const isLearnedMrv = Boolean(calibration && calibration.sampleWeeks >= 2 && calibration.mrvShift !== 0);
     rationale += isLearnedMrv
       ? ` Reached personal learned MRV ceiling (${landmarks.mrv} sets/wk) — holding volume instead of overreaching.`

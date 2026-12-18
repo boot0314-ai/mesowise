@@ -177,6 +177,8 @@ export function buildRecoverySession(
     preAdapterExercises: session.preAdapterExercises ?? cloneExercises(session.exercises),
     preAdapterTargetRir: session.preAdapterTargetRir ?? session.targetRir,
     isRecoverySession: true,
+    isExpressSession: false,
+    gymModeLabel: undefined,
     targetRir: 4,
     status: 'in_progress',
     exercises: updatedExercises,
@@ -400,6 +402,9 @@ export function adaptSessionForEquipment(
               weight: null,
               targetRepsMin: adjRange.min,
               targetRepsMax: adjRange.max,
+              leftReps: undefined,
+              rightReps: undefined,
+              technique: undefined,
             }
       ),
     };
@@ -474,13 +479,11 @@ export function applyJointFlareUpToWeek(
             updatedProfile.ageTier,
             swaps[0].safety.level
           );
-          const inc =
-            updatedProfile.unit === 'lb'
-              ? rep.defaultIncrementLb
-              : rep.defaultIncrementKg;
+          const inc = getEffectiveExerciseIncrement(rep, updatedProfile);
           return {
             ...ex,
             exerciseId: rep.id,
+            muscle: rep.primaryMuscle,
             targetMinReps: adjRange.min,
             targetMaxReps: adjRange.max,
             increment: inc,
@@ -499,6 +502,9 @@ export function applyJointFlareUpToWeek(
                     targetRepsMin: adjRange.min,
                     targetRepsMax: adjRange.max,
                     targetRir: Math.min(4, s.targetRir + 1),
+                    leftReps: undefined,
+                    rightReps: undefined,
+                    technique: undefined,
                   }
             ),
           };
@@ -506,6 +512,10 @@ export function applyJointFlareUpToWeek(
       }
 
       if ((def.jointStress[joint] ?? 0) >= 1) {
+        // Guard against double-ramping (0.75 * 0.75 = 56%) when wizard runs for multiple joints
+        if (ex.eccentricOverride?.includes('75% flare-up return ramp')) {
+          return ex;
+        }
         rampedCount += 1;
         return {
           ...ex,
@@ -579,6 +589,9 @@ export function generateNextMesocycle(
   const latestByDay = new Map<number, WorkoutSession>();
   for (const sess of completedMeso.sessions) {
     if (sess.isDeload) continue;
+    if (sess.isRecoverySession && (!sess.preAdapterExercises || sess.preAdapterExercises.length === 0)) {
+      continue;
+    }
     const prev = latestByDay.get(sess.dayIndex);
     if (!prev || sess.weekNumber > prev.weekNumber) {
       latestByDay.set(sess.dayIndex, sess);
@@ -591,7 +604,11 @@ export function generateNextMesocycle(
   const daySessions: WorkoutSession[] = Array.from(latestByDay.values())
     .sort((a, b) => a.dayIndex - b.dayIndex)
     .map((refSess) => {
-      const exercises: SessionExercise[] = refSess.exercises.map((prevEx) => {
+      const baseExercises =
+        refSess.preAdapterExercises && refSess.preAdapterExercises.length > 0
+          ? refSess.preAdapterExercises
+          : refSess.exercises;
+      const exercises: SessionExercise[] = baseExercises.map((prevEx) => {
         let def = byId.get(prevEx.exerciseId);
         let swappedFromId: string | undefined;
         let swapReason: string | undefined;

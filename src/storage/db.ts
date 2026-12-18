@@ -1,5 +1,5 @@
-import { createDefaultProfile } from '../data/constants';
-import { AppState, Mesocycle, MesoTemplate, TemplateDay } from '../types/models';
+import { ALL_JOINTS, ALL_MUSCLES, createDefaultProfile } from '../data/constants';
+import { AppState, Mesocycle, MesoTemplate, MuscleGroup, TemplateDay } from '../types/models';
 
 const DB_NAME = 'mesowise-db';
 const DB_VERSION = 1;
@@ -79,8 +79,33 @@ export function validateAppState(candidate: unknown): candidate is AppState {
 }
 
 function normalizeAppState(state: AppState): AppState {
+  const defaults = createDefaultProfile();
+  const rawJoints = state.profile.joints ?? ({} as AppState['profile']['joints']);
+  const normalizedJoints = { ...defaults.joints };
+  for (const j of ALL_JOINTS) {
+    if (rawJoints[j]) {
+      normalizedJoints[j] = {
+        ...defaults.joints[j],
+        ...rawJoints[j],
+      };
+    }
+  }
+  const normalizedProfile = {
+    ...defaults,
+    ...state.profile,
+    equipment:
+      Array.isArray(state.profile.equipment) && state.profile.equipment.length > 0
+        ? state.profile.equipment
+        : defaults.equipment,
+    joints: normalizedJoints,
+    deloadConfig: {
+      ...defaults.deloadConfig,
+      ...(state.profile.deloadConfig ?? {}),
+    },
+  };
   return {
     ...state,
+    profile: normalizedProfile,
     exerciseNotes: state.exerciseNotes ?? {},
     bodyweightLog: Array.isArray(state.bodyweightLog) ? state.bodyweightLog : [],
     physiqueLog: Array.isArray(state.physiqueLog) ? state.physiqueLog : [],
@@ -116,26 +141,32 @@ export async function loadAppState(): Promise<AppState> {
   return fallback ? normalizeAppState(fallback) : createInitialAppState();
 }
 
-/**
- * Saves AppState to IndexedDB and mirrors to localStorage fallback.
- */
-export async function saveAppState(state: AppState): Promise<void> {
-  writeToLocalStorage(state);
-  if (!hasIndexedDb()) return;
+let pendingSaveChain: Promise<void> = Promise.resolve();
 
-  try {
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.put(state, STATE_KEY);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    });
-    db.close();
-  } catch {
-    // localStorage mirror already written
-  }
+/**
+ * Saves AppState to IndexedDB (serialized to prevent out-of-order writes) and mirrors to localStorage fallback.
+ */
+export function saveAppState(state: AppState): Promise<void> {
+  writeToLocalStorage(state);
+  if (!hasIndexedDb()) return Promise.resolve();
+
+  const task = async () => {
+    try {
+      const db = await openDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        const req = store.put(state, STATE_KEY);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+      db.close();
+    } catch {
+      // localStorage mirror already written
+    }
+  };
+  pendingSaveChain = pendingSaveChain.then(task, task);
+  return pendingSaveChain;
 }
 
 export function exportStateJson(state: AppState): string {
@@ -189,6 +220,12 @@ export function exportMesoToShareCode(meso: Mesocycle): string {
   const latestByDay = new Map<number, Mesocycle['sessions'][number]>();
   for (const sess of meso.sessions) {
     if (sess.isDeload) continue;
+    if (
+      sess.isRecoverySession &&
+      (!sess.preAdapterExercises || sess.preAdapterExercises.length === 0)
+    ) {
+      continue;
+    }
     const prev = latestByDay.get(sess.dayIndex);
     if (!prev || sess.weekNumber > prev.weekNumber) {
       latestByDay.set(sess.dayIndex, sess);
@@ -199,18 +236,24 @@ export function exportMesoToShareCode(meso: Mesocycle): string {
       ? Array.from(latestByDay.values()).sort((a, b) => a.dayIndex - b.dayIndex)
       : meso.sessions.filter((s) => s.weekNumber === meso.currentWeek);
 
-  const days: TemplateDay[] = sourceSessions.map((sess) => ({
-    dayName: sess.dayName.replace(/\s*\(Deload\)$/, ''),
-    focusSummary: `${sess.exercises.length} exercises`,
-    slots: sess.exercises.map((ex) => ({
-      exerciseId: ex.exerciseId,
-      muscle: ex.muscle,
-      sets: Math.max(1, Math.min(5, ex.startNumSets || ex.numSets)),
-      progressionType: ex.progressionType,
-      repRange: { min: ex.targetMinReps, max: ex.targetMaxReps },
-      ...(ex.supersetGroup ? { supersetGroup: ex.supersetGroup } : {}),
-    })),
-  }));
+  const days: TemplateDay[] = sourceSessions.map((sess) => {
+    const baseExercises =
+      sess.preAdapterExercises && sess.preAdapterExercises.length > 0
+        ? sess.preAdapterExercises
+        : sess.exercises;
+    return {
+      dayName: sess.dayName.replace(/\s*\(Deload\)$/, ''),
+      focusSummary: `${baseExercises.length} exercises`,
+      slots: baseExercises.map((ex) => ({
+        exerciseId: ex.exerciseId,
+        muscle: ex.muscle,
+        sets: Math.max(1, Math.min(5, ex.startNumSets || ex.numSets)),
+        progressionType: ex.progressionType,
+        repRange: { min: ex.targetMinReps, max: ex.targetMaxReps },
+        ...(ex.supersetGroup ? { supersetGroup: ex.supersetGroup } : {}),
+      })),
+    };
+  });
 
   const cleanTemplate: MesoTemplate = {
     id: `shared-${Date.now()}`,
@@ -273,19 +316,33 @@ export function parseTemplateFromShareCode(rawInput: string): MesoTemplate {
     throw new Error('Split template must include a name and at least one training day.');
   }
 
-  const validDays = tpl.days.filter(
-    (d): d is TemplateDay =>
-      Boolean(d) &&
-      typeof d.dayName === 'string' &&
-      Array.isArray(d.slots) &&
-      d.slots.length > 0 &&
-      d.slots.every(
-        (s) =>
-          typeof s.exerciseId === 'string' &&
-          typeof s.muscle === 'string' &&
-          typeof s.sets === 'number'
-      )
-  );
+  const validMuscles = new Set<string>(ALL_MUSCLES);
+  const validDays: TemplateDay[] = tpl.days
+    .filter(
+      (d): d is TemplateDay =>
+        Boolean(d) &&
+        typeof d.dayName === 'string' &&
+        Array.isArray(d.slots) &&
+        d.slots.length > 0 &&
+        d.slots.every(
+          (s) =>
+            Boolean(s) &&
+            typeof s.exerciseId === 'string' &&
+            s.exerciseId.trim().length > 0 &&
+            typeof s.muscle === 'string' &&
+            validMuscles.has(s.muscle) &&
+            typeof s.sets === 'number' &&
+            Number.isFinite(s.sets)
+        )
+    )
+    .map((d) => ({
+      ...d,
+      slots: d.slots.map((s) => ({
+        ...s,
+        muscle: s.muscle as MuscleGroup,
+        sets: Math.max(1, Math.min(6, Math.round(s.sets))),
+      })),
+    }));
 
   if (validDays.length === 0) {
     throw new Error('Split template has no valid training days with exercises.');

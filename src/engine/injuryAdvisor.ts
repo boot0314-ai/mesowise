@@ -101,10 +101,13 @@ export function assessExerciseSafety(
     }
   }
 
-  // Recent logged pain history check (last 14 days / all passed events)
-  const matchingPain = recentPainEvents.filter(
-    (ev) => ev.exerciseId === exercise.id && ev.painScore >= 3
-  );
+  // Recent logged pain history check (last 14 days so healed older events expire cleanly)
+  const fourteenDaysAgoMs = Date.now() - 14 * 24 * 3600000;
+  const matchingPain = recentPainEvents.filter((ev) => {
+    if (ev.exerciseId !== exercise.id || ev.painScore < 3) return false;
+    const ts = new Date(ev.timestamp).getTime();
+    return !Number.isFinite(ts) || ts >= fourteenDaysAgoMs;
+  });
   if (matchingPain.length > 0) {
     const maxPain = Math.max(...matchingPain.map((p) => p.painScore));
     const latest = matchingPain[matchingPain.length - 1];

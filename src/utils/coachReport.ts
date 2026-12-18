@@ -175,10 +175,17 @@ export function downloadCoachReportMarkdown(input: CoachReportInput): void {
  */
 export function openPrintableCoachReport(input: CoachReportInput): boolean {
   if (typeof window === 'undefined') return false;
-  const win = window.open('', '_blank', 'noopener,noreferrer');
+  // Do NOT pass 'noopener,noreferrer' here: by spec it forces window.open() to return null
+  // so document.write() could never run. Clear opener manually right after opening instead.
+  const win = window.open('', '_blank');
   if (!win) {
     downloadCoachReportMarkdown(input);
     return false;
+  }
+  try {
+    win.opener = null;
+  } catch {
+    // Ignore read-only opener environments
   }
 
   const { meso, profile, weeklyReview, progress, volumeRows, bwTrend, physique, painHistory } =

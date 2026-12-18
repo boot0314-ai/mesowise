@@ -59,6 +59,7 @@ import {
   calculateStimulusQuality,
   evaluateIntraSessionSet,
   evaluateReadiness,
+  formatElapsedMinutes,
   getExercisePRs,
   getPreviousSessionWorkingSets,
   getSeedWeightFromHistory,
@@ -257,6 +258,13 @@ export function WorkoutScreen({
   }, [weekSessions, selectedSessionId]);
 
   useEffect(() => {
+    setEditingSessionNote(false);
+    setEditingNoteForId(null);
+    setConfirmRemoveExId(null);
+    setGymModeToast(null);
+  }, [activeSession?.id]);
+
+  useEffect(() => {
     if (!activeSession?.startedAt || activeSession.status === 'completed') return;
     const id = window.setInterval(() => setElapsedTick(Date.now()), 30000);
     return () => window.clearInterval(id);
@@ -347,18 +355,16 @@ export function WorkoutScreen({
   const allWeekCompleted = weekSessions.every(
     (s) => s.status === 'completed' || s.status === 'skipped'
   );
-  const elapsedMin = activeSession.startedAt
-    ? Math.max(
-        1,
-        Math.round(
-          ((activeSession.completedAt
-            ? new Date(activeSession.completedAt).getTime()
-            : elapsedTick) -
-            new Date(activeSession.startedAt).getTime()) /
-            60000
-        )
-      )
-    : 0;
+  const elapsedMin = (() => {
+    if (!activeSession.startedAt) return 0;
+    const startMs = new Date(activeSession.startedAt).getTime();
+    const endMs = activeSession.completedAt
+      ? new Date(activeSession.completedAt).getTime()
+      : elapsedTick;
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return 0;
+    return Math.max(1, Math.round(Math.max(0, endMs - startMs) / 60000));
+  })();
+  const formattedElapsed = formatElapsedMinutes(elapsedMin);
 
   const progressPct =
     sessionStats && sessionStats.totalPlannedSets > 0
@@ -738,6 +744,9 @@ export function WorkoutScreen({
                 weight: seedWt > 0 ? seedWt : null,
                 targetRepsMin: adjRange.min,
                 targetRepsMax: adjRange.max,
+                leftReps: undefined,
+                rightReps: undefined,
+                technique: undefined,
                 painScore: 0,
               }
         ),
@@ -765,6 +774,7 @@ export function WorkoutScreen({
   const weeklySetsForMuscle = (muscle: MuscleGroup): number => {
     let total = 0;
     for (const s of weekSessions) {
+      if (s.status === 'skipped') continue;
       for (const ex of s.exercises) {
         if (ex.muscle === muscle) {
           total += ex.numSets;
@@ -1188,10 +1198,10 @@ export function WorkoutScreen({
                 {sessionStats.completedSets} / {sessionStats.totalPlannedSets} sets ({progressPct}%)
               </span>
               <div className="flex items-center gap-2 text-slate-400">
-                {elapsedMin > 0 && (
+                {formattedElapsed && (
                   <span className="inline-flex items-center gap-1">
                     <Clock className="h-3 w-3 text-sky-400" />
-                    {elapsedMin}m
+                    {formattedElapsed}
                   </span>
                 )}
                 <span>
@@ -1284,6 +1294,7 @@ export function WorkoutScreen({
         <div className="mt-2.5 border-t border-[#1E2635] pt-2">
           {editingSessionNote ? (
             <input
+              key={activeSession.id}
               type="text"
               autoFocus
               defaultValue={activeSession.sessionNote ?? ''}
@@ -1743,7 +1754,11 @@ export function WorkoutScreen({
                     {ex.targetMinReps}–{ex.targetMaxReps} reps
                   </span>
                   <span className="rounded-full border border-slate-800 bg-[#0B0E14] px-2 py-0.5 text-[10px] font-medium text-slate-400">
-                    {PROGRESSION_META[ex.progressionType].label} • ±{ex.increment} {profile.unit}
+                    {PROGRESSION_META[ex.progressionType].label} • ±
+                    {def.equipment === 'dumbbell'
+                      ? getEffectiveExerciseIncrement(def, profile)
+                      : ex.increment}{' '}
+                    {profile.unit}
                   </span>
                 </div>
 
@@ -1806,7 +1821,10 @@ export function WorkoutScreen({
                           max={25}
                           value={ex.targetMinReps}
                           onChange={(e) => {
-                            const val = Math.max(4, Math.min(25, Number(e.target.value) || 6));
+                            if (e.target.value === '') return;
+                            const parsed = Number(e.target.value);
+                            if (!Number.isFinite(parsed)) return;
+                            const val = Math.max(4, Math.min(25, Math.round(parsed)));
                             const nextMax = Math.max(val, ex.targetMaxReps);
                             updateExercise(ex.id, (cur) => ({
                               ...cur,
@@ -1834,9 +1852,12 @@ export function WorkoutScreen({
                           max={35}
                           value={ex.targetMaxReps}
                           onChange={(e) => {
+                            if (e.target.value === '') return;
+                            const parsed = Number(e.target.value);
+                            if (!Number.isFinite(parsed)) return;
                             const val = Math.max(
                               ex.targetMinReps,
-                              Math.min(35, Number(e.target.value) || ex.targetMinReps + 2)
+                              Math.min(35, Math.round(parsed))
                             );
                             updateExercise(ex.id, (cur) => ({
                               ...cur,
@@ -1918,6 +1939,7 @@ export function WorkoutScreen({
                   {editingNoteForId === ex.id ? (
                     <div className="flex items-center gap-1.5">
                       <input
+                        key={`${ex.id}-${def.id}`}
                         type="text"
                         autoFocus
                         defaultValue={savedSetupNote}
@@ -2328,7 +2350,10 @@ export function WorkoutScreen({
                               >
                                 {set.targetWeight > (ghostSet.weight ?? 0)
                                   ? `Load ${set.targetWeight}×${set.targetRepsMin}`
-                                  : `Beat (+1r → ${ghostSet.reps + 1})`}
+                                  : set.targetWeight > 0 &&
+                                      set.targetWeight < (ghostSet.weight ?? 0)
+                                    ? `Target ${set.targetWeight}×${ghostSet.reps + 1}`
+                                    : `Beat (+1r → ${ghostSet.reps + 1})`}
                               </button>
                             )}
                           </div>
@@ -2502,15 +2527,16 @@ export function WorkoutScreen({
                   <button
                     type="button"
                     onClick={() => {
-                      const nextNum = workingSets.length + 1;
-                      const last = workingSets[workingSets.length - 1];
+                      const straightSets = workingSets.filter((s) => !s.isDownSet);
+                      const nextNum = straightSets.length + 1;
+                      const last = straightSets[straightSets.length - 1] ?? workingSets[workingSets.length - 1];
                       updateExercise(ex.id, (cur) => ({
                         ...cur,
                         numSets: cur.numSets + 1,
                         sets: [
                           ...cur.sets,
                           {
-                            id: `set-${Date.now()}`,
+                            id: `set-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                             setNumber: nextNum,
                             side: 'both',
                             targetWeight: last?.targetWeight ?? 0,

@@ -11,7 +11,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { RestTimerBar } from './components/RestTimerBar';
 import { BUILTIN_EXERCISES } from './data/exercises';
 import { MESO_TEMPLATES } from './data/templates';
-import { getSeedWeightFromHistory } from './engine/analytics';
+import { getLocalIsoDate, getSeedWeightFromHistory } from './engine/analytics';
 import { applyJointFlareUpToWeek, generateNextMesocycle } from './engine/deload';
 import { assessExerciseSafety } from './engine/injuryAdvisor';
 import { advanceToNextWeek, createMesocycleFromTemplate } from './engine/mesoGenerator';
@@ -255,7 +255,7 @@ export function App() {
       setWakeLockEnabled(false);
     } else {
       const ok = await requestWakeLock();
-      setWakeLockEnabled(ok || !wakeLockEnabled);
+      setWakeLockEnabled(ok);
     }
   };
 
@@ -553,7 +553,7 @@ export function App() {
   };
 
   const handleLogBodyweight = (weight: number, date?: string) => {
-    const isoDate = date ?? new Date().toISOString().slice(0, 10);
+    const isoDate = date ?? getLocalIsoDate();
     setAppState((prev) => {
       if (!prev) return prev;
       const existing = prev.bodyweightLog ?? [];
@@ -784,6 +784,47 @@ export function App() {
     const newInc = getEffectiveExerciseIncrement(replacement, appState.profile);
     const seed = getSeedWeightFromHistory(replacement.id, appState.mesocycles, newInc, 1.0);
     const seedWt = seed?.weight ?? 0;
+    const swapList = (exercises: SessionExercise[]): SessionExercise[] =>
+      exercises.map((ex) =>
+        ex.exerciseId === oldExerciseId
+          ? {
+              ...ex,
+              exerciseId: replacement.id,
+              muscle: replacement.primaryMuscle,
+              targetMinReps: adjRange.min,
+              targetMaxReps: adjRange.max,
+              increment: newInc,
+              lastWeight: seedWt > 0 ? seedWt : null,
+              swappedFromId: oldExerciseId,
+              swapReason: reason,
+              eccentricOverride:
+                safety.level !== 'safe' ? safety.tempoCue : replacement.eccentricCue,
+              coachNote: seed
+                ? `Swapped to ${replacement.name} (seeded from prior ${seed.sourceLabel}): ${reason}`
+                : `Swapped to ${replacement.name}: ${reason}`,
+              sets: ex.sets
+                .filter((s) => !s.isWarmup)
+                .map((s, idx) =>
+                  s.completed
+                    ? s
+                    : {
+                        ...s,
+                        setNumber: idx + 1,
+                        side: 'both',
+                        targetWeight: seedWt,
+                        weight: seedWt > 0 ? seedWt : null,
+                        targetRepsMin: adjRange.min,
+                        targetRepsMax: adjRange.max,
+                        painScore: 0,
+                        leftReps: undefined,
+                        rightReps: undefined,
+                        technique: undefined,
+                      }
+                ),
+            }
+          : ex
+      );
+
     handleUpdateActiveMeso((meso) => ({
       ...meso,
       sessions: meso.sessions.map((sess) => {
@@ -792,40 +833,10 @@ export function App() {
         }
         return {
           ...sess,
-          exercises: sess.exercises.map((ex) =>
-            ex.exerciseId === oldExerciseId
-              ? {
-                  ...ex,
-                  exerciseId: replacement.id,
-                  muscle: replacement.primaryMuscle,
-                  targetMinReps: adjRange.min,
-                  targetMaxReps: adjRange.max,
-                  increment: newInc,
-                  lastWeight: seedWt > 0 ? seedWt : null,
-                  swappedFromId: oldExerciseId,
-                  swapReason: reason,
-                  coachNote: seed
-                    ? `Swapped to ${replacement.name} (seeded from prior ${seed.sourceLabel}): ${reason}`
-                    : `Swapped to ${replacement.name}: ${reason}`,
-                  sets: ex.sets
-                    .filter((s) => !s.isWarmup)
-                    .map((s, idx) =>
-                      s.completed
-                        ? s
-                        : {
-                            ...s,
-                            setNumber: idx + 1,
-                            side: 'both',
-                            targetWeight: seedWt,
-                            weight: seedWt > 0 ? seedWt : null,
-                            targetRepsMin: adjRange.min,
-                            targetRepsMax: adjRange.max,
-                            painScore: 0,
-                          }
-                    ),
-                }
-              : ex
-          ),
+          exercises: swapList(sess.exercises),
+          preAdapterExercises: sess.preAdapterExercises
+            ? swapList(sess.preAdapterExercises)
+            : undefined,
         };
       }),
     }));

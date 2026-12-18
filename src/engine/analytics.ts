@@ -191,6 +191,27 @@ export interface IntraSessionCoachHint {
 }
 
 /**
+ * Returns YYYY-MM-DD in the user's LOCAL timezone (avoids UTC next-day drift for late-evening logs).
+ */
+export function getLocalIsoDate(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Formats elapsed workout minutes cleanly (e.g. "45m", "2h 15m"); returns null for stale >=12h sessions.
+ */
+export function formatElapsedMinutes(minutes: number): string | null {
+  if (!Number.isFinite(minutes) || minutes <= 0 || minutes >= 720) return null;
+  if (minutes < 120) return `${Math.round(minutes)}m`;
+  const hrs = Math.floor(minutes / 60);
+  const rem = Math.round(minutes % 60);
+  return rem > 0 ? `${hrs}h ${rem}m` : `${hrs}h`;
+}
+
+/**
  * Epley estimated 1RM formula (rounded to nearest integer).
  */
 export function calculateE1RM(weight: number, reps: number): number {
@@ -260,13 +281,15 @@ export function calculatePlatesPerSide(
 export function getExerciseHistory(
   exerciseId: string,
   mesocycles: Mesocycle[],
-  excludeSessionId?: string
+  excludeSessionId?: string,
+  excludeRecoveryAndDeload = false
 ): ExerciseHistoryEntry[] {
   const entries: ExerciseHistoryEntry[] = [];
 
   for (const meso of mesocycles) {
     for (const sess of meso.sessions) {
       if (excludeSessionId && sess.id === excludeSessionId) continue;
+      if (excludeRecoveryAndDeload && (sess.isDeload || sess.isRecoverySession)) continue;
       const matchingEx = sess.exercises.find((e) => e.exerciseId === exerciseId);
       if (!matchingEx) continue;
 
@@ -319,7 +342,9 @@ export function getExerciseHistory(
   }
 
   entries.sort((a, b) => {
-    const dt = new Date(a.date).getTime() - new Date(b.date).getTime();
+    const aMs = new Date(a.date).getTime();
+    const bMs = new Date(b.date).getTime();
+    const dt = (Number.isFinite(aMs) ? aMs : 0) - (Number.isFinite(bMs) ? bMs : 0);
     if (dt !== 0) return dt;
     return a.weekNumber - b.weekNumber;
   });
@@ -383,13 +408,14 @@ export function getSeedWeightFromHistory(
   ratio = 0.9
 ): { weight: number; sourceLabel: string } | null {
   if (!mesocycles || mesocycles.length === 0) return null;
-  const prs = getExercisePRs(exerciseId, mesocycles);
-  if (!prs.lastSession || prs.lastSession.topWeight <= 0) return null;
-  const seeded = roundToIncrement(prs.lastSession.topWeight * ratio, increment);
+  const history = getExerciseHistory(exerciseId, mesocycles, undefined, true);
+  const latest = history[history.length - 1];
+  if (!latest || latest.topWeight <= 0) return null;
+  const seeded = roundToIncrement(latest.topWeight * ratio, increment);
   if (seeded <= 0) return null;
   return {
     weight: seeded,
-    sourceLabel: `${prs.lastSession.topWeight} × ${prs.lastSession.topReps}`,
+    sourceLabel: `${latest.topWeight} × ${latest.topReps}`,
   };
 }
 
@@ -450,8 +476,10 @@ export function getSessionSummaryStats(
     }
   }
 
-  const startMs = session.startedAt ? new Date(session.startedAt).getTime() : Date.now();
-  const endMs = session.completedAt ? new Date(session.completedAt).getTime() : Date.now();
+  const rawStartMs = session.startedAt ? new Date(session.startedAt).getTime() : Date.now();
+  const rawEndMs = session.completedAt ? new Date(session.completedAt).getTime() : Date.now();
+  const startMs = Number.isFinite(rawStartMs) ? rawStartMs : Date.now();
+  const endMs = Number.isFinite(rawEndMs) ? rawEndMs : Date.now();
   const durationMinutes = Math.max(1, Math.round(Math.max(0, endMs - startMs) / 60000));
 
   const unratedMuscles = Array.from(trainedMuscles).filter(
@@ -490,6 +518,7 @@ export function getWeeklyMesoTrend(meso: Mesocycle): WeeklyTrendPoint[] {
       const isDeload = sessions.some((s) => s.isDeload);
 
       for (const sess of sessions) {
+        if (sess.status === 'skipped') continue;
         for (const ex of sess.exercises) {
           const working = ex.sets.filter((s) => !s.isWarmup);
           const completed = working.filter((s) => s.completed);
@@ -635,7 +664,8 @@ export function calculateMastersNutritionTargets(
 }
 
 function escapeCsvCell(value: string | number | null | undefined): string {
-  const str = value === null || value === undefined ? '' : String(value);
+  const raw = value === null || value === undefined ? '' : String(value);
+  const str = typeof value === 'string' && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -868,16 +898,27 @@ export function getJointGraduationCandidates(
         new Date(b.completedAt ?? b.startedAt ?? 0).getTime()
     );
 
+  const anchorMs =
+    completedSessions.length > 0
+      ? completedSessions.reduce((latest, s) => {
+          const ts = new Date(s.completedAt ?? s.startedAt ?? 0).getTime();
+          return Number.isFinite(ts) && ts > latest ? ts : latest;
+        }, 0) || Date.now()
+      : Date.now();
+  const fourteenDaysBeforeAnchor = anchorMs - 14 * 24 * 3600000;
+
   for (const joint of ALL_JOINTS) {
     const entry = profile.joints[joint];
     if (!entry || entry.status === 'healthy') continue;
     const nextStatus = GRADUATION_NEXT[entry.status];
     if (!nextStatus) continue;
 
-    // Check recent high pain history for this joint
-    const recentPain = painHistory.filter(
-      (ev) => ev.joint === joint && ev.painScore >= 3
-    );
+    // Only recent high pain events (within 14 days of the latest completed session) block graduation
+    const recentPain = painHistory.filter((ev) => {
+      if (ev.joint !== joint || ev.painScore < 3) return false;
+      const evMs = new Date(ev.timestamp).getTime();
+      return !Number.isFinite(evMs) || evMs >= fourteenDaysBeforeAnchor;
+    });
 
     let streak = 0;
     for (let i = completedSessions.length - 1; i >= 0; i--) {
@@ -1416,13 +1457,11 @@ export function getPreviousSessionWorkingSets(
   mesocycles: Mesocycle[],
   excludeSessionId?: string
 ): SetLog[] {
-  const history = getExerciseHistory(exerciseId, mesocycles).filter(
-    (h) => !excludeSessionId || h.sessionId !== excludeSessionId
-  );
+  const history = getExerciseHistory(exerciseId, mesocycles, excludeSessionId, true);
   if (history.length === 0) return [];
   const latest = history[history.length - 1];
   return latest.sets
-    .filter((s) => !s.isWarmup && s.completed)
+    .filter((s) => !s.isWarmup && !s.isDownSet && s.completed)
     .sort((a, b) => a.setNumber - b.setNumber);
 }
 

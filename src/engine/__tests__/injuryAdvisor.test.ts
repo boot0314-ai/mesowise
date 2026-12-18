@@ -51,6 +51,21 @@ describe('Injury Advisor & High-SFR Swap Ranking', () => {
       },
     ]);
     expect(afterPain.level).toBe('caution');
+
+    // Old (>14 days ago) pain event should expire cleanly
+    const oldPain = assessExerciseSafety(legExt, profile, [
+      {
+        id: 'p-old',
+        timestamp: new Date(Date.now() - 30 * 24 * 3600000).toISOString(),
+        exerciseId: legExt.id,
+        exerciseName: legExt.name,
+        joint: 'knee',
+        painScore: 6,
+        weight: 120,
+        reps: 12,
+      },
+    ]);
+    expect(oldPain.level).toBe('safe');
   });
 
   it('ranks joint-friendly high-SFR swaps above risky alternatives and respects equipment', () => {

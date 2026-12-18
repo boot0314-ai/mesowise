@@ -20,6 +20,7 @@ import {
   calculateWeeklyEffectiveVolume,
   evaluateReadiness,
   exportWorkoutsToCsv,
+  formatElapsedMinutes,
   getExerciseHistory,
   getExercisePRs,
   getJointGraduationCandidates,
@@ -528,5 +529,122 @@ describe('Analytics, Plate Calculator, Structural Balance & CSV Export', () => {
     expect(gap).not.toBeNull();
     expect(gap!.weakerSide).toBe('left');
     expect(gap!.avgGap).toBe(3);
+  });
+
+  it('prevents debug regressions: elapsed formatting, deload ghost exclusion, skipped trends, expired pain graduation, CSV safety, and share bounds', () => {
+    // 1. Elapsed minutes formatting hides stale >=12h sessions instead of showing "2960m"
+    expect(formatElapsedMinutes(45)).toBe('45m');
+    expect(formatElapsedMinutes(135)).toBe('2h 15m');
+    expect(formatElapsedMinutes(2960)).toBeNull();
+    expect(formatElapsedMinutes(Number.NaN)).toBeNull();
+
+    // 2. Ghost sets & seed weight ignore Deload / Recovery sessions
+    const profile = createDefaultProfile();
+    const tpl = MESO_TEMPLATES[0];
+    const meso = createMesocycleFromTemplate(tpl, { totalWeeks: 4 }, BUILTIN_EXERCISES, profile);
+    const exId = meso.sessions[0].exercises[0].exerciseId;
+    meso.sessions[0].status = 'completed';
+    meso.sessions[0].startedAt = '2026-12-01T10:00:00.000Z';
+    meso.sessions[0].completedAt = '2026-12-01T10:45:00.000Z';
+    meso.sessions[0].exercises[0].sets.forEach((s) => {
+      if (!s.isWarmup) {
+        s.weight = 200;
+        s.reps = 10;
+        s.rir = 2;
+        s.completed = true;
+      }
+    });
+    // Mark Day 1 skipped — should NOT count in weekly trend totalSets
+    const skippedDaySets = meso.sessions[1].exercises.reduce((sum, e) => sum + e.numSets, 0);
+    const allPlannedSets = meso.sessions.reduce(
+      (sum, s) => sum + s.exercises.reduce((acc, e) => acc + e.numSets, 0),
+      0
+    );
+    meso.sessions[1].status = 'skipped';
+    const trend = getWeeklyMesoTrend(meso);
+    expect(trend[0].totalSets).toBe(allPlannedSets - skippedDaySets);
+
+    // Add a later deload session with light 100 lb weight
+    const deloadMeso = advanceToNextWeek(meso, BUILTIN_EXERCISES, profile, true);
+    const dlSess = deloadMeso.sessions.find((s) => s.isDeload && s.dayIndex === 0)!;
+    dlSess.status = 'completed';
+    dlSess.completedAt = '2026-12-15T10:45:00.000Z';
+    dlSess.exercises[0].sets.forEach((s) => {
+      if (!s.isWarmup) {
+        s.weight = 100;
+        s.reps = 8;
+        s.completed = true;
+      }
+    });
+    expect(getSeedWeightFromHistory(exId, [deloadMeso], 5, 0.9)?.weight).toBe(180); // 90% of 200, NOT 100
+    expect(getPreviousSessionWorkingSets(exId, [deloadMeso])[0].weight).toBe(200);
+
+    // 3. Old (>14d) pain events no longer permanently block joint graduation
+    profile.joints.knee = { status: 'recovering', notes: 'Old ache', painBaseline: 2 };
+    const gradMeso = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    const legDay = gradMeso.sessions[1];
+    gradMeso.sessions = [1, 2, 3].map((d) => ({
+      ...legDay,
+      id: `grad-${d}`,
+      status: 'completed' as const,
+      completedAt: `2026-12-2${d}T10:00:00.000Z`,
+      exercises: legDay.exercises.map((ex) => ({
+        ...ex,
+        sets: ex.sets.map((s) => ({ ...s, completed: true, painScore: 0, weight: 100, reps: 10 })),
+      })),
+    }));
+    const graduated = getJointGraduationCandidates(profile, [gradMeso], BUILTIN_EXERCISES, [
+      {
+        id: 'old-pain',
+        timestamp: '2026-11-01T10:00:00.000Z',
+        exerciseId: 'leg_press_45',
+        exerciseName: '45° Leg Press',
+        joint: 'knee',
+        painScore: 5,
+        weight: 180,
+        reps: 10,
+      },
+    ]);
+    expect(graduated).toHaveLength(1);
+
+    // 4. CSV export neutralizes leading formula characters
+    const evilMeso = createMesocycleFromTemplate(
+      tpl,
+      { name: '=SUM(A1:A2)', totalWeeks: 5 },
+      BUILTIN_EXERCISES,
+      profile
+    );
+    evilMeso.sessions[0].exercises[0].sets[0].completed = true;
+    evilMeso.sessions[0].exercises[0].sets[0].weight = 100;
+    evilMeso.sessions[0].exercises[0].sets[0].reps = 10;
+    const csv = exportWorkoutsToCsv([evilMeso], BUILTIN_EXERCISES, 'lb');
+    expect(csv).toContain("'=SUM(A1:A2)");
+
+    // 5. parseTemplateFromShareCode rejects invalid muscles and clamps out-of-range sets
+    expect(() =>
+      parseTemplateFromShareCode(
+        JSON.stringify({
+          name: 'Bad Split',
+          days: [{ dayName: 'D1', slots: [{ exerciseId: 'x', muscle: 'not_a_muscle', sets: 3 }] }],
+        })
+      )
+    ).toThrow();
+    const clamped = parseTemplateFromShareCode(
+      JSON.stringify({
+        name: 'Clamped Split',
+        days: [{ dayName: 'D1', slots: [{ exerciseId: 'machine_chest_press', muscle: 'chest', sets: 99 }] }],
+      })
+    );
+    expect(clamped.days[0].slots[0].sets).toBe(6);
+
+    // 6. exportMesoToShareCode exports preAdapterExercises base lineup
+    const origId = meso.sessions[0].exercises[0].exerciseId;
+    meso.sessions[0].preAdapterExercises = meso.sessions[0].exercises.map((e) => ({ ...e }));
+    meso.sessions[0].exercises[0] = {
+      ...meso.sessions[0].exercises[0],
+      exerciseId: 'flat_db_fly',
+    };
+    const sharedTpl = parseTemplateFromShareCode(exportMesoToShareCode(meso));
+    expect(sharedTpl.days[0].slots[0].exerciseId).toBe(origId);
   });
 });

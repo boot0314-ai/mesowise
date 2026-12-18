@@ -35,6 +35,7 @@ import {
   calculateWeeklyEffectiveVolume,
   getExerciseHistory,
   getJointGraduationCandidates,
+  getLocalIsoDate,
   getTrainingConsistencyCalendar,
   getWeeklyMesoTrend,
   summarizeMesoProgress,
@@ -230,7 +231,7 @@ export function CoachScreen({
       return raw.trim() !== '' && Number.isFinite(n) && n > 0 ? Number(n.toFixed(2)) : undefined;
     };
     const payload: Omit<PhysiqueEntry, 'id'> = {
-      date: new Date().toISOString().slice(0, 10),
+      date: getLocalIsoDate(),
       unitLength: lengthUnit,
       shoulders: parsePos(tapeShoulders),
       chest: parsePos(tapeChest),

@@ -182,6 +182,14 @@ export function advanceToNextWeek(
 ): Mesocycle {
   const byId = new Map(allExercises.map((e) => [e.id, e]));
   const nextWeek = forceDeload ? meso.totalWeeks : Math.min(meso.totalWeeks, meso.currentWeek + 1);
+  // Prevent duplicating an already-generated Deload week
+  if (
+    meso.currentWeek >= meso.totalWeeks ||
+    (forceDeload &&
+      meso.sessions.some((s) => s.weekNumber === meso.totalWeeks && s.isDeload))
+  ) {
+    return meso;
+  }
   const deload = forceDeload || isDeloadWeek(nextWeek, meso.totalWeeks);
   const nextTargetRir = getWeekTargetRir(nextWeek, meso.totalWeeks, profile);
 
@@ -259,12 +267,25 @@ export function advanceToNextWeek(
     safetyScore: number;
   }
 
-  // Latest feedback per muscle across the week's sessions determines weekly sets budget
+  // Feedback across the week determines weekly sets budget; preserve conservative cuts if any
+  // session flagged pain (>=4/10) or severe fatigue (v4Rating <= -2) so a later pain-free session
+  // cannot silently overwrite an injury volume reduction.
   const muscleBudget = new Map<MuscleGroup, number>();
+  const muscleProtected = new Set<MuscleGroup>();
   for (const sess of refSessions) {
     for (const [muscleKey, fb] of Object.entries(sess.feedback)) {
-      if (fb) {
-        muscleBudget.set(muscleKey as MuscleGroup, fb.setsModifier);
+      if (!fb) continue;
+      const muscle = muscleKey as MuscleGroup;
+      const isProtective = fb.jointPainMax >= 4 || fb.v4Rating <= -2 || fb.setsModifier < 0;
+      if (isProtective) {
+        muscleProtected.add(muscle);
+        const prev = muscleBudget.get(muscle);
+        muscleBudget.set(
+          muscle,
+          prev === undefined ? fb.setsModifier : Math.min(prev, fb.setsModifier)
+        );
+      } else if (!muscleProtected.has(muscle)) {
+        muscleBudget.set(muscle, fb.setsModifier);
       }
     }
   }
@@ -294,10 +315,14 @@ export function advanceToNextWeek(
           const maxRampRem = Math.max(
             ...loadedRampingJoints.map((j) => profile.joints[j]?.returnRampWeeksRemaining ?? 0)
           );
-          const maxPain = prevEx.sets
-            .filter((s) => !s.isWarmup && s.completed)
-            .reduce((m, s) => Math.max(m, s.painScore || 0), 0);
-          if (maxRampRem >= 2 && maxPain <= 2 && prescription.targetWeight > 0) {
+          const completedWorking = prevEx.sets.filter((s) => !s.isWarmup && !s.isDownSet && s.completed);
+          const maxPain = completedWorking.reduce((m, s) => Math.max(m, s.painScore || 0), 0);
+          if (
+            maxRampRem >= 2 &&
+            completedWorking.length > 0 &&
+            maxPain <= 2 &&
+            prescription.targetWeight > 0
+          ) {
             const stepped = roundToIncrement(
               prescription.targetWeight * 1.15,
               prevEx.increment
@@ -306,7 +331,7 @@ export function advanceToNextWeek(
             prescription.eccentricOverride = '3s controlled eccentric (90% return ramp)';
             prescription.coachNote =
               '90% Return-to-Load Ramp (Week 2 of flare-up recovery — smooth step back toward full load @ +1 RIR).';
-          } else if (maxRampRem === 1 && maxPain <= 2) {
+          } else if (maxRampRem === 1 && completedWorking.length > 0 && maxPain <= 2) {
             prescription.coachNote +=
               ' Return-to-Load Ramp complete — cleared for normal 100% progression!';
           }

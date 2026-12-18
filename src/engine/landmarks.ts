@@ -150,7 +150,7 @@ export function calibratePersonalLandmarks(
   for (const meso of mesocycles) {
     const byWeek = new Map<number, typeof meso.sessions>();
     for (const s of meso.sessions) {
-      if (s.isDeload || s.isRecoverySession) continue;
+      if (s.isDeload || s.isRecoverySession || s.status === 'skipped') continue;
       const list = byWeek.get(s.weekNumber) ?? [];
       list.push(s);
       byWeek.set(s.weekNumber, list);
@@ -162,7 +162,9 @@ export function calibratePersonalLandmarks(
       for (const s of sessions) {
         for (const ex of s.exercises) {
           if (ex.muscle === muscle) {
-            const done = ex.sets.filter((st) => !st.isWarmup && st.completed).length;
+            const done = ex.sets.filter(
+              (st) => !st.isWarmup && !st.isDownSet && st.completed
+            ).length;
             weekSets += done > 0 ? done : ex.numSets;
           }
         }
