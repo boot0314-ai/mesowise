@@ -1,26 +1,51 @@
 @import "tailwindcss";
 
+:root {
+  color-scheme: dark;
+  --mw-canvas: #080b10;
+  --mw-surface: #10151f;
+  --mw-surface-top: #141a26;
+  --mw-well: #0a0e15;
+  --mw-hairline: rgba(255, 255, 255, 0.075);
+  --mw-hairline-strong: rgba(255, 255, 255, 0.13);
+  --mw-inner-highlight: rgba(255, 255, 255, 0.045);
+  --mw-accent: #10b981;
+  --mw-accent-glow: rgba(16, 185, 129, 0.22);
+}
+
 @layer base {
-  :root {
-    color-scheme: dark;
+  html {
+    background-color: var(--mw-canvas);
+    -webkit-text-size-adjust: 100%;
   }
 
-  html,
   body {
-    background-color: #0b0e14;
-    color: #f1f5f9;
+    background-color: var(--mw-canvas);
+    background-image:
+      radial-gradient(ellipse 80% 38% at 50% 0%, rgba(16, 185, 129, 0.065), transparent 72%),
+      radial-gradient(ellipse 60% 32% at 88% 8%, rgba(56, 189, 248, 0.04), transparent 70%);
+    background-attachment: fixed;
+    color: #eef2f6;
     overflow-x: hidden;
     -webkit-tap-highlight-color: transparent;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     font-family:
+      "Inter Variable",
       Inter,
       -apple-system,
       BlinkMacSystemFont,
+      "SF Pro Display",
+      "SF Pro Text",
       "Segoe UI",
       Roboto,
-      Oxygen,
-      Ubuntu,
-      Cantarell,
+      "Helvetica Neue",
       sans-serif;
+  }
+
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.018em;
   }
 
   input[type="number"]::-webkit-inner-spin-button,
@@ -32,6 +57,86 @@
   input[type="number"] {
     -moz-appearance: textfield;
   }
+
+  /* Subtle dark focus treatment for keyboard users */
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid rgba(52, 211, 153, 0.5);
+    outline-offset: 1px;
+  }
+
+  button:focus-visible {
+    outline: 2px solid rgba(52, 211, 153, 0.45);
+    outline-offset: 1px;
+  }
+
+  /* Clean dark scrollbars on desktop */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.22);
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(148, 163, 184, 0.36);
+  }
+}
+
+/* Global Obsidian Studio Surface Upgrade — elevates every card, modal, and recessed well seamlessly */
+.bg-\[\#141923\] {
+  background: linear-gradient(180deg, var(--mw-surface-top) 0%, var(--mw-surface) 100%);
+  box-shadow:
+    inset 0 1px 0 var(--mw-inner-highlight),
+    0 12px 30px -18px rgba(0, 0, 0, 0.72);
+}
+
+.bg-\[\#0B0E14\] {
+  background-color: var(--mw-well);
+}
+
+.border-\[\#1E2635\] {
+  border-color: var(--mw-hairline);
+}
+
+/* Refined primary emerald button elevation */
+button.bg-emerald-500 {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 6px 18px -6px rgba(16, 185, 129, 0.42);
+  transition:
+    transform 120ms ease,
+    filter 140ms ease,
+    box-shadow 140ms ease;
+}
+
+button.bg-emerald-500:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+button.bg-emerald-500:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+/* Tactile micro-feedback on interactive cards & pills */
+button {
+  transition-property: color, background-color, border-color, opacity, transform, box-shadow;
+  transition-duration: 140ms;
+  transition-timing-function: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 .tabular-nums {
@@ -43,5 +148,43 @@
 }
 
 .safe-top {
-  padding-top: max(0.75rem, env(safe-area-inset-top));
+  padding-top: max(0.65rem, env(safe-area-inset-top));
+}
+
+/* Unlayered select polish guarantees single custom chevron & crisp vertical centering across Android/Chrome */
+select {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  display: inline-flex;
+  align-items: center;
+  align-content: center;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.65rem center;
+  background-size: 0.75rem 0.75rem;
+  padding-top: 0.375rem !important;
+  padding-bottom: 0.375rem !important;
+  padding-right: 1.9rem !important;
+  line-height: 1.25rem;
+}
+
+select::picker-icon {
+  display: none;
+}
+
+select.mw-compact-select {
+  background-image: none !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  text-align: center;
+  text-align-last: center;
+}
+
+/* Suppress noisy focus outline on touch bottom nav buttons */
+nav[aria-label="Primary Navigation"] button:focus-visible {
+  outline: none;
+  background-color: rgba(255, 255, 255, 0.04);
 }

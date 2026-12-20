@@ -803,15 +803,16 @@ export function WorkoutScreen({
 
   return (
     <div className="space-y-4 pb-44">
-      {/* Top Session Header */}
-      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
+      {/* Top Session Header — Clean Stacked Studio Hierarchy */}
+      <div className="rounded-[22px] border border-[#1E2635] bg-[#141923] p-4">
+        <div className="space-y-3">
+          {/* Status Row */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300 tabular-nums">
+              <span className="rounded-full border border-emerald-400/20 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-semibold tracking-[0.02em] text-emerald-300 tabular-nums">
                 Week {meso.currentWeek} of {meso.totalWeeks}
               </span>
-              <span className="rounded-full border border-slate-700 bg-[#0B0E14] px-2.5 py-0.5 text-[11px] font-bold text-slate-200 tabular-nums">
+              <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-semibold tracking-[0.02em] text-slate-200 tabular-nums">
                 Target{' '}
                 {activeSession.stiffToday
                   ? Math.min(4, activeSession.targetRir + 1)
@@ -819,136 +820,140 @@ export function WorkoutScreen({
                 RIR
               </span>
               {activeSession.isDeload && (
-                <span className="rounded-full bg-sky-500/20 px-2.5 py-0.5 text-[11px] font-bold text-sky-300">
+                <span className="rounded-full border border-sky-400/25 bg-sky-500/12 px-2.5 py-0.5 text-[10px] font-semibold text-sky-300">
                   Deload
                 </span>
               )}
               {activeSession.isRecoverySession && (
-                <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-300">
+                <span className="rounded-full border border-amber-400/25 bg-amber-500/12 px-2.5 py-0.5 text-[10px] font-semibold text-amber-200">
                   Recovery
                 </span>
               )}
               {activeSession.isExpressSession && (
-                <span className="rounded-full border border-violet-500/45 bg-violet-500/20 px-2.5 py-0.5 text-[11px] font-bold text-violet-200">
+                <span className="rounded-full border border-violet-400/25 bg-violet-500/12 px-2.5 py-0.5 text-[10px] font-semibold text-violet-200">
                   Express 35m
                 </span>
               )}
-              {!activeSession.isDeload &&
-                !activeSession.isRecoverySession &&
-                activeSession.status !== 'completed' && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setReadinessOpen((o) => !o)}
-                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
-                        activeSession.readiness
-                          ? activeSession.readiness.score <= 2 ||
-                            activeSession.readiness.joints === 'low'
-                            ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
-                            : activeSession.readiness.score >= 5
-                              ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
-                              : 'border-sky-500/40 bg-sky-500/12 text-sky-200'
-                          : 'border-slate-700 bg-[#0B0E14] text-slate-300 hover:border-emerald-500/40'
-                      }`}
-                    >
-                      <HeartPulse className="h-3 w-3" />
-                      {activeSession.readiness
-                        ? `Readiness ${activeSession.readiness.score}/6`
-                        : 'Readiness'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={toggleStiffToday}
-                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
-                        activeSession.stiffToday
-                          ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
-                          : 'border-slate-700 bg-[#0B0E14] text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {activeSession.stiffToday
-                        ? 'Stiff Today (+1 RIR On)'
-                        : 'Stiff Today (+1 RIR)'}
-                    </button>
-                  </>
-                )}
             </div>
-            <h1 className="mt-2 text-lg font-bold text-white">{activeSession.dayName}</h1>
-            <p className="text-xs text-slate-400">{meso.name}</p>
+
+            <button
+              type="button"
+              onClick={onToggleWakeLock}
+              className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[10px] font-semibold ${
+                wakeLockEnabled
+                  ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-300'
+                  : 'border-white/[0.08] bg-white/[0.04] text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Sun className="h-3 w-3" />
+              {wakeLockEnabled ? 'Awake On' : 'Keep Awake'}
+            </button>
+          </div>
+
+          {/* Full-Width Title */}
+          <div>
+            <h1 className="text-[19px] font-bold leading-snug tracking-[-0.02em] text-white">
+              {activeSession.dayName}
+            </h1>
+            <p className="mt-0.5 text-xs text-slate-400">{meso.name}</p>
             {activeSession.stiffToday && (
-              <p className="mt-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-[11px] text-sky-200">
+              <p className="mt-2 rounded-xl border border-sky-400/25 bg-sky-500/10 px-3 py-1.5 text-[11px] leading-relaxed text-sky-200">
                 Readiness buffer active: stopping 1 extra rep shy of failure protects tendons while preserving ~95% hypertrophy stimulus.
               </p>
             )}
           </div>
 
-          <div className="flex shrink-0 flex-col items-end gap-1.5">
-            <button
-              type="button"
-              onClick={onToggleWakeLock}
-              className={`flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold ${
-                wakeLockEnabled
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                  : 'border-slate-700 bg-[#0B0E14] text-slate-400'
-              }`}
-            >
-              <Sun className="h-3.5 w-3.5" />
-              {wakeLockEnabled ? 'Awake On' : 'Keep Awake'}
-            </button>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() =>
-                  setPlateCalcTarget({ weight: profile.unit === 'lb' ? 135 : 60 })
-                }
-                aria-label="Open plate calculator"
-                className="flex h-8 items-center gap-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-2 text-[11px] font-medium text-slate-300"
-              >
-                <Calculator className="h-3.5 w-3.5 text-emerald-400" />
-                Plates
-              </button>
-              <button
-                type="button"
-                onClick={() => setRestPickerOpen((o) => !o)}
-                aria-label="Open quick rest timer presets"
-                className={`flex h-8 items-center gap-1 rounded-xl border px-2 text-[11px] font-medium ${
-                  restPickerOpen
-                    ? 'border-sky-500/50 bg-sky-500/15 text-sky-200'
-                    : 'border-slate-700 bg-[#0B0E14] text-slate-300'
-                }`}
-              >
-                <Timer className="h-3.5 w-3.5 text-sky-400" />
-                Rest
-              </button>
-              {!activeSession.isDeload && activeSession.status !== 'completed' && (
-                <button
-                  type="button"
-                  onClick={() => setGymModeOpen((o) => !o)}
-                  aria-label="Switch gym equipment preset for today"
-                  className={`flex h-8 items-center gap-1 rounded-xl border px-2 text-[11px] font-semibold ${
-                    gymModeOpen
-                      ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
-                      : 'border-slate-700 bg-[#0B0E14] text-slate-300'
-                  }`}
-                >
-                  <Dumbbell className="h-3.5 w-3.5 text-emerald-400" />
-                  Gym
-                </button>
-              )}
-            </div>
+          {/* Unified Utility Action Bar — wraps cleanly so every tool is discoverable */}
+          <div className="flex flex-wrap items-center gap-1.5">
             {!activeSession.isDeload &&
               !activeSession.isRecoverySession &&
               activeSession.status !== 'completed' && (
-                <div className="flex items-center gap-1">
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setReadinessOpen((o) => !o)}
+                    className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold transition ${
+                      activeSession.readiness
+                        ? activeSession.readiness.score <= 2 ||
+                          activeSession.readiness.joints === 'low'
+                          ? 'border-amber-400/35 bg-amber-500/12 text-amber-200'
+                          : activeSession.readiness.score >= 5
+                            ? 'border-emerald-400/30 bg-emerald-500/12 text-emerald-300'
+                            : 'border-sky-400/30 bg-sky-500/12 text-sky-200'
+                        : 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:border-white/[0.15]'
+                    }`}
+                  >
+                    <HeartPulse className="h-3.5 w-3.5" />
+                    {activeSession.readiness
+                      ? `Ready ${activeSession.readiness.score}/6`
+                      : 'Readiness'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleStiffToday}
+                    className={`inline-flex h-8 shrink-0 items-center rounded-xl border px-2.5 text-[11px] font-semibold transition ${
+                      activeSession.stiffToday
+                        ? 'border-sky-400/40 bg-sky-500/15 text-sky-200'
+                        : 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:border-white/[0.15]'
+                    }`}
+                  >
+                    {activeSession.stiffToday ? '+1 RIR On' : 'Stiff +1 RIR'}
+                  </button>
+                </>
+              )}
+            <button
+              type="button"
+              onClick={() =>
+                setPlateCalcTarget({ weight: profile.unit === 'lb' ? 135 : 60 })
+              }
+              aria-label="Open plate calculator"
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-white/[0.08] bg-white/[0.04] px-2.5 text-[11px] font-semibold text-slate-200 hover:border-white/[0.15]"
+            >
+              <Calculator className="h-3.5 w-3.5 text-emerald-400" />
+              Plates
+            </button>
+            <button
+              type="button"
+              onClick={() => setRestPickerOpen((o) => !o)}
+              aria-label="Open quick rest timer presets"
+              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold ${
+                restPickerOpen
+                  ? 'border-sky-400/35 bg-sky-500/15 text-sky-200'
+                  : 'border-white/[0.08] bg-white/[0.04] text-slate-200 hover:border-white/[0.15]'
+              }`}
+            >
+              <Timer className="h-3.5 w-3.5 text-sky-400" />
+              Rest
+            </button>
+            {!activeSession.isDeload && activeSession.status !== 'completed' && (
+              <button
+                type="button"
+                onClick={() => setGymModeOpen((o) => !o)}
+                aria-label="Switch gym equipment preset for today"
+                className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold ${
+                  gymModeOpen
+                    ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
+                    : 'border-white/[0.08] bg-white/[0.04] text-slate-200 hover:border-white/[0.15]'
+                }`}
+              >
+                <Dumbbell className="h-3.5 w-3.5 text-emerald-400" />
+                Gym
+              </button>
+            )}
+            {!activeSession.isDeload &&
+              !activeSession.isRecoverySession &&
+              activeSession.status !== 'completed' && (
+                <>
                   {!activeSession.isExpressSession && (
                     <button
                       type="button"
                       onClick={() =>
                         onUpdateSession(buildExpressSession(activeSession, allExercises))
                       }
-                      className="flex h-8 items-center gap-1 rounded-xl border border-violet-500/40 bg-violet-500/12 px-2 text-[11px] font-semibold text-violet-200 hover:border-violet-400"
+                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-violet-400/25 bg-violet-500/10 px-2.5 text-[11px] font-semibold text-violet-200 hover:border-violet-400/45"
                     >
                       <Zap className="h-3.5 w-3.5 text-violet-300" />
-                      Express 35m
+                      Express
                     </button>
                   )}
                   <button
@@ -956,12 +961,12 @@ export function WorkoutScreen({
                     onClick={() =>
                       onUpdateSession(buildRecoverySession(activeSession, allExercises))
                     }
-                    className="flex h-8 items-center gap-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-2 text-[11px] font-medium text-slate-300 hover:border-amber-500/40"
+                    className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-white/[0.08] bg-white/[0.04] px-2.5 text-[11px] font-semibold text-slate-300 hover:border-amber-400/35"
                   >
                     <BatteryCharging className="h-3.5 w-3.5 text-amber-400" />
                     Recovery
                   </button>
-                </div>
+                </>
               )}
           </div>
         </div>
@@ -1240,7 +1245,7 @@ export function WorkoutScreen({
         )}
 
         {/* Day Selector Tabs */}
-        <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
+        <div className="no-scrollbar mt-3 flex gap-1.5 overflow-x-auto pb-0.5">
           {weekSessions.map((sess, idx) => {
             const selected = sess.id === activeSession.id;
             const done = sess.status === 'completed';
@@ -1277,7 +1282,7 @@ export function WorkoutScreen({
           const muscleEntries = Array.from(setsByMuscle.entries());
           if (muscleEntries.length === 0) return null;
           return (
-            <div className="mt-2 flex gap-1.5 overflow-x-auto pb-0.5">
+            <div className="no-scrollbar mt-2 flex gap-1.5 overflow-x-auto pb-0.5">
               {muscleEntries.map(([m, count]) => (
                 <span
                   key={m}
@@ -1653,82 +1658,86 @@ export function WorkoutScreen({
                     : 'border-[#1E2635]'
                 }`}
               >
-                {/* Exercise Header */}
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                {/* Exercise Header — Full-Width Title + Crisp Action Row */}
+                <div className="space-y-2">
+                  <div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {ex.supersetGroup && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/45 bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-200">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-violet-400/30 bg-violet-500/12 px-2 py-0.5 text-[10px] font-semibold text-violet-200">
                           <Link2 className="h-2.5 w-2.5" />
                           Superset {ex.supersetGroup}
                           {isSupersetFirst ? '1' : isSupersetSecond ? '2' : ''}
                         </span>
                       )}
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
+                      <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-emerald-400">
                         {MUSCLE_LABELS[ex.muscle]}
                       </span>
-                      <span className="text-[11px] text-slate-500">•</span>
+                      <span className="text-[10px] text-slate-600">•</span>
                       <span className="text-[11px] text-slate-400">
                         {EQUIPMENT_LABELS[def.equipment]}
                       </span>
                       {def.unilateral && (
-                        <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-300">
+                        <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold text-slate-300">
                           L/R
                         </span>
                       )}
                     </div>
-                    <h2 className="mt-1 text-base font-bold text-white">{def.name}</h2>
+                    <h2 className="mt-1 text-[16px] font-bold leading-snug tracking-[-0.015em] text-white">
+                      {def.name}
+                    </h2>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSettingsForExId((prev) => (prev === ex.id ? null : ex.id))
-                      }
-                      aria-label={`Progression settings for ${def.name}`}
-                      className={`flex h-9 w-8 items-center justify-center rounded-xl border ${
-                        settingsForExId === ex.id
-                          ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
-                          : 'border-slate-800 bg-[#0B0E14] text-slate-300 hover:border-emerald-500/40'
-                      }`}
-                    >
-                      <Settings2 className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setGuideExercise(def)}
-                      aria-label={`Guide for ${def.name}`}
-                      className="flex h-9 w-8 items-center justify-center rounded-xl border border-slate-800 bg-[#0B0E14] text-slate-300 hover:border-emerald-500/40"
-                    >
-                      <BookOpen className="h-3.5 w-3.5 text-emerald-400" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setHistoryExercise(def)}
-                      aria-label={`History for ${def.name}`}
-                      className="flex h-9 w-8 items-center justify-center rounded-xl border border-slate-800 bg-[#0B0E14] text-slate-300 hover:border-emerald-500/40"
-                    >
-                      <History className="h-3.5 w-3.5 text-sky-400" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={exIndex === 0}
-                      onClick={() => moveExercise(exIndex, -1)}
-                      aria-label={`Move ${def.name} up`}
-                      className="flex h-9 w-7 items-center justify-center rounded-xl border border-slate-800 bg-[#0B0E14] text-slate-400 disabled:opacity-30"
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={exIndex === activeSession.exercises.length - 1}
-                      onClick={() => moveExercise(exIndex, 1)}
-                      aria-label={`Move ${def.name} down`}
-                      className="flex h-9 w-7 items-center justify-center rounded-xl border border-slate-800 bg-[#0B0E14] text-slate-400 disabled:opacity-30"
-                    >
-                      <ArrowDown className="h-3.5 w-3.5" />
-                    </button>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSettingsForExId((prev) => (prev === ex.id ? null : ex.id))
+                        }
+                        aria-label={`Progression settings for ${def.name}`}
+                        className={`flex h-8 w-8 items-center justify-center rounded-xl border ${
+                          settingsForExId === ex.id
+                            ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                            : 'border-white/[0.08] bg-[#0B0E14] text-slate-300 hover:border-emerald-400/35'
+                        }`}
+                      >
+                        <Settings2 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGuideExercise(def)}
+                        aria-label={`Guide for ${def.name}`}
+                        className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0B0E14] text-slate-300 hover:border-emerald-400/35"
+                      >
+                        <BookOpen className="h-3.5 w-3.5 text-emerald-400" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHistoryExercise(def)}
+                        aria-label={`History for ${def.name}`}
+                        className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0B0E14] text-slate-300 hover:border-emerald-400/35"
+                      >
+                        <History className="h-3.5 w-3.5 text-sky-400" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={exIndex === 0}
+                        onClick={() => moveExercise(exIndex, -1)}
+                        aria-label={`Move ${def.name} up`}
+                        className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0B0E14] text-slate-400 disabled:opacity-30"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={exIndex === activeSession.exercises.length - 1}
+                        onClick={() => moveExercise(exIndex, 1)}
+                        aria-label={`Move ${def.name} down`}
+                        className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0B0E14] text-slate-400 disabled:opacity-30"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                     <button
                       type="button"
                       onClick={() =>
@@ -1738,7 +1747,7 @@ export function WorkoutScreen({
                           painJoint: safety.affectedJoints[0] ?? maxPainSet?.painJoint,
                         })
                       }
-                      className="flex h-9 shrink-0 items-center gap-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-2.5 text-xs font-semibold text-slate-200 hover:border-emerald-500/40 active:scale-95"
+                      className="flex h-8 shrink-0 items-center gap-1 rounded-xl border border-white/[0.11] bg-white/[0.05] px-2.5 text-[11px] font-semibold text-slate-200 hover:border-emerald-400/40 active:scale-95"
                     >
                       <ArrowRightLeft className="h-3.5 w-3.5 text-emerald-400" />
                       Swap
@@ -2398,20 +2407,25 @@ export function WorkoutScreen({
                             className="h-11 w-full min-w-0 rounded-xl border border-slate-700 bg-[#141923] px-1 text-center text-sm font-bold text-white tabular-nums focus:border-emerald-500 focus:outline-none"
                           />
 
-                          <select
-                            value={set.rir ?? set.targetRir}
-                            onChange={(e) =>
-                              updateSet(ex.id, set.id, { rir: Number(e.target.value) })
-                            }
-                            aria-label={`Set ${idx + 1} RIR`}
-                            className="h-11 w-full rounded-xl border border-slate-700 bg-[#141923] px-1 text-center text-xs font-bold text-slate-200 tabular-nums focus:border-emerald-500 focus:outline-none"
-                          >
-                            {[0, 1, 2, 3, 4, 5].map((r) => (
-                              <option key={r} value={r}>
-                                {r}
-                              </option>
-                            ))}
-                          </select>
+                          <div className="relative flex h-11 w-full items-center justify-center rounded-xl border border-slate-700 bg-[#141923] focus-within:border-emerald-500">
+                            <span className="pointer-events-none text-sm font-bold text-slate-200 tabular-nums">
+                              {set.rir ?? set.targetRir}
+                            </span>
+                            <select
+                              value={set.rir ?? set.targetRir}
+                              onChange={(e) =>
+                                updateSet(ex.id, set.id, { rir: Number(e.target.value) })
+                              }
+                              aria-label={`Set ${idx + 1} RIR`}
+                              className="mw-compact-select absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                            >
+                              {[0, 1, 2, 3, 4, 5].map((r) => (
+                                <option key={r} value={r}>
+                                  {r}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
 
                           <button
                             type="button"

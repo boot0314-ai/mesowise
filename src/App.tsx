@@ -874,7 +874,43 @@ export function App() {
     daysSinceBackup >= 30;
 
   return (
-    <div className="mx-auto min-h-screen w-full max-w-[460px] bg-[#0B0E14] px-3.5 pt-3">
+    <div className="relative mx-auto min-h-screen w-full max-w-[460px] bg-[#080B10]/60 sm:border-x sm:border-white/[0.06] sm:shadow-[0_0_90px_rgba(0,0,0,0.75)]">
+      {/* Studio Brand Header Bar */}
+      <header className="safe-top sticky top-0 z-30 flex items-center justify-between border-b border-white/[0.065] bg-[#080B10]/85 px-4 pb-2.5 backdrop-blur-xl">
+        <div className="flex items-center gap-2">
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-emerald-400/25 bg-emerald-500/12 text-emerald-400 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+            <Dumbbell className="h-3.5 w-3.5 stroke-[2.2]" />
+          </div>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-[15px] font-bold tracking-[-0.025em] text-white">
+              MesoWise
+            </span>
+            <span className="hidden text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500 min-[360px]:inline">
+              Masters Pro
+            </span>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {activeMeso && (
+            <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-semibold tracking-[0.02em] text-slate-300 tabular-nums">
+              Wk {activeMeso.currentWeek}/{activeMeso.totalWeeks}
+            </span>
+          )}
+          <span className="rounded-full border border-emerald-400/20 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-emerald-300">
+            {activeTab === 'workout'
+              ? 'Train'
+              : activeTab === 'meso'
+                ? 'Block'
+                : activeTab === 'coach'
+                  ? 'Coach'
+                  : activeTab === 'library'
+                    ? 'Library'
+                    : 'Settings'}
+          </span>
+        </div>
+      </header>
+
+      <div className="px-3.5 pt-3.5">
       {(!isOnline || updateReady || showBackupNudge) && (
         <div className="mb-3 space-y-2">
           {!isOnline && (
@@ -1145,7 +1181,7 @@ export function App() {
       {/* Bottom 5-Tab Navigation */}
       <nav
         aria-label="Primary Navigation"
-        className="safe-bottom fixed bottom-0 left-1/2 z-40 w-full max-w-[460px] -translate-x-1/2 border-t border-[#1E2635] bg-[#0B0E14]/95 px-2 pt-1.5 backdrop-blur-md"
+        className="safe-bottom fixed bottom-0 left-1/2 z-40 w-full max-w-[460px] -translate-x-1/2 border-t border-white/[0.07] bg-[#080B10]/88 px-2 pt-1 backdrop-blur-xl"
       >
         <div className="grid grid-cols-5">
           {navItems.map(({ id, label, icon: Icon }) => {
@@ -1155,17 +1191,23 @@ export function App() {
                 key={id}
                 type="button"
                 onClick={() => setActiveTab(id)}
-                className={`flex h-13 flex-col items-center justify-center gap-0.5 rounded-xl transition ${
-                  active ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'
+                className={`relative flex h-[54px] flex-col items-center justify-center gap-0.5 rounded-xl transition ${
+                  active ? 'text-emerald-400' : 'text-slate-500 hover:text-slate-200'
                 }`}
               >
-                <Icon className="h-5 w-5" />
-                <span className="text-[10px] font-semibold">{label}</span>
+                {active && (
+                  <span className="absolute top-0 h-[2.5px] w-7 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.6)]" />
+                )}
+                <Icon className={`h-[19px] w-[19px] ${active ? 'stroke-[2.3]' : 'stroke-[1.8]'}`} />
+                <span className={`text-[10px] tracking-[0.01em] ${active ? 'font-semibold' : 'font-medium'}`}>
+                  {label}
+                </span>
               </button>
             );
           })}
         </div>
       </nav>
+      </div>
     </div>
   );
 }

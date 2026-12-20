@@ -224,9 +224,9 @@ export function LibraryScreen({
           <button
             type="button"
             onClick={openCreateModal}
-            className="flex h-10 items-center gap-1 rounded-xl bg-emerald-500 px-3 text-xs font-bold text-slate-950"
+            className="flex h-10 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-emerald-500 px-3 text-xs font-bold text-slate-950"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4 shrink-0" />
             Add Custom
           </button>
         </div>

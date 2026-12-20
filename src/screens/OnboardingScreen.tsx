@@ -129,7 +129,7 @@ export function OnboardingScreen({
   }, [availableTemplates, byExerciseId, profile]);
 
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-[460px] flex-col bg-[#0B0E14] px-4 pb-8 pt-6">
+    <div className="mx-auto flex min-h-screen w-full max-w-[460px] flex-col bg-[#080B10]/60 px-4 pb-8 pt-6 sm:border-x sm:border-white/[0.06] sm:shadow-[0_0_90px_rgba(0,0,0,0.75)]">
       {/* Header */}
       <div className="mb-5">
         <div className="flex items-center justify-between">
