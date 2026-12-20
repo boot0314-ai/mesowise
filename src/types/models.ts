@@ -97,6 +97,21 @@ export interface PhysiqueEntry {
   calfRight?: number;
 }
 
+export interface DailyRecoveryEntry {
+  /** Local ISO date string YYYY-MM-DD */
+  date: string;
+  /** Hit 7+ hours of sleep */
+  sleep7h: boolean;
+  /** Hit target evenly spaced leucine-threshold protein meals (3-4+) */
+  proteinBoluses: boolean;
+  /** Took 5g creatine monohydrate */
+  creatine: boolean;
+  /** Hit daily hydration target */
+  hydration: boolean;
+  /** Hit 7,000+ daily steps / NEAT */
+  steps7k: boolean;
+}
+
 export type AxialLoadLevel = 'none' | 'low' | 'moderate' | 'high';
 
 export type MusclePriority = 'grow' | 'maintain' | 'low';
@@ -287,6 +302,7 @@ export interface AppState {
   exerciseNotes?: Record<string, string>;
   bodyweightLog?: BodyweightEntry[];
   physiqueLog?: PhysiqueEntry[];
+  dailyRecoveryLog?: DailyRecoveryEntry[];
   savedTemplates?: MesoTemplate[];
   customGymPresets?: GymProfilePreset[];
   lastExportedAt?: string;

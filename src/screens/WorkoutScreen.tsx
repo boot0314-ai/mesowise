@@ -76,6 +76,7 @@ import {
   checkMuscleRecoverySpacing,
   shouldSuggestDeloadOrRecovery,
 } from '../engine/feedback';
+import { classifyExerciseBiomechanics } from '../engine/hypertrophyScience';
 import {
   assessExerciseSafety,
   generateSessionBriefing,
@@ -1756,20 +1757,37 @@ export function WorkoutScreen({
                 </div>
 
                 {/* Badges */}
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <SfrBadge score={def.sfrScore} />
-                  <SafetyBadge level={safety.level} />
-                  <span className="rounded-full border border-slate-700 bg-[#0B0E14] px-2 py-0.5 text-[11px] text-slate-300 tabular-nums">
-                    {ex.targetMinReps}–{ex.targetMaxReps} reps
-                  </span>
-                  <span className="rounded-full border border-slate-800 bg-[#0B0E14] px-2 py-0.5 text-[10px] font-medium text-slate-400">
-                    {PROGRESSION_META[ex.progressionType].label} • ±
-                    {def.equipment === 'dumbbell'
-                      ? getEffectiveExerciseIncrement(def, profile)
-                      : ex.increment}{' '}
-                    {profile.unit}
-                  </span>
-                </div>
+                {(() => {
+                  const bio = classifyExerciseBiomechanics(def);
+                  const bioTone =
+                    bio.profile === 'lengthened'
+                      ? 'border-violet-400/20 bg-violet-500/10 text-violet-200'
+                      : bio.profile === 'shortened'
+                        ? 'border-amber-400/20 bg-amber-500/10 text-amber-200'
+                        : 'border-white/[0.08] bg-white/[0.04] text-slate-300';
+                  return (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <SfrBadge score={def.sfrScore} />
+                      <SafetyBadge level={safety.level} />
+                      <span
+                        className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-[0.015em] ${bioTone}`}
+                        title={bio.scienceCue}
+                      >
+                        {bio.regionTag}
+                      </span>
+                      <span className="rounded-full border border-white/[0.08] bg-[#0B0E14] px-2 py-0.5 text-[10px] font-semibold text-slate-300 tabular-nums">
+                        {ex.targetMinReps}–{ex.targetMaxReps} reps
+                      </span>
+                      <span className="rounded-full border border-white/[0.07] bg-[#0B0E14] px-2 py-0.5 text-[10px] font-medium text-slate-400">
+                        {PROGRESSION_META[ex.progressionType].label} • ±
+                        {def.equipment === 'dumbbell'
+                          ? getEffectiveExerciseIncrement(def, profile)
+                          : ex.increment}{' '}
+                        {profile.unit}
+                      </span>
+                    </div>
+                  );
+                })()}
 
                 {/* Inline Exercise Progression Settings Drawer */}
                 {settingsForExId === ex.id && (

@@ -2,6 +2,7 @@ import { ExternalLink, Pencil, Plus, StickyNote, Trash2, Trophy, X } from 'lucid
 import { useEffect, useState } from 'react';
 import { EQUIPMENT_LABELS, JOINT_LABELS, MUSCLE_LABELS } from '../data/constants';
 import { ExercisePRStats } from '../engine/analytics';
+import { classifyExerciseBiomechanics } from '../engine/hypertrophyScience';
 import {
   ExerciseDefinition,
   JointRegion,
@@ -83,25 +84,37 @@ export function ExerciseGuideModal({
             )}
           </div>
 
-          {/* Direct & 0.5x Fractional Synergists */}
-          <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] px-3.5 py-2.5 text-xs space-y-1">
-            <div>
-              <span className="font-semibold text-slate-300">Direct Target (1.0×):</span>{' '}
-              <span className="font-bold text-emerald-300">
-                {MUSCLE_LABELS[exercise.primaryMuscle]}
-              </span>
-            </div>
-            {exercise.secondaryMuscles.length > 0 && (
-              <div>
-                <span className="font-semibold text-slate-300">
-                  Fractional Synergists (0.5×):
-                </span>{' '}
-                <span className="text-sky-300">
-                  {exercise.secondaryMuscles.map((m) => MUSCLE_LABELS[m]).join(', ')}
-                </span>
+          {/* Direct & 0.5x Fractional Synergists + Strength-Curve Profile */}
+          {(() => {
+            const bio = classifyExerciseBiomechanics(exercise);
+            return (
+              <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] px-3.5 py-2.5 text-xs space-y-1.5">
+                <div>
+                  <span className="font-semibold text-slate-300">Direct Target (1.0×):</span>{' '}
+                  <span className="font-bold text-emerald-300">
+                    {MUSCLE_LABELS[exercise.primaryMuscle]}
+                  </span>
+                </div>
+                {exercise.secondaryMuscles.length > 0 && (
+                  <div>
+                    <span className="font-semibold text-slate-300">
+                      Fractional Synergists (0.5×):
+                    </span>{' '}
+                    <span className="text-sky-300">
+                      {exercise.secondaryMuscles.map((m) => MUSCLE_LABELS[m]).join(', ')}
+                    </span>
+                  </div>
+                )}
+                <div className="border-t border-white/[0.06] pt-1.5">
+                  <span className="font-semibold text-slate-300">Resistance Profile:</span>{' '}
+                  <span className="font-semibold text-violet-200">
+                    {bio.profileLabel} • {bio.regionTag}
+                  </span>
+                  <p className="mt-0.5 text-[11px] text-slate-400">{bio.scienceCue}</p>
+                </div>
               </div>
-            )}
-          </div>
+            );
+          })()}
 
           {prs.bestE1RM > 0 && (
             <div className="flex items-center justify-between rounded-2xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs">

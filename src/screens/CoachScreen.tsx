@@ -41,6 +41,13 @@ import {
   summarizeMesoProgress,
 } from '../engine/analytics';
 import { shouldSuggestDeloadOrRecovery } from '../engine/feedback';
+import {
+  analyzeFrequencyAndDiminishingReturns,
+  analyzeRegionalCoverage,
+  analyzeRepZoneDistribution,
+  buildPeriWorkoutProtocol,
+  evaluateDailyRecoveryCompliance,
+} from '../engine/hypertrophyScience';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from '../engine/injuryAdvisor';
 import { getMaxSessionSetsPerMuscle } from '../engine/landmarks';
 import {
@@ -57,6 +64,7 @@ import {
 import {
   AthleteProfile,
   BodyweightEntry,
+  DailyRecoveryEntry,
   ExerciseDefinition,
   JointRegion,
   JointStatus,
@@ -80,6 +88,8 @@ interface CoachScreenProps {
   physiqueLog: PhysiqueEntry[];
   onLogPhysique: (entry: Omit<PhysiqueEntry, 'id'>) => void;
   onDeletePhysiqueEntry: (entryId: string) => void;
+  dailyRecoveryLog: DailyRecoveryEntry[];
+  onToggleDailyRecovery: (pillar: keyof Omit<DailyRecoveryEntry, 'date'>) => void;
   onUpdateProfile: (profile: AthleteProfile) => void;
   onTriggerJointFlareUp: (joint: JointRegion, status: JointStatus, note: string) => void;
   onApplyGlobalSwap: (oldExerciseId: string, replacement: ExerciseDefinition, reason: string) => void;
@@ -138,6 +148,27 @@ const SCIENCE_PLAYBOOK: { id: string; title: string; summary: string; detail: st
     detail:
       'Aging skeletal muscle requires larger per-meal protein boluses and longer collagen turnaround between sessions hitting the same muscle. MesoWise alerts you if a muscle was trained <48h ago and automates proactive 4–5 week deloads.',
   },
+  {
+    id: 'regional',
+    title: '8. Regional Biomechanics & Lengthened Hypertrophy (Maeo / Kassiano / Wolf)',
+    summary: 'Sub-head completeness & stretch-biased loading maximize total hypertrophy per set.',
+    detail:
+      'Seated leg curls (~40% greater growth than lying; Maeo 2021), overhead triceps extensions (~40% more long-head growth; Maeo 2023), straight-knee calf raises for gastrocnemius (Kassiano 2023), and 30° incline presses for clavicular chest ensure zero regional gaps across every muscle.',
+  },
+  {
+    id: 'frequency',
+    title: '9. Frequency & Logarithmic Diminishing Returns (Pelland et al. 2024/2025)',
+    summary: 'Spreading volume across 2–3×/week beats cramming 8–12 sets into one session.',
+    detail:
+      'Meta-regression evidence confirms diminishing marginal growth per set inside a single workout — especially past 4–6 hard sets for Masters lifters. MesoWise audits both per-session efficiency and the Schoenfeld 5–30 rep load spectrum.',
+  },
+  {
+    id: 'pillars',
+    title: '10. Sleep, Pre-Bed Protein & Tier-1 Ergogenics (Trommelen / Phillips / ISSN)',
+    summary: '7h+ sleep, 30–40g pre-bed protein, 5g creatine, Omega-3 EPA/DHA & NEAT drive recovery.',
+    detail:
+      'Training provides the growth signal; adaptation happens outside the gym. MesoWise tracks your 5 daily recovery pillars and skips low-ROI bro-science supplements in favor of creatine monohydrate, omega-3s, vitamin D3, and sleep-safe caffeine timing.',
+  },
 ];
 
 export function CoachScreen({
@@ -152,6 +183,8 @@ export function CoachScreen({
   physiqueLog,
   onLogPhysique,
   onDeletePhysiqueEntry,
+  dailyRecoveryLog,
+  onToggleDailyRecovery,
   onUpdateProfile,
   onTriggerJointFlareUp,
   onApplyGlobalSwap,
@@ -196,6 +229,7 @@ export function CoachScreen({
   const [selectedChartExId, setSelectedChartExId] = useState<string>('');
   const [volumeMode, setVolumeMode] = useState<'effective' | 'direct'>('effective');
   const [openPlaybookId, setOpenPlaybookId] = useState<string | null>(null);
+  const [showPeriProtocol, setShowPeriProtocol] = useState<boolean>(false);
   const [weighInInput, setWeighInInput] = useState<string>(
     String(profile.bodyweight ?? (profile.unit === 'lb' ? 185 : 84))
   );
@@ -346,6 +380,50 @@ export function CoachScreen({
     () => calculateStimulusQuality(currentWeekSessions),
     [currentWeekSessions]
   );
+
+  const regionalCoverage = useMemo(
+    () => analyzeRegionalCoverage(currentWeekSessions, allExercises),
+    [currentWeekSessions, allExercises]
+  );
+
+  const repZoneDist = useMemo(
+    () => analyzeRepZoneDistribution(currentWeekSessions, profile.ageTier),
+    [currentWeekSessions, profile.ageTier]
+  );
+
+  const frequencyAudit = useMemo(
+    () => analyzeFrequencyAndDiminishingReturns(currentWeekSessions, profile),
+    [currentWeekSessions, profile]
+  );
+
+  const todayIso = getLocalIsoDate();
+  const todayRecovery: DailyRecoveryEntry = useMemo(
+    () =>
+      dailyRecoveryLog.find((e) => e.date === todayIso) ?? {
+        date: todayIso,
+        sleep7h: false,
+        proteinBoluses: false,
+        creatine: false,
+        hydration: false,
+        steps7k: false,
+      },
+    [dailyRecoveryLog, todayIso]
+  );
+
+  const recoveryCompliance = useMemo(
+    () => evaluateDailyRecoveryCompliance(dailyRecoveryLog, todayIso),
+    [dailyRecoveryLog, todayIso]
+  );
+
+  const periProtocol = useMemo(() => {
+    const bw = profile.bodyweight ?? (profile.unit === 'lb' ? 185 : 84);
+    return buildPeriWorkoutProtocol(
+      bw,
+      profile.unit,
+      profile.ageTier,
+      profile.nutritionGoal ?? 'recomp'
+    );
+  }, [profile.bodyweight, profile.unit, profile.ageTier, profile.nutritionGoal]);
 
   const graduationCandidates = useMemo(
     () =>
@@ -1531,7 +1609,255 @@ export function CoachScreen({
           {periodizedMacros.adaptiveCoachNote}
         </p>
         <p className="text-[11px] text-slate-400">{nutrition.anabolicNote}</p>
+
+        {/* Collapsible Peri-Workout Timing & Tier-1 Supplements */}
+        <div className="border-t border-white/[0.06] pt-2.5">
+          <button
+            type="button"
+            onClick={() => setShowPeriProtocol((v) => !v)}
+            className="flex w-full items-center justify-between text-left text-xs font-semibold text-emerald-300"
+          >
+            <span>Peri-Workout Timing &amp; Tier-1 Supplements</span>
+            {showPeriProtocol ? (
+              <ChevronUp className="h-4 w-4 text-slate-400" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-slate-400" />
+            )}
+          </button>
+          {showPeriProtocol && (
+            <div className="mt-2.5 space-y-2 text-[11px]">
+              <div className="rounded-xl border border-white/[0.06] bg-[#0B0E14] p-2.5 space-y-1.5 text-slate-300">
+                <div>
+                  <strong className="text-white">Pre:</strong> {periProtocol.preWorkout}
+                </div>
+                <div>
+                  <strong className="text-white">Post:</strong> {periProtocol.postWorkout}
+                </div>
+                <div>
+                  <strong className="text-white">Pre-Bed:</strong> {periProtocol.preBed}
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-1.5">
+                {periProtocol.supplements.map((sup) => (
+                  <div
+                    key={sup.name}
+                    className="rounded-xl border border-white/[0.06] bg-[#0B0E14] px-2.5 py-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-white">{sup.name}</span>
+                      <span className="font-semibold text-emerald-300 tabular-nums">
+                        {sup.dose}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[10px] text-slate-400">{sup.note}</p>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[10px] italic text-slate-400">{periProtocol.skipList}</p>
+            </div>
+          )}
+        </div>
       </div>
+
+      {/* 5-Second Daily Hypertrophy Recovery Pillars Check-In */}
+      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-white">Daily Recovery Pillars</h2>
+            <p className="text-[11px] text-slate-400">
+              Non-lifting drivers of MPS, tendon healing &amp; MRV
+            </p>
+          </div>
+          <span className="shrink-0 whitespace-nowrap rounded-full border border-emerald-400/25 bg-emerald-500/12 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300 tabular-nums">
+            {recoveryCompliance.daysLogged7d > 0
+              ? `${recoveryCompliance.overallScorePct}% (7d)`
+              : 'Log Today'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          {(
+            [
+              { key: 'sleep7h', label: '7h+ Sleep', pct: recoveryCompliance.sleepPct },
+              { key: 'proteinBoluses', label: '3–4× Leucine Meals', pct: recoveryCompliance.proteinPct },
+              { key: 'creatine', label: '5g Creatine', pct: recoveryCompliance.creatinePct },
+              { key: 'hydration', label: 'Hydration Goal', pct: recoveryCompliance.hydrationPct },
+              { key: 'steps7k', label: '7k+ Steps (NEAT)', pct: recoveryCompliance.stepsPct },
+            ] as const
+          ).map((item) => {
+            const checked = todayRecovery[item.key];
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => onToggleDailyRecovery(item.key)}
+                className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-[11px] font-semibold transition ${
+                  checked
+                    ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                    : 'border-white/[0.08] bg-[#0B0E14] text-slate-300 hover:border-white/[0.16]'
+                }`}
+              >
+                <span className="truncate">{item.label}</span>
+                <span className="shrink-0 text-[10px] font-bold tabular-nums opacity-85">
+                  {checked ? '✓' : recoveryCompliance.daysLogged7d > 0 ? `${item.pct}%` : '○'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <p className="text-[11px] leading-relaxed text-slate-300">
+          {recoveryCompliance.insight}
+        </p>
+      </div>
+
+      {/* Regional Biomechanics, Rep-Zone Spectrum & Frequency Efficiency */}
+      {currentWeekSessions.length > 0 && (
+        <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3.5">
+          <div>
+            <h2 className="text-sm font-bold text-white">
+              Biomechanics, Rep Spectrum &amp; Frequency Audit
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              Maeo (2021/2023) • Kassiano (2023) • Schoenfeld (2021) • Pelland (2024/2025)
+            </p>
+          </div>
+
+          {/* Resistance Profile Mix */}
+          <div className="rounded-2xl border border-white/[0.06] bg-[#0B0E14] p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-semibold text-slate-200">
+                Resistance Profile Mix
+              </span>
+              <span className="shrink-0 whitespace-nowrap font-bold text-violet-300 tabular-nums">
+                {regionalCoverage.lengthenedPct}% stretched
+              </span>
+            </div>
+            <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="bg-violet-400"
+                style={{ width: `${regionalCoverage.lengthenedPct}%` }}
+              />
+              <div
+                className="bg-sky-400"
+                style={{
+                  width: `${
+                    regionalCoverage.lengthenedSets +
+                      regionalCoverage.midRangeSets +
+                      regionalCoverage.shortenedSets >
+                    0
+                      ? Math.round(
+                          (regionalCoverage.midRangeSets /
+                            (regionalCoverage.lengthenedSets +
+                              regionalCoverage.midRangeSets +
+                              regionalCoverage.shortenedSets)) *
+                            100
+                        )
+                      : 0
+                  }%`,
+                }}
+              />
+              <div className="flex-1 bg-amber-400/80" />
+            </div>
+            <div className="flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
+              <span className="text-violet-300">
+                Stretch: {regionalCoverage.lengthenedSets} sets
+              </span>
+              <span className="text-sky-300">
+                Mid-Range: {regionalCoverage.midRangeSets} sets
+              </span>
+              <span className="text-amber-300">
+                Peak: {regionalCoverage.shortenedSets} sets
+              </span>
+            </div>
+          </div>
+
+          {/* Regional Sub-Head Gaps */}
+          {regionalCoverage.gaps.length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold text-amber-300">
+                Regional Sub-Head Opportunities ({regionalCoverage.gaps.length})
+              </div>
+              {regionalCoverage.gaps.slice(0, 4).map((gap) => (
+                <div
+                  key={`${gap.muscle}-${gap.missingHead}`}
+                  className="rounded-xl border border-amber-400/20 bg-amber-500/8 px-3 py-2 text-[11px]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-amber-200">{gap.missingHead}</span>
+                    <span className="text-[9.5px] text-slate-400">{gap.citation}</span>
+                  </div>
+                  <p className="mt-0.5 text-slate-300">{gap.recommendation}</p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-emerald-400/20 bg-emerald-500/8 px-3 py-2 text-[11px] text-emerald-200">
+              Complete regional sub-head coverage across all trained muscles this week!
+            </div>
+          )}
+
+          {/* Rep-Zone Spectrum */}
+          <div className="rounded-2xl border border-white/[0.06] bg-[#0B0E14] p-3 space-y-2">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-slate-200">
+                Hypertrophy Rep-Zone Spectrum (5–30)
+              </span>
+              <span className="text-[10px] text-slate-400 tabular-nums">
+                {repZoneDist.totalSets} sets
+              </span>
+            </div>
+            <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="bg-amber-400"
+                style={{ width: `${repZoneDist.lowModPct}%` }}
+              />
+              <div
+                className="bg-emerald-400"
+                style={{ width: `${repZoneDist.classicPct}%` }}
+              />
+              <div
+                className="bg-sky-400"
+                style={{ width: `${repZoneDist.metabolicPct}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
+              <span className="text-amber-300">5–9r: {repZoneDist.lowModPct}%</span>
+              <span className="text-emerald-300">10–15r: {repZoneDist.classicPct}%</span>
+              <span className="text-sky-300">16–30r: {repZoneDist.metabolicPct}%</span>
+            </div>
+            <p className="text-[10.5px] text-slate-300">{repZoneDist.verdict}</p>
+          </div>
+
+          {/* Pelland Frequency & Diminishing Returns */}
+          <div className="rounded-2xl border border-white/[0.06] bg-[#0B0E14] p-3 space-y-1.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-slate-200">
+                Per-Session Marginal Efficiency (Pelland)
+              </span>
+              <span
+                className={`font-bold tabular-nums ${
+                  frequencyAudit.avgEfficiencyPct >= 90
+                    ? 'text-emerald-300'
+                    : 'text-amber-300'
+                }`}
+              >
+                {frequencyAudit.avgEfficiencyPct}%
+              </span>
+            </div>
+            {frequencyAudit.alerts.length > 0 ? (
+              frequencyAudit.alerts.slice(0, 3).map((al) => (
+                <p key={al.muscle} className="text-[10.5px] text-amber-200">
+                  • {al.advice}
+                </p>
+              ))
+            ) : (
+              <p className="text-[10.5px] text-slate-300">
+                Optimal weekly volume distribution — minimal single-session diminishing returns across all muscles.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Weekly Volume Landmarks (Direct + 0.5x Fractional Synergists) */}
       {effectiveVolumeRows.length > 0 && (
@@ -1820,7 +2146,7 @@ export function CoachScreen({
           Evidence-Based Hypertrophy Science Playbook
         </div>
         <p className="text-[11px] text-slate-400">
-          The 7 peer-reviewed exercise science &amp; rehab principles powering MesoWise&apos;s coaching engine.
+          The 10 peer-reviewed exercise science &amp; rehab principles powering MesoWise&apos;s coaching engine.
         </p>
 
         <div className="space-y-1.5">

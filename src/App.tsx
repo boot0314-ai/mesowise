@@ -28,6 +28,7 @@ import {
   AppState,
   AthleteProfile,
   BodyweightEntry,
+  DailyRecoveryEntry,
   ExerciseDefinition,
   GymProfilePreset,
   JointRegion,
@@ -611,6 +612,30 @@ export function App() {
     );
   };
 
+  const handleToggleDailyRecovery = (
+    pillar: keyof Omit<DailyRecoveryEntry, 'date'>
+  ) => {
+    const today = getLocalIsoDate();
+    setAppState((prev) => {
+      if (!prev) return prev;
+      const existing = prev.dailyRecoveryLog ?? [];
+      const cur = existing.find((e) => e.date === today) ?? {
+        date: today,
+        sleep7h: false,
+        proteinBoluses: false,
+        creatine: false,
+        hydration: false,
+        steps7k: false,
+      };
+      const updated: DailyRecoveryEntry = { ...cur, [pillar]: !cur[pillar] };
+      const filtered = existing.filter((e) => e.date !== today);
+      return {
+        ...prev,
+        dailyRecoveryLog: [...filtered, updated].slice(-60),
+      };
+    });
+  };
+
   const handleTriggerJointFlareUp = (
     joint: JointRegion,
     status: JointStatus,
@@ -1027,6 +1052,8 @@ export function App() {
             physiqueLog={appState.physiqueLog ?? []}
             onLogPhysique={handleLogPhysique}
             onDeletePhysiqueEntry={handleDeletePhysiqueEntry}
+            dailyRecoveryLog={appState.dailyRecoveryLog ?? []}
+            onToggleDailyRecovery={handleToggleDailyRecovery}
             onUpdateProfile={handleUpdateProfile}
             onTriggerJointFlareUp={handleTriggerJointFlareUp}
             onApplyGlobalSwap={handleApplyGlobalSwap}
