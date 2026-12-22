@@ -28,6 +28,15 @@ describe('Hypertrophy Science Engine (v11)', () => {
     expect(classifyExerciseBiomechanics(byId.get('leg_press_calf_raise')!).regionTag).toContain('Gastrocnemius');
     expect(classifyExerciseBiomechanics(byId.get('incline_db_press')!).regionTag).toContain('Clavicular');
     expect(classifyExerciseBiomechanics(byId.get('flat_db_fly')!).profile).toBe('lengthened');
+    // Regression checks for subtle regex overlaps fixed in v11.1 debug pass
+    expect(classifyExerciseBiomechanics(byId.get('spider_db_curl')!).profile).toBe('shortened');
+    expect(classifyExerciseBiomechanics(byId.get('pushups_elevated')!).regionTag).not.toContain('Clavicular');
+    expect(classifyExerciseBiomechanics(byId.get('band_chest_press')!).profile).toBe('shortened');
+    expect(classifyExerciseBiomechanics(byId.get('cable_pull_through')!).regionTag).toContain('Hip-Hinge');
+    expect(classifyExerciseBiomechanics(byId.get('hip_adduction_machine')!).regionTag).toContain('Adductors');
+    expect(classifyExerciseBiomechanics(byId.get('belt_squat_machine')!).profile).toBe('lengthened');
+    expect(classifyExerciseBiomechanics(byId.get('goblet_squat_db')!).profile).toBe('lengthened');
+    expect(classifyExerciseBiomechanics(byId.get('hanging_knee_raise')!).regionTag).toContain('Lower-Ab');
   });
 
   it('detects missing regional sub-heads and verifies complete coverage on balanced Upper/Lower', () => {
@@ -114,6 +123,13 @@ describe('Hypertrophy Science Engine (v11)', () => {
     expect(compliance.sleepPct).toBe(0);
     expect(compliance.creatinePct).toBe(100);
     expect(compliance.insight).toContain('Sleep consistency');
+
+    // Single partial check-in day (n=1) should not trigger chronic sleep alarm
+    const singleDay = evaluateDailyRecoveryCompliance(
+      [{ date: '2026-12-20', sleep7h: false, proteinBoluses: true, creatine: true, hydration: true, steps7k: false }],
+      '2026-12-20'
+    );
+    expect(singleDay.insight).not.toContain('chronic <7h sleep');
 
     const mastersProto = buildPeriWorkoutProtocol(185, 'lb', '50_64', 'lean_bulk');
     expect(mastersProto.preBed).toContain('30–40g');

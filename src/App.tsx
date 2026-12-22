@@ -629,9 +629,15 @@ export function App() {
       };
       const updated: DailyRecoveryEntry = { ...cur, [pillar]: !cur[pillar] };
       const filtered = existing.filter((e) => e.date !== today);
+      const anyChecked =
+        updated.sleep7h ||
+        updated.proteinBoluses ||
+        updated.creatine ||
+        updated.hydration ||
+        updated.steps7k;
       return {
         ...prev,
-        dailyRecoveryLog: [...filtered, updated].slice(-60),
+        dailyRecoveryLog: anyChecked ? [...filtered, updated].slice(-60) : filtered,
       };
     });
   };

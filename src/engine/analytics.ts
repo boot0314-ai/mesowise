@@ -559,6 +559,7 @@ export function analyzeStructuralBalance(
   let posteriorSets = 0;
 
   for (const sess of sessions) {
+    if (sess.status === 'skipped') continue;
     for (const ex of sess.exercises) {
       if (ex.muscle === 'chest' || ex.muscle === 'front_delts') {
         pushSets += ex.numSets;
@@ -765,6 +766,7 @@ export function calculateWeeklyEffectiveVolume(
   const indirect = new Map<MuscleGroup, number>();
 
   for (const sess of sessions) {
+    if (sess.status === 'skipped') continue;
     for (const ex of sess.exercises) {
       direct.set(ex.muscle, (direct.get(ex.muscle) ?? 0) + ex.numSets);
       const def = byId.get(ex.exerciseId);

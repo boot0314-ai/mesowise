@@ -445,6 +445,7 @@ export function CoachScreen({
     >();
 
     for (const sess of currentWeekSessions) {
+      if (sess.status === 'skipped') continue;
       for (const ex of sess.exercises) {
         const def = byId.get(ex.exerciseId);
         if (!def) continue;
@@ -496,6 +497,7 @@ export function CoachScreen({
     const cap = getMaxSessionSetsPerMuscle(profile);
     const alerts: { dayName: string; muscle: MuscleGroup; sets: number; cap: number }[] = [];
     for (const sess of currentWeekSessions) {
+      if (sess.status === 'skipped') continue;
       const perMuscle = new Map<MuscleGroup, number>();
       for (const ex of sess.exercises) {
         perMuscle.set(ex.muscle, (perMuscle.get(ex.muscle) ?? 0) + ex.numSets);
@@ -1267,7 +1269,11 @@ export function CoachScreen({
 
         {bodyweightLog.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
-            {bodyweightLog.slice(-4).reverse().map((entry) => (
+            {[...bodyweightLog]
+              .sort((a, b) => a.date.localeCompare(b.date))
+              .slice(-4)
+              .reverse()
+              .map((entry) => (
               <span
                 key={entry.id}
                 className="inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-[#0B0E14] px-2.5 py-1 text-[11px] text-slate-300 tabular-nums"
@@ -1692,6 +1698,8 @@ export function CoachScreen({
                 type="button"
                 onClick={() => onToggleDailyRecovery(item.key)}
                 className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-[11px] font-semibold transition ${
+                  item.key === 'steps7k' ? 'col-span-2' : ''
+                } ${
                   checked
                     ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
                     : 'border-white/[0.08] bg-[#0B0E14] text-slate-300 hover:border-white/[0.16]'
@@ -1732,32 +1740,28 @@ export function CoachScreen({
                 {regionalCoverage.lengthenedPct}% stretched
               </span>
             </div>
-            <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-800">
-              <div
-                className="bg-violet-400"
-                style={{ width: `${regionalCoverage.lengthenedPct}%` }}
-              />
-              <div
-                className="bg-sky-400"
-                style={{
-                  width: `${
-                    regionalCoverage.lengthenedSets +
-                      regionalCoverage.midRangeSets +
-                      regionalCoverage.shortenedSets >
-                    0
-                      ? Math.round(
-                          (regionalCoverage.midRangeSets /
-                            (regionalCoverage.lengthenedSets +
-                              regionalCoverage.midRangeSets +
-                              regionalCoverage.shortenedSets)) *
-                            100
-                        )
-                      : 0
-                  }%`,
-                }}
-              />
-              <div className="flex-1 bg-amber-400/80" />
-            </div>
+            {(() => {
+              const totalBio =
+                regionalCoverage.lengthenedSets +
+                regionalCoverage.midRangeSets +
+                regionalCoverage.shortenedSets;
+              const stretchW = totalBio > 0 ? Math.round((regionalCoverage.lengthenedSets / totalBio) * 100) : 0;
+              const midW = totalBio > 0 ? Math.round((regionalCoverage.midRangeSets / totalBio) * 100) : 0;
+              const peakW = totalBio > 0 && regionalCoverage.shortenedSets > 0 ? Math.max(0, 100 - stretchW - midW) : 0;
+              return (
+                <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                  {stretchW > 0 && (
+                    <div className="bg-violet-400" style={{ width: `${stretchW}%` }} />
+                  )}
+                  {midW > 0 && (
+                    <div className="bg-sky-400" style={{ width: `${midW}%` }} />
+                  )}
+                  {peakW > 0 && (
+                    <div className="bg-amber-400/80" style={{ width: `${peakW}%` }} />
+                  )}
+                </div>
+              );
+            })()}
             <div className="flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
               <span className="text-violet-300">
                 Stretch: {regionalCoverage.lengthenedSets} sets
@@ -1899,7 +1903,23 @@ export function CoachScreen({
             </div>
           </div>
 
-          <MuscleBodyMap rows={effectiveVolumeRows} mode={volumeMode} />
+          <MuscleBodyMap
+            rows={effectiveVolumeRows.map((r) => {
+              const cal = calibratedByMuscle.get(r.muscle);
+              if (!cal) return r;
+              const lm = cal.calibrated;
+              const status: typeof r.status =
+                r.effectiveSets > lm.mrv
+                  ? 'over_mrv'
+                  : r.effectiveSets >= lm.mrv - 1.5
+                    ? 'near_mrv'
+                    : r.effectiveSets < lm.mev
+                      ? 'below_mev'
+                      : 'optimal';
+              return { ...r, landmarks: lm, status };
+            })}
+            mode={volumeMode}
+          />
 
           <div className="space-y-3">
             {effectiveVolumeRows

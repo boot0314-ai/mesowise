@@ -210,6 +210,14 @@ describe('Analytics, Plate Calculator, Structural Balance & CSV Export', () => {
     );
     // Rows/pulldowns contribute 0.5x fractional indirect sets to biceps
     expect(bicepsRow.indirectSets).toBeGreaterThan(0);
+
+    // Skipped sessions must be excluded from effective volume & structural balance
+    const withSkipped = meso.sessions.map((s, idx) =>
+      idx === 0 ? { ...s, status: 'skipped' as const } : s
+    );
+    const skippedRows = calculateWeeklyEffectiveVolume(withSkipped, BUILTIN_EXERCISES, profile);
+    const skippedChest = skippedRows.find((r) => r.muscle === 'chest')!;
+    expect(skippedChest.directSets).toBeLessThan(chestRow.directSets);
   });
 
   it('scores Robinson et al. (2024) RIR proximity-to-failure stimulus quality & technique tags', () => {

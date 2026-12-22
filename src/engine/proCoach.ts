@@ -494,13 +494,20 @@ export function generateWeeklyCoachReview(
 
   const nextWeekHighlights: WeeklyCoachReview['nextWeekHighlights'] = [];
   const latestFbByMuscle = new Map<MuscleGroup, { delta: number; note: string }>();
+  const protectedMuscles = new Set<MuscleGroup>();
   for (const sess of currentSessions) {
     for (const [m, fb] of Object.entries(sess.feedback)) {
-      if (fb) {
-        latestFbByMuscle.set(m as MuscleGroup, {
-          delta: fb.setsModifier,
-          note: fb.rationale,
-        });
+      if (!fb) continue;
+      const muscle = m as MuscleGroup;
+      const isProtective = fb.jointPainMax >= 4 || fb.v4Rating <= -2 || fb.setsModifier < 0;
+      if (isProtective) {
+        protectedMuscles.add(muscle);
+        const prev = latestFbByMuscle.get(muscle);
+        if (!prev || fb.setsModifier < prev.delta) {
+          latestFbByMuscle.set(muscle, { delta: fb.setsModifier, note: fb.rationale });
+        }
+      } else if (!protectedMuscles.has(muscle)) {
+        latestFbByMuscle.set(muscle, { delta: fb.setsModifier, note: fb.rationale });
       }
     }
   }

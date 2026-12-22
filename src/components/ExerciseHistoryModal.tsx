@@ -1,5 +1,5 @@
 import { History, StickyNote, Trophy, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { EQUIPMENT_LABELS, MUSCLE_LABELS } from '../data/constants';
 import { getExerciseHistory, getExercisePRs } from '../engine/analytics';
 import { ExerciseDefinition, Mesocycle, WeightUnit } from '../types/models';
@@ -23,6 +23,10 @@ export function ExerciseHistoryModal({
   onClose,
 }: ExerciseHistoryModalProps) {
   const [noteDraft, setNoteDraft] = useState(setupNote);
+
+  useEffect(() => {
+    setNoteDraft(setupNote);
+  }, [exercise.id, setupNote]);
   const history = getExerciseHistory(exercise.id, mesocycles);
   const prs = getExercisePRs(exercise.id, mesocycles);
 

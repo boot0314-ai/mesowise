@@ -334,5 +334,30 @@ describe('Pro Coach Engine (v6)', () => {
     });
     expect(md).toContain('# MesoWise Coach & Physio Report');
     expect(md).toContain(meso.name);
+
+    // Protective pain cut earlier in the week must stay reflected in nextWeekHighlights preview
+    meso.sessions[0].feedback.chest = {
+      muscle: 'chest',
+      soreness: 2,
+      pump: 2,
+      workload: 2,
+      jointPainMax: 5,
+      v4Rating: -2,
+      setsModifier: -1,
+      rationale: 'Shoulder pain cut',
+    };
+    meso.sessions[2].feedback.chest = {
+      muscle: 'chest',
+      soreness: 0,
+      pump: 2,
+      workload: 1,
+      jointPainMax: 0,
+      v4Rating: 1,
+      setsModifier: 1,
+      rationale: 'Later session fine',
+    };
+    const review = generateWeeklyCoachReview(meso, [meso], BUILTIN_EXERCISES, profile, [], []);
+    const chestHighlight = review.nextWeekHighlights.find((h) => h.muscle === 'chest');
+    expect(chestHighlight?.delta).toBe(-1);
   });
 });

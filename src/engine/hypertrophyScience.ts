@@ -30,6 +30,24 @@ export function classifyExerciseBiomechanics(
 
   switch (ex.primaryMuscle) {
     case 'chest': {
+      // Bands peak at lockout/shortened ROM rather than deep stretch
+      if (ex.equipment === 'bands') {
+        return {
+          profile: 'shortened',
+          profileLabel: 'Peak / Shortened',
+          regionTag: 'Sternal (Band Peak)',
+          scienceCue: 'Elastic bands deliver peak tension near lockout and light tension in the stretch.',
+        };
+      }
+      // Hands-elevated push-ups mimic mid/lower sternal pressing, not clavicular incline presses
+      if (/pushup|push.?up/.test(key)) {
+        return {
+          profile: 'mid_range',
+          profileLabel: 'Mid-Range',
+          regionTag: 'Sternal (Mid)',
+          scienceCue: 'Full-ROM deficit push-ups build balanced mid-pec tension with free scapular motion.',
+        };
+      }
       if (/incline|low.?to.?high|clavicular/.test(key)) {
         return {
           profile: 'lengthened',
@@ -71,7 +89,7 @@ export function classifyExerciseBiomechanics(
           scienceCue: 'Maeo et al. (2021): hip-flexed seated curl delivers ~40% more growth than lying.',
         };
       }
-      if (/rdl|deadlift|hinge|good.?morning|back.?ext/.test(key)) {
+      if (/rdl|deadlift|hinge|good.?morning|back.?ext|pull.?through/.test(key)) {
         return {
           profile: 'lengthened',
           profileLabel: 'Stretch-Biased',
@@ -113,6 +131,15 @@ export function classifyExerciseBiomechanics(
     }
 
     case 'biceps': {
+      // Check spider/concentration FIRST because "Incline Spider Curl" contains "incline"
+      if (/spider|concentration/.test(key)) {
+        return {
+          profile: 'shortened',
+          profileLabel: 'Peak / Shortened',
+          regionTag: 'Short Head (Peak)',
+          scienceCue: 'Emphasizes peak shortened contraction; complement with behind-torso curls.',
+        };
+      }
       if (/bayesian|incline|behind|preacher/.test(key)) {
         return {
           profile: 'lengthened',
@@ -127,14 +154,6 @@ export function classifyExerciseBiomechanics(
           profileLabel: 'Mid-Range',
           regionTag: 'Brachialis & Neutral',
           scienceCue: 'Neutral grip recruits brachialis/brachioradialis while offloading elbow tendons.',
-        };
-      }
-      if (/spider|concentration/.test(key)) {
-        return {
-          profile: 'shortened',
-          profileLabel: 'Peak / Shortened',
-          regionTag: 'Short Head (Peak)',
-          scienceCue: 'Emphasizes peak shortened contraction; complement with behind-torso curls.',
         };
       }
       return {
@@ -163,6 +182,14 @@ export function classifyExerciseBiomechanics(
     }
 
     case 'quads': {
+      if (/adduction/.test(key)) {
+        return {
+          profile: 'lengthened',
+          profileLabel: 'Stretch-Biased',
+          regionTag: 'Adductors (Stretch)',
+          scienceCue: 'Controlled inner-thigh stretch builds adductor mass and supports squat/hip stability.',
+        };
+      }
       if (/extension|sissy|reverse.?nordic/.test(key)) {
         return {
           profile: 'lengthened',
@@ -171,7 +198,7 @@ export function classifyExerciseBiomechanics(
           scienceCue: 'Isolated knee extension hits rectus femoris, which squats & leg presses miss.',
         };
       }
-      if (/hack|cyclist|pendulum|bulgarian|rfess|leg_press|smith_squat|step_up|lunge/.test(key)) {
+      if (/hack|cyclist|pendulum|bulgarian|rfess|leg_press|smith_squat|belt_squat|goblet|step_up|lunge/.test(key)) {
         return {
           profile: 'lengthened',
           profileLabel: 'Stretch-Biased',
@@ -295,6 +322,14 @@ export function classifyExerciseBiomechanics(
           profileLabel: 'Stretch-Biased',
           regionTag: 'Spinal Flexion',
           scienceCue: 'Loaded dynamic spinal flexion grows rectus abdominis better than static planks.',
+        };
+      }
+      if (/hanging_knee_raise|knee_raise|leg_raise/.test(key)) {
+        return {
+          profile: 'mid_range',
+          profileLabel: 'Mid-Range',
+          regionTag: 'Lower-Ab Flexion',
+          scienceCue: 'Posterior pelvic tilt curls the lower spine dynamically rather than just swinging hips.',
         };
       }
       return {
@@ -690,9 +725,9 @@ export function evaluateDailyRecoveryCompliance(
   );
 
   let insight = `Strong ${overallScorePct}% recovery pillar adherence across ${n} day${n === 1 ? '' : 's'} — full green light for progressive volume.`;
-  if (sleepPct < 65) {
+  if (n >= 2 && sleepPct < 65) {
     insight = `Sleep consistency dipped to ${sleepPct}% — chronic <7h sleep lowers MPS and elevates injury risk; hold volume steady before pushing MRV.`;
-  } else if (proteinPct < 65) {
+  } else if (n >= 2 && proteinPct < 65) {
     insight = `Protein meal spacing hit ${proteinPct}% — prioritize evenly spaced leucine-rich meals to overcome anabolic resistance.`;
   } else if (overallScorePct < 75) {
     insight = `${overallScorePct}% recovery pillar score — tighten the weakest pillar below to unlock better week-over-week progression.`;
