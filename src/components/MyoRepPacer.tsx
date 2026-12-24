@@ -1,6 +1,6 @@
 import { Check, CheckCircle2, Play, RotateCcw, Timer, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { playTempoTick } from '../utils/device';
+import { playTempoTick, triggerSubtleHaptic, unlockAudioContext } from '../utils/device';
 
 interface MyoRepPacerProps {
   initialActivationReps: number;
@@ -35,6 +35,7 @@ export function MyoRepPacer({
   const totalClusterReps = activationReps + miniSets.reduce((sum, r) => sum + r, 0);
 
   const startBreathTimer = () => {
+    unlockAudioContext();
     const now = Date.now();
     lastSpokenSecRef.current = null;
     setRemainingSec(BREATH_REST_SEC);
@@ -46,12 +47,13 @@ export function MyoRepPacer({
     const tick = () => {
       const rem = Math.max(0, Math.ceil((endTimeMs - Date.now()) / 1000));
       setRemainingSec(rem);
-      if (soundEnabled && rem !== lastSpokenSecRef.current) {
+      if (rem !== lastSpokenSecRef.current) {
         if (rem > 0 && rem <= 3) {
-          playTempoTick(false);
+          if (soundEnabled) playTempoTick(false);
           lastSpokenSecRef.current = rem;
         } else if (rem === 0) {
-          playTempoTick(true);
+          triggerSubtleHaptic([80, 50, 80]);
+          if (soundEnabled) playTempoTick(true);
           lastSpokenSecRef.current = 0;
         }
       }

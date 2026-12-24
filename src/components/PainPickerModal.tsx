@@ -42,7 +42,12 @@ export function PainPickerModal({
           };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center"
+    >
       <div className="w-full max-w-[440px] rounded-t-3xl border border-[#1E2635] bg-[#141923] p-5 shadow-2xl sm:rounded-3xl">
         <div className="flex items-center justify-between">
           <h3 className="text-base font-bold text-white">Joint Pain Check (0–10)</h3>

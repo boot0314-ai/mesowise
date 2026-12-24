@@ -329,12 +329,13 @@ export function calculateNextExercisePrescription(
         prevExercise.targetMaxReps < 22
       ) {
         const jumpPct = Math.round((effectiveIncrement / baseWeight) * 100);
+        const unitLabel = profile.unit ?? 'lb';
         const targetNextDb = roundToIncrement(baseWeight + effectiveIncrement, effectiveIncrement);
         nextMax = Math.min(24, prevExercise.targetMaxReps + 3);
         nextSuggested = Math.min(nextMax, topReps + 1);
         weightIncreased = false;
         nextEccentricOverride = '3s eccentric + 1s stretch pause (DB rack bridge)';
-        note = `DB Rack Bridge: +${effectiveIncrement} ${profile.unit} jump from ${baseWeight} is +${jumpPct}% (>10%). Extending ceiling to ${nextMax} reps + 1s stretch pause to safely bridge to ${targetNextDb} ${profile.unit}/DB.`;
+        note = `DB Rack Bridge: +${effectiveIncrement} ${unitLabel} jump from ${baseWeight} is +${jumpPct}% (>10%). Extending ceiling to ${nextMax} reps + 1s stretch pause to safely bridge to ${targetNextDb} ${unitLabel}/DB.`;
       } else {
         nextWeight = roundToIncrement(baseWeight + effectiveIncrement, effectiveIncrement);
         nextSuggested = nextMin;

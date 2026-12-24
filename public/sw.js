@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mesowise-cache-v11.1';
+const CACHE_NAME = 'mesowise-cache-v12';
 const APP_SHELL = [
   './',
   './index.html',

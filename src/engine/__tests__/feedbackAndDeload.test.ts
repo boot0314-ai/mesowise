@@ -547,5 +547,63 @@ describe('Feedback Engine, Deload Automation & Meso Lifecycle', () => {
     mesoAdapt.sessions[0] = adaptedHome;
     const nextBlock = generateNextMesocycle(mesoAdapt, tpl, BUILTIN_EXERCISES, profile);
     expect(nextBlock.sessions[0].exercises[0].exerciseId).toBe(originalFirstId);
+
+    // 6. v12 Historical weight seeding in adaptSessionForEquipment & generateNextMesocycle rotations
+    const priorHistoryMeso = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    // Find what exercise adaptSessionForEquipment swaps session[0].exercises[0] into for Home DB
+    const swappedHomeId = adaptedHome.exercises[0].exerciseId;
+    priorHistoryMeso.sessions[0].exercises[0] = {
+      ...priorHistoryMeso.sessions[0].exercises[0],
+      exerciseId: swappedHomeId,
+      sets: priorHistoryMeso.sessions[0].exercises[0].sets.map((s) => ({
+        ...s,
+        weight: 60,
+        reps: 12,
+        completed: true,
+      })),
+    };
+    const mesoForHomeSeed = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    const homeSeeded = adaptSessionForEquipment(
+      mesoForHomeSeed.sessions[0],
+      ['dumbbell', 'bodyweight'],
+      BUILTIN_EXERCISES,
+      profile,
+      'Home DB',
+      [],
+      [priorHistoryMeso]
+    );
+    expect(homeSeeded.swappedCount).toBeGreaterThan(0);
+    expect(homeSeeded.session.exercises[0].sets[0].targetWeight).toBe(60);
+
+    // Rotated exercise in generateNextMesocycle pulls 87.5% seed weight from full prior mesocycle history
+    const rotatedPreview = generateNextMesocycle(
+      mesoForHomeSeed,
+      tpl,
+      BUILTIN_EXERCISES,
+      profile,
+      [mesoForHomeSeed.sessions[0].exercises[0].exerciseId],
+      []
+    );
+    const rotatedTargetId = rotatedPreview.sessions[0].exercises[0].exerciseId;
+    priorHistoryMeso.sessions[0].exercises[0] = {
+      ...priorHistoryMeso.sessions[0].exercises[0],
+      exerciseId: rotatedTargetId,
+      sets: priorHistoryMeso.sessions[0].exercises[0].sets.map((s) => ({
+        ...s,
+        weight: 80,
+        reps: 10,
+        completed: true,
+      })),
+    };
+    const rotatedSeeded = generateNextMesocycle(
+      mesoForHomeSeed,
+      tpl,
+      BUILTIN_EXERCISES,
+      profile,
+      [mesoForHomeSeed.sessions[0].exercises[0].exerciseId],
+      [],
+      [priorHistoryMeso, mesoForHomeSeed]
+    );
+    expect(rotatedSeeded.sessions[0].exercises[0].sets.find((s) => !s.isWarmup)!.targetWeight).toBe(70);
   });
 });

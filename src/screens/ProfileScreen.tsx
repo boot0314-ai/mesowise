@@ -21,7 +21,7 @@ import {
   JOINT_LABELS,
   JOINT_STATUS_LABELS,
 } from '../data/constants';
-import { exportWorkoutsToCsv } from '../engine/analytics';
+import { exportWorkoutsToCsv, getLocalIsoDate } from '../engine/analytics';
 import { exportStateJson, importStateJson } from '../storage/db';
 import {
   AgeTier,
@@ -185,7 +185,7 @@ export function ProfileScreen({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `mesowise-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `mesowise-backup-${getLocalIsoDate()}.json`;
     a.click();
     URL.revokeObjectURL(url);
     onMarkBackupExported();
@@ -198,7 +198,7 @@ export function ProfileScreen({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `mesowise-workouts-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `mesowise-workouts-${getLocalIsoDate()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     setStatusMsg('Workout log CSV downloaded.');

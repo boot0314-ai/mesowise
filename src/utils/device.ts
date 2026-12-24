@@ -11,6 +11,54 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 let activeSentinel: WakeLockSentinelLike | null = null;
+let sharedAudioCtx: AudioContext | null = null;
+
+function getSharedAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+    sharedAudioCtx = new AudioCtx();
+  }
+  return sharedAudioCtx;
+}
+
+/**
+ * Unlocks / resumes the shared Web AudioContext inside a synchronous user tap gesture
+ * so Android Chrome's autoplay policy never silences subsequent timer chimes or tempo ticks.
+ */
+export function unlockAudioContext(): void {
+  try {
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+    // Silent 1-sample buffer primes iOS/Android hardware audio playback cleanly
+    const buf = ctx.createBuffer(1, 1, 22050);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    src.start(0);
+  } catch {
+    // Ignore audio context restrictions
+  }
+}
+
+/**
+ * Triggers a very light haptic tick for tempo phase transitions or breath timer endpoints.
+ */
+export function triggerSubtleHaptic(pattern: number | number[] = 12): void {
+  try {
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      navigator.vibrate(pattern);
+    }
+  } catch {
+    // Ignore vibration denial
+  }
+}
 
 /**
  * Requests Screen Wake Lock so the Pixel 8 Pro display stays awake during rest periods.
@@ -90,12 +138,11 @@ export function triggerRestCompleteFeedback(
   if (!soundEnabled) return;
 
   try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-
-    const ctx = new AudioCtx();
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
     const now = ctx.currentTime;
 
     const playTone = (freq: number, startOffset: number, duration: number) => {
@@ -114,9 +161,6 @@ export function triggerRestCompleteFeedback(
 
     playTone(587.33, 0, 0.22); // D5
     playTone(880, 0.18, 0.35); // A5
-    setTimeout(() => {
-      void ctx.close();
-    }, 800);
   } catch {
     // Audio playback may be blocked if no prior gesture
   }
@@ -135,11 +179,11 @@ export function triggerRestWarningFeedback(soundEnabled = true): void {
   }
   if (!soundEnabled) return;
   try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
     const now = ctx.currentTime;
     [0, 0.14].forEach((offset) => {
       const osc = ctx.createOscillator();
@@ -154,9 +198,6 @@ export function triggerRestWarningFeedback(soundEnabled = true): void {
       osc.start(now + offset);
       osc.stop(now + offset + 0.11);
     });
-    setTimeout(() => {
-      void ctx.close();
-    }, 450);
   } catch {
     // Ignore audio denial
   }
@@ -180,11 +221,11 @@ export function triggerSetCompleteHaptic(): void {
  */
 export function playTempoTick(highPitch = false): void {
   try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -197,9 +238,6 @@ export function playTempoTick(highPitch = false): void {
     gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.1);
-    setTimeout(() => {
-      void ctx.close();
-    }, 200);
   } catch {
     // Ignore audio denial
   }

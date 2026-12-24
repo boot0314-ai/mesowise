@@ -17,6 +17,10 @@ import {
   MUSCLE_LABELS,
 } from '../data/constants';
 import { getExercisePRs } from '../engine/analytics';
+import {
+  classifyExerciseBiomechanics,
+  ResistanceProfile,
+} from '../engine/hypertrophyScience';
 import { assessExerciseSafety } from '../engine/injuryAdvisor';
 import {
   AthleteProfile,
@@ -61,6 +65,7 @@ export function LibraryScreen({
   const [query, setQuery] = useState('');
   const [muscleFilter, setMuscleFilter] = useState<MuscleGroup | 'all'>('all');
   const [equipFilter, setEquipFilter] = useState<EquipmentType | 'all'>('all');
+  const [profileFilter, setProfileFilter] = useState<ResistanceProfile | 'all'>('all');
   const [safeOnly, setSafeOnly] = useState(false);
   const [showCustomModal, setShowCustomModal] = useState(false);
   const [editingCustomId, setEditingCustomId] = useState<string | null>(null);
@@ -74,7 +79,9 @@ export function LibraryScreen({
   const [customAxial, setCustomAxial] = useState<AxialLoadLevel>('none');
   const [customMinReps, setCustomMinReps] = useState(10);
   const [customMaxReps, setCustomMaxReps] = useState(15);
-  const [customIncrementLb, setCustomIncrementLb] = useState(5);
+  const [customIncrement, setCustomIncrement] = useState(
+    profile.unit === 'kg' ? 2.5 : 5
+  );
   const [customUnilateral, setCustomUnilateral] = useState(false);
   const [customCue, setCustomCue] = useState('3s controlled eccentric, smooth contraction');
   const [customFormNotes, setCustomFormNotes] = useState('');
@@ -91,7 +98,7 @@ export function LibraryScreen({
     setCustomAxial('none');
     setCustomMinReps(10);
     setCustomMaxReps(15);
-    setCustomIncrementLb(5);
+    setCustomIncrement(profile.unit === 'kg' ? 2.5 : 5);
     setCustomUnilateral(false);
     setCustomCue('3s controlled eccentric, smooth contraction');
     setCustomFormNotes('');
@@ -108,7 +115,9 @@ export function LibraryScreen({
     setCustomAxial(ex.axialLoad);
     setCustomMinReps(ex.defaultRepRange.min);
     setCustomMaxReps(ex.defaultRepRange.max);
-    setCustomIncrementLb(ex.defaultIncrementLb);
+    setCustomIncrement(
+      profile.unit === 'kg' ? ex.defaultIncrementKg : ex.defaultIncrementLb
+    );
     setCustomUnilateral(ex.unilateral);
     setCustomCue(ex.eccentricCue);
     setCustomFormNotes(ex.formNotes);
@@ -141,18 +150,32 @@ export function LibraryScreen({
       .map((ex) => ({
         ex,
         safety: assessExerciseSafety(ex, profile, painHistory),
+        bio: classifyExerciseBiomechanics(ex),
       }))
-      .filter(({ ex, safety }) => {
-        if (q && !ex.name.toLowerCase().includes(q)) return false;
+      .filter(({ ex, safety, bio }) => {
+        if (q) {
+          const haystack = [
+            ex.name,
+            MUSCLE_LABELS[ex.primaryMuscle],
+            EQUIPMENT_LABELS[ex.equipment],
+            bio.profileLabel,
+            bio.regionTag,
+            ...ex.secondaryMuscles.map((m) => MUSCLE_LABELS[m]),
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (!haystack.includes(q)) return false;
+        }
         if (muscleFilter !== 'all' && ex.primaryMuscle !== muscleFilter) return false;
         if (equipFilter !== 'all' && ex.equipment !== equipFilter) return false;
+        if (profileFilter !== 'all' && bio.profile !== profileFilter) return false;
         if (safeOnly && (safety.level === 'avoid' || safety.level === 'caution')) {
           return false;
         }
         return true;
       })
       .sort((a, b) => b.ex.sfrScore - a.ex.sfrScore);
-  }, [allExercises, profile, painHistory, query, muscleFilter, equipFilter, safeOnly]);
+  }, [allExercises, profile, painHistory, query, muscleFilter, equipFilter, profileFilter, safeOnly]);
 
   const handleSaveCustom = () => {
     if (!customName.trim()) return;
@@ -172,9 +195,19 @@ export function LibraryScreen({
     const safeMax = Number.isFinite(customMaxReps)
       ? Math.max(safeMin + 1, Math.min(35, Math.round(customMaxReps)))
       : Math.max(safeMin + 2, 15);
-    const safeIncLb = Number.isFinite(customIncrementLb)
-      ? Math.max(1, customIncrementLb)
-      : 5;
+    const safeInc = Number.isFinite(customIncrement)
+      ? Math.max(0.5, customIncrement)
+      : profile.unit === 'kg'
+        ? 2.5
+        : 5;
+    const defaultIncrementLb =
+      profile.unit === 'kg'
+        ? Number(Math.max(1, safeInc * 2).toFixed(2))
+        : safeInc;
+    const defaultIncrementKg =
+      profile.unit === 'kg'
+        ? safeInc
+        : Number(Math.max(0.5, safeInc / 2).toFixed(2));
 
     const def: ExerciseDefinition = {
       id: editingCustomId ?? `custom_${Date.now()}`,
@@ -187,8 +220,8 @@ export function LibraryScreen({
         min: safeMin,
         max: safeMax,
       },
-      defaultIncrementLb: safeIncLb,
-      defaultIncrementKg: Number(Math.max(0.5, safeIncLb / 2).toFixed(2)),
+      defaultIncrementLb,
+      defaultIncrementKg,
       sfrScore: sfrBase,
       axialLoad: customAxial,
       jointStress: customJointStress,
@@ -235,7 +268,7 @@ export function LibraryScreen({
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
           <input
             type="text"
-            placeholder="Search machines, cables, exercises..."
+            placeholder="Search exercise, muscle, stretch, long head..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="h-11 w-full rounded-xl border border-slate-700 bg-[#0B0E14] pl-9 pr-3 text-sm text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
@@ -271,6 +304,18 @@ export function LibraryScreen({
             ))}
           </select>
 
+          <select
+            value={profileFilter}
+            onChange={(e) => setProfileFilter(e.target.value as ResistanceProfile | 'all')}
+            aria-label="Filter by resistance profile"
+            className="h-9 rounded-xl border border-slate-700 bg-[#0B0E14] px-2.5 text-xs font-medium text-slate-200"
+          >
+            <option value="all">All Profiles</option>
+            <option value="lengthened">Stretch-Biased</option>
+            <option value="mid_range">Mid-Range</option>
+            <option value="shortened">Peak / Shortened</option>
+          </select>
+
           <button
             type="button"
             onClick={() => setSafeOnly((s) => !s)}
@@ -287,10 +332,16 @@ export function LibraryScreen({
       </div>
 
       <div className="space-y-2.5">
-        {filtered.map(({ ex, safety }) => {
+        {filtered.map(({ ex, safety, bio }) => {
           const jointTags = (Object.keys(ex.jointStress) as JointRegion[]).filter(
             (j) => (ex.jointStress[j] ?? 0) >= 2
           );
+          const bioTone =
+            bio.profile === 'lengthened'
+              ? 'border-violet-400/25 bg-violet-500/12 text-violet-200'
+              : bio.profile === 'shortened'
+                ? 'border-amber-400/25 bg-amber-500/12 text-amber-200'
+                : 'border-slate-700 bg-[#0B0E14] text-slate-300';
           return (
             <button
               key={ex.id}
@@ -314,6 +365,11 @@ export function LibraryScreen({
 
               <div className="mt-2 flex flex-wrap gap-1.5">
                 <SafetyBadge level={safety.level} />
+                <span
+                  className={`rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${bioTone}`}
+                >
+                  {bio.regionTag}
+                </span>
                 <span className="rounded-full border border-slate-700 bg-[#0B0E14] px-2 py-0.5 text-[11px] text-slate-300">
                   Axial: {ex.axialLoad}
                 </span>
@@ -353,7 +409,12 @@ export function LibraryScreen({
 
       {/* Create / Edit Custom Exercise Modal */}
       {showCustomModal && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowCustomModal(false);
+          }}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center"
+        >
           <div className="flex max-h-[90vh] w-full max-w-[460px] flex-col rounded-t-3xl border border-[#1E2635] bg-[#141923] shadow-2xl sm:rounded-3xl">
             <div className="flex items-center justify-between border-b border-[#1E2635] px-5 py-4">
               <h3 className="text-base font-bold text-white">
@@ -462,12 +523,14 @@ export function LibraryScreen({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs text-slate-400">Inc (lb)</label>
+                  <label className="mb-1 block text-xs text-slate-400">
+                    Inc ({profile.unit})
+                  </label>
                   <input
                     type="number"
                     step="0.5"
-                    value={customIncrementLb}
-                    onChange={(e) => setCustomIncrementLb(Number(e.target.value))}
+                    value={customIncrement}
+                    onChange={(e) => setCustomIncrement(Number(e.target.value))}
                     className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] px-2 text-center text-sm text-white"
                   />
                 </div>

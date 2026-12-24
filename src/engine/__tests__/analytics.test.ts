@@ -18,6 +18,7 @@ import {
   calculatePlatesPerSide,
   calculateStimulusQuality,
   calculateWeeklyEffectiveVolume,
+  computeEquivalentRepRange,
   evaluateReadiness,
   exportWorkoutsToCsv,
   formatElapsedMinutes,
@@ -654,5 +655,25 @@ describe('Analytics, Plate Calculator, Structural Balance & CSV Export', () => {
     };
     const sharedTpl = parseTemplateFromShareCode(exportMesoToShareCode(meso));
     expect(sharedTpl.days[0].slots[0].exerciseId).toBe(origId);
+  });
+
+  it('computes Epley-matched equivalent rep targets when grabbing lighter or heavier weights (>=8% diff)', () => {
+    // Small change (<8%) stays quiet (no UI noise)
+    expect(computeEquivalentRepRange(100, 105, 10, 12)).toBeNull();
+    expect(computeEquivalentRepRange(0, 50, 10, 12)).toBeNull();
+
+    // Lighter load (40 -> 35 lb, -12.5%) raises equivalent rep target
+    const lighter = computeEquivalentRepRange(40, 35, 10, 12);
+    expect(lighter).not.toBeNull();
+    expect(lighter!.direction).toBe('lighter');
+    expect(lighter!.minReps).toBeGreaterThan(12);
+    expect(lighter!.summary).toContain('Lighter load');
+
+    // Heavier load (40 -> 45 lb, +12.5%) lowers equivalent rep target
+    const heavier = computeEquivalentRepRange(40, 45, 10, 12);
+    expect(heavier).not.toBeNull();
+    expect(heavier!.direction).toBe('heavier');
+    expect(heavier!.minReps).toBeLessThan(10);
+    expect(heavier!.summary).toContain('Heavier load');
   });
 });

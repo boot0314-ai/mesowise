@@ -55,7 +55,12 @@ export function WorkoutSummaryModal({
     }
   };
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center"
+    >
       <div className="max-h-[90vh] w-full max-w-[460px] overflow-y-auto rounded-t-3xl border border-emerald-500/35 bg-[#141923] p-5 shadow-2xl sm:rounded-3xl">
         <div className="flex items-start justify-between">
           <div>

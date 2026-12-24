@@ -7,11 +7,12 @@ import {
   DEFAULT_PLATES_LB,
 } from '../data/constants';
 import { calculatePlatesPerSide } from '../engine/analytics';
-import { WeightUnit } from '../types/models';
+import { EquipmentType, WeightUnit } from '../types/models';
 
 interface PlateCalculatorModalProps {
   unit: WeightUnit;
   initialWeight?: number;
+  equipment?: EquipmentType;
   availablePlates?: number[];
   onChangeAvailablePlates?: (plates: number[]) => void;
   onApplyWeight?: (weight: number) => void;
@@ -36,12 +37,22 @@ function plateVisualStyle(plate: number, unit: WeightUnit): { h: string; color: 
 export function PlateCalculatorModal({
   unit,
   initialWeight,
+  equipment,
   availablePlates,
   onChangeAvailablePlates,
   onApplyWeight,
   onClose,
 }: PlateCalculatorModalProps) {
-  const defaultBar = unit === 'lb' ? 45 : 20;
+  const defaultBar =
+    equipment === 'machine'
+      ? 0
+      : equipment === 'smith'
+        ? unit === 'lb'
+          ? 25
+          : 15
+        : unit === 'lb'
+          ? 45
+          : 20;
   const allPossiblePlates = unit === 'lb' ? ALL_PLATES_LB : ALL_PLATES_KG;
   const defaultPlates = unit === 'lb' ? DEFAULT_PLATES_LB : DEFAULT_PLATES_KG;
   const [localPlates, setLocalPlates] = useState<number[]>(
@@ -82,7 +93,12 @@ export function PlateCalculatorModal({
         ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center"
+    >
       <div className="w-full max-w-[440px] rounded-t-3xl border border-[#1E2635] bg-[#141923] p-5 shadow-2xl sm:rounded-3xl">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">

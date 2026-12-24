@@ -96,7 +96,12 @@ export function FeedbackDrawer({
         : 'bg-amber-500/20 text-amber-300 border-amber-500/35';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center"
+    >
       <div className="max-h-[90vh] w-full max-w-[460px] overflow-y-auto rounded-t-3xl border border-[#1E2635] bg-[#141923] p-5 shadow-2xl sm:rounded-3xl">
         <div className="flex items-start justify-between">
           <div>

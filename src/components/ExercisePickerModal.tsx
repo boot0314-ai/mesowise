@@ -6,6 +6,10 @@ import {
   EQUIPMENT_LABELS,
   MUSCLE_LABELS,
 } from '../data/constants';
+import {
+  classifyExerciseBiomechanics,
+  ResistanceProfile,
+} from '../engine/hypertrophyScience';
 import { assessExerciseSafety } from '../engine/injuryAdvisor';
 import {
   AthleteProfile,
@@ -38,6 +42,7 @@ export function ExercisePickerModal({
   const [query, setQuery] = useState('');
   const [muscle, setMuscle] = useState<MuscleGroup | 'all'>('all');
   const [equip, setEquip] = useState<EquipmentType | 'all'>('all');
+  const [bioProfile, setBioProfile] = useState<ResistanceProfile | 'all'>('all');
   const [safeOnly, setSafeOnly] = useState(true);
 
   const results = useMemo(() => {
@@ -46,19 +51,37 @@ export function ExercisePickerModal({
       .map((ex) => ({
         ex,
         safety: assessExerciseSafety(ex, profile, painHistory),
+        bio: classifyExerciseBiomechanics(ex),
       }))
-      .filter(({ ex, safety }) => {
-        if (q && !ex.name.toLowerCase().includes(q)) return false;
+      .filter(({ ex, safety, bio }) => {
+        if (q) {
+          const hay = [
+            ex.name,
+            MUSCLE_LABELS[ex.primaryMuscle],
+            EQUIPMENT_LABELS[ex.equipment],
+            bio.regionTag,
+            bio.profileLabel,
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
         if (muscle !== 'all' && ex.primaryMuscle !== muscle) return false;
         if (equip !== 'all' && ex.equipment !== equip) return false;
+        if (bioProfile !== 'all' && bio.profile !== bioProfile) return false;
         if (safeOnly && (safety.level === 'avoid' || safety.level === 'caution')) return false;
         return true;
       })
       .sort((a, b) => b.ex.sfrScore - a.ex.sfrScore);
-  }, [allExercises, profile, painHistory, query, muscle, equip, safeOnly]);
+  }, [allExercises, profile, painHistory, query, muscle, equip, bioProfile, safeOnly]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center"
+    >
       <div className="flex max-h-[88vh] w-full max-w-[460px] flex-col rounded-t-3xl border border-[#1E2635] bg-[#141923] shadow-2xl sm:rounded-3xl">
         <div className="flex items-center justify-between border-b border-[#1E2635] px-5 py-4">
           <div>
@@ -82,7 +105,7 @@ export function ExercisePickerModal({
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
             <input
               type="text"
-              placeholder="Search exercise name..."
+              placeholder="Search exercise, muscle, stretch, long head..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] pl-9 pr-3 text-sm text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
@@ -113,6 +136,17 @@ export function ExercisePickerModal({
                 </option>
               ))}
             </select>
+            <select
+              value={bioProfile}
+              onChange={(e) => setBioProfile(e.target.value as ResistanceProfile | 'all')}
+              aria-label="Filter by resistance profile"
+              className="h-9 rounded-xl border border-slate-700 bg-[#0B0E14] px-2 text-xs text-slate-200"
+            >
+              <option value="all">All Profiles</option>
+              <option value="lengthened">Stretch-Biased</option>
+              <option value="mid_range">Mid-Range</option>
+              <option value="shortened">Peak</option>
+            </select>
             <button
               type="button"
               onClick={() => setSafeOnly((s) => !s)}
@@ -129,7 +163,7 @@ export function ExercisePickerModal({
         </div>
 
         <div className="flex-1 space-y-2 overflow-y-auto p-4">
-          {results.map(({ ex, safety }) => (
+          {results.map(({ ex, safety, bio }) => (
             <button
               key={ex.id}
               type="button"
@@ -150,6 +184,17 @@ export function ExercisePickerModal({
               <div className="mt-2 flex flex-wrap gap-1.5">
                 <SfrBadge score={ex.sfrScore} />
                 <SafetyBadge level={safety.level} />
+                <span
+                  className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                    bio.profile === 'lengthened'
+                      ? 'border-violet-400/25 bg-violet-500/12 text-violet-200'
+                      : bio.profile === 'shortened'
+                        ? 'border-amber-400/25 bg-amber-500/12 text-amber-200'
+                        : 'border-slate-700 bg-[#141923] text-slate-300'
+                  }`}
+                >
+                  {bio.regionTag}
+                </span>
               </div>
             </button>
           ))}

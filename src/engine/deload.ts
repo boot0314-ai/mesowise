@@ -10,7 +10,7 @@ import {
   SetLog,
   WorkoutSession,
 } from '../types/models';
-import { areExercisesAntagonistSafe } from './analytics';
+import { areExercisesAntagonistSafe, getSeedWeightFromHistory } from './analytics';
 import { getAgeAdjustedRepRange, getWeekTargetRir } from './rirAndMeso';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from './injuryAdvisor';
 import {
@@ -347,7 +347,8 @@ export function adaptSessionForEquipment(
   allExercises: ExerciseDefinition[],
   profile: AthleteProfile,
   presetLabel: string,
-  painHistory: PainEvent[] = []
+  painHistory: PainEvent[] = [],
+  allMesocycles: Mesocycle[] = []
 ): { session: WorkoutSession; swappedCount: number } {
   const byId = new Map(allExercises.map((e) => [e.id, e]));
   const equipSet = new Set(availableEquipment);
@@ -381,6 +382,11 @@ export function adaptSessionForEquipment(
       safety.level
     );
     const newInc = getEffectiveExerciseIncrement(chosen, profile);
+    const seed =
+      allMesocycles.length > 0
+        ? getSeedWeightFromHistory(chosen.id, allMesocycles, newInc, 1.0)
+        : null;
+    const seedWt = seed?.weight ?? 0;
 
     return {
       ...ex,
@@ -389,17 +395,19 @@ export function adaptSessionForEquipment(
       targetMinReps: adjRange.min,
       targetMaxReps: adjRange.max,
       increment: newInc,
-      lastWeight: null,
+      lastWeight: seedWt > 0 ? seedWt : null,
       swappedFromId: def.id,
       swapReason: `Gym Mode (${presetLabel}): adapted from ${def.name} for today only.`,
-      coachNote: `Gym Mode (${presetLabel}): swapped from ${def.name} to ${chosen.name} for today's workout.`,
+      coachNote: seed
+        ? `Gym Mode (${presetLabel}): swapped to ${chosen.name} (auto-seeded from prior ${seed.sourceLabel}).`
+        : `Gym Mode (${presetLabel}): swapped from ${def.name} to ${chosen.name} for today's workout.`,
       sets: ex.sets.map((s) =>
         s.completed
           ? s
           : {
               ...s,
-              targetWeight: 0,
-              weight: null,
+              targetWeight: seedWt,
+              weight: seedWt > 0 ? seedWt : null,
               targetRepsMin: adjRange.min,
               targetRepsMax: adjRange.max,
               leftReps: undefined,
@@ -436,7 +444,8 @@ export function applyJointFlareUpToWeek(
   joint: JointRegion,
   allExercises: ExerciseDefinition[],
   updatedProfile: AthleteProfile,
-  painHistory: PainEvent[]
+  painHistory: PainEvent[],
+  allMesocycles: Mesocycle[] = []
 ): { meso: Mesocycle; swappedCount: number; rampedCount: number } {
   const byId = new Map(allExercises.map((e) => [e.id, e]));
   let swappedCount = 0;
@@ -480,6 +489,11 @@ export function applyJointFlareUpToWeek(
             swaps[0].safety.level
           );
           const inc = getEffectiveExerciseIncrement(rep, updatedProfile);
+          const seed =
+            allMesocycles.length > 0
+              ? getSeedWeightFromHistory(rep.id, allMesocycles, inc, 0.75)
+              : null;
+          const seedWt = seed?.weight ?? 0;
           return {
             ...ex,
             exerciseId: rep.id,
@@ -487,18 +501,20 @@ export function applyJointFlareUpToWeek(
             targetMinReps: adjRange.min,
             targetMaxReps: adjRange.max,
             increment: inc,
-            lastWeight: null,
+            lastWeight: seedWt > 0 ? seedWt : null,
             swappedFromId: def.id,
             swapReason: `Flare-Up Guard (${joint.replace('_', ' ')}): swapped from ${def.name}.`,
             eccentricOverride: '3s controlled eccentric (flare-up protection)',
-            coachNote: `Flare-Up Guard: auto-swapped to ${rep.name} to offload ${joint.replace('_', ' ')}.`,
+            coachNote: seed
+              ? `Flare-Up Guard: auto-swapped to ${rep.name} at 75% of prior load (${seedWt} ${updatedProfile.unit}) to offload ${joint.replace('_', ' ')}.`
+              : `Flare-Up Guard: auto-swapped to ${rep.name} to offload ${joint.replace('_', ' ')}.`,
             sets: ex.sets.map((s) =>
               s.completed
                 ? s
                 : {
                     ...s,
-                    targetWeight: 0,
-                    weight: null,
+                    targetWeight: seedWt,
+                    weight: seedWt > 0 ? seedWt : null,
                     targetRepsMin: adjRange.min,
                     targetRepsMax: adjRange.max,
                     targetRir: Math.min(4, s.targetRir + 1),
@@ -563,7 +579,8 @@ export function generateNextMesocycle(
   allExercises: ExerciseDefinition[],
   profile: AthleteProfile,
   rotateExerciseIds: string[] = [],
-  painHistory: PainEvent[] = []
+  painHistory: PainEvent[] = [],
+  allMesocycles: Mesocycle[] = []
 ): Mesocycle {
   const byId = new Map(allExercises.map((e) => [e.id, e]));
   const rotateSet = new Set(rotateExerciseIds);
@@ -651,8 +668,19 @@ export function generateNextMesocycle(
           : prevEx.increment;
 
         const peak = peakWeights.get(def?.id ?? prevEx.exerciseId) ?? 0;
+        const histSeed =
+          peak === 0 && allMesocycles.length > 0
+            ? getSeedWeightFromHistory(
+                def?.id ?? prevEx.exerciseId,
+                allMesocycles,
+                increment,
+                0.875
+              )
+            : null;
         const seededWeight =
-          peak > 0 ? roundToIncrement(peak * 0.875, increment) : 0;
+          peak > 0
+            ? roundToIncrement(peak * 0.875, increment)
+            : (histSeed?.weight ?? 0);
 
         const numSets = Math.max(2, prevEx.startNumSets);
         const warmups =

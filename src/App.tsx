@@ -47,6 +47,7 @@ import {
   requestWakeLock,
   triggerRestCompleteFeedback,
   triggerRestWarningFeedback,
+  unlockAudioContext,
   useAutoWakeLock,
   useOnlineStatus,
   useSwUpdateAvailable,
@@ -102,6 +103,7 @@ export function App() {
 
   // Wall-clock timestamp-accurate rest timer (immune to Android Chrome background throttling)
   const [restEndTimeMs, setRestEndTimeMs] = useState<number | null>(null);
+  const [restCompletedAtMs, setRestCompletedAtMs] = useState<number | null>(null);
   const [pausedRemainingSec, setPausedRemainingSec] = useState<number | null>(null);
   const [restTotal, setRestTotal] = useState<number>(120);
   const [restLabel, setRestLabel] = useState<string>('Rest Timer');
@@ -153,6 +155,7 @@ export function App() {
           restNotificationsEnabled,
           restLabel
         );
+        setRestCompletedAtMs(now);
         setRestEndTimeMs(null);
       }
     };
@@ -169,12 +172,30 @@ export function App() {
     };
   }, [restEndTimeMs, pausedRemainingSec, restSoundEnabled, restNotificationsEnabled, restWarning10s, restTotal, restLabel]);
 
+  // Keep pulsing "Rest Complete — Ready to Lift!" banner ticking up to 60s so phone-in-pocket glances stay clear
+  useEffect(() => {
+    if (restCompletedAtMs === null) return;
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setNowTick(now);
+      if (now - restCompletedAtMs >= 60000) {
+        setRestCompletedAtMs(null);
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [restCompletedAtMs]);
+
   const restRemaining: number | null =
     pausedRemainingSec !== null
       ? pausedRemainingSec
       : restEndTimeMs !== null
         ? Math.max(0, Math.ceil((restEndTimeMs - nowTick) / 1000))
         : null;
+
+  const overRestSec: number | null =
+    restRemaining === null && restCompletedAtMs !== null
+      ? Math.max(0, Math.floor((nowTick - restCompletedAtMs) / 1000))
+      : null;
 
   const restPaused = pausedRemainingSec !== null;
 
@@ -184,22 +205,31 @@ export function App() {
       const m = Math.floor(restRemaining / 60);
       const s = (restRemaining % 60).toString().padStart(2, '0');
       document.title = `⏱ ${m}:${s} — MesoWise`;
+    } else if (overRestSec !== null) {
+      document.title = '✅ Ready to Lift — MesoWise';
     } else {
       document.title = 'MesoWise — Hypertrophy Coach';
     }
-  }, [restRemaining]);
+  }, [restRemaining, overRestSec]);
 
   const startRestTimer = (seconds: number, label = 'Rest Timer') => {
+    unlockAudioContext();
     const safeSec = Math.max(10, Math.round(seconds));
     const now = Date.now();
     setRestTotal(safeSec);
     setRestLabel(label);
     setPausedRemainingSec(null);
+    setRestCompletedAtMs(null);
     setNowTick(now);
     setRestEndTimeMs(now + safeSec * 1000);
   };
 
   const adjustRestTimer = (deltaSec: number) => {
+    unlockAudioContext();
+    if (overRestSec !== null && deltaSec > 0) {
+      startRestTimer(deltaSec, restLabel);
+      return;
+    }
     if (pausedRemainingSec !== null) {
       setPausedRemainingSec((prev) => Math.max(5, (prev ?? 0) + deltaSec));
       return;
@@ -216,6 +246,7 @@ export function App() {
 
   const togglePauseRestTimer = () => {
     if (pausedRemainingSec !== null) {
+      unlockAudioContext();
       const now = Date.now();
       setNowTick(now);
       setRestEndTimeMs(now + pausedRemainingSec * 1000);
@@ -230,6 +261,7 @@ export function App() {
   const skipRestTimer = () => {
     setRestEndTimeMs(null);
     setPausedRemainingSec(null);
+    setRestCompletedAtMs(null);
   };
 
   const allExercises = useMemo(() => {
@@ -372,7 +404,8 @@ export function App() {
       allExercises,
       appState.profile,
       rotateExerciseIds,
-      appState.painHistory
+      appState.painHistory,
+      appState.mesocycles
     );
     setAppState((prev) =>
       prev
@@ -480,13 +513,48 @@ export function App() {
     setAppState((prev) => {
       if (!prev) return prev;
       const unitChanged = prev.profile.unit !== nextProfile.unit;
-      if (!unitChanged) {
+      const dbStepChanged =
+        prev.profile.dumbbellRackStepLb !== nextProfile.dumbbellRackStepLb ||
+        prev.profile.dumbbellRackStepKg !== nextProfile.dumbbellRackStepKg;
+      if (!unitChanged && !dbStepChanged) {
         return { ...prev, profile: nextProfile };
+      }
+
+      const byId = new Map(allExercises.map((e) => [e.id, e]));
+
+      if (!unitChanged && dbStepChanged) {
+        const syncDbInc = (exercises: SessionExercise[]): SessionExercise[] =>
+          exercises.map((ex) => {
+            const def = byId.get(ex.exerciseId);
+            if (!def || def.equipment !== 'dumbbell') return ex;
+            return {
+              ...ex,
+              increment: getEffectiveExerciseIncrement(def, nextProfile),
+            };
+          });
+        const syncedMesos = prev.mesocycles.map((m) =>
+          m.id !== prev.activeMesoId
+            ? m
+            : {
+                ...m,
+                sessions: m.sessions.map((sess) =>
+                  sess.weekNumber !== m.currentWeek || sess.status === 'completed'
+                    ? sess
+                    : {
+                        ...sess,
+                        exercises: syncDbInc(sess.exercises),
+                        preAdapterExercises: sess.preAdapterExercises
+                          ? syncDbInc(sess.preAdapterExercises)
+                          : undefined,
+                      }
+                ),
+              }
+        );
+        return { ...prev, profile: nextProfile, mesocycles: syncedMesos };
       }
 
       const fromUnit = prev.profile.unit;
       const toUnit = nextProfile.unit;
-      const byId = new Map(allExercises.map((e) => [e.id, e]));
 
       const convertedBodyweight =
         nextProfile.bodyweight && nextProfile.bodyweight > 0
@@ -682,7 +750,8 @@ export function App() {
           joint,
           allExercises,
           nextProfile,
-          nextPainHistory
+          nextPainHistory,
+          prev.mesocycles
         ).meso;
       });
       return {
@@ -1197,11 +1266,12 @@ export function App() {
       </Suspense>
 
       {/* Sticky Rest Timer */}
-      {restRemaining !== null && (
+      {(restRemaining !== null || overRestSec !== null) && (
         <RestTimerBar
-          remainingSec={restRemaining}
+          remainingSec={restRemaining ?? 0}
           totalSec={restTotal}
           paused={restPaused}
+          overRestSec={overRestSec}
           label={restLabel}
           soundEnabled={restSoundEnabled}
           onToggleSound={handleToggleRestSound}

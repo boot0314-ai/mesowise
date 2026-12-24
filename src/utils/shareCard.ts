@@ -1,4 +1,9 @@
-import { SessionSummaryStats, StimulusQualityReport } from '../engine/analytics';
+import {
+  formatElapsedMinutes,
+  getLocalIsoDate,
+  SessionSummaryStats,
+  StimulusQualityReport,
+} from '../engine/analytics';
 import { WeightUnit } from '../types/models';
 
 export interface WorkoutRecapCardInput {
@@ -127,7 +132,7 @@ export async function renderWorkoutRecapBlob(
       value:
         input.stimulus && input.stimulus.totalCompletedSets > 0
           ? `${input.stimulus.efficiencyPct}%`
-          : `${input.stats.durationMinutes} min`,
+          : (formatElapsedMinutes(input.stats.durationMinutes) ?? '>12h'),
       color: '#38BDF8',
     },
     {
@@ -208,7 +213,7 @@ export async function renderWorkoutRecapBlob(
     ctx.fillStyle = '#E2E8F0';
     ctx.font = '600 28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     ctx.fillText(
-      `Duration: ${input.stats.durationMinutes} min  •  Controlled Eccentrics`,
+      `Duration: ${formatElapsedMinutes(input.stats.durationMinutes) ?? '>12h'}  •  Controlled Eccentrics`,
       134,
       prBoxY + 156
     );
@@ -240,7 +245,7 @@ export async function shareOrDownloadWorkoutCard(
   const blob = await renderWorkoutRecapBlob(input);
   if (!blob) return 'unavailable';
 
-  const dateSlug = new Date().toISOString().slice(0, 10);
+  const dateSlug = getLocalIsoDate();
   const filename = `mesowise-recap-${dateSlug}.png`;
 
   try {

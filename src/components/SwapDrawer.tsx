@@ -1,6 +1,7 @@
 import { ArrowRightLeft, Search, ShieldCheck, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { ALL_EQUIPMENT, EQUIPMENT_LABELS, JOINT_LABELS, MUSCLE_LABELS } from '../data/constants';
+import { classifyExerciseBiomechanics } from '../engine/hypertrophyScience';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from '../engine/injuryAdvisor';
 import {
   AthleteProfile,
@@ -63,10 +64,13 @@ export function SwapDrawer({
         if (ex.id === currentExercise.id) return false;
         if (equipFilter !== 'all' && ex.equipment !== equipFilter) return false;
         if (q) {
+          const bio = classifyExerciseBiomechanics(ex);
           return (
             ex.name.toLowerCase().includes(q) ||
             MUSCLE_LABELS[ex.primaryMuscle].toLowerCase().includes(q) ||
-            EQUIPMENT_LABELS[ex.equipment].toLowerCase().includes(q)
+            EQUIPMENT_LABELS[ex.equipment].toLowerCase().includes(q) ||
+            bio.regionTag.toLowerCase().includes(q) ||
+            bio.profileLabel.toLowerCase().includes(q)
           );
         }
         return ex.primaryMuscle === currentExercise.primaryMuscle;
@@ -97,7 +101,12 @@ export function SwapDrawer({
   }, [query, equipFilter, recommendedCandidates, allExercises, currentExercise, profile, painHistory]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-xs sm:items-center">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-xs sm:items-center"
+    >
       <div className="flex max-h-[88vh] w-full max-w-[460px] flex-col rounded-t-3xl border border-[#1E2635] bg-[#141923] shadow-2xl sm:rounded-3xl">
         <div className="flex items-start justify-between border-b border-[#1E2635] px-5 py-4">
           <div className="pr-3">
@@ -260,6 +269,22 @@ export function SwapDrawer({
 
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
                   <SafetyBadge level={cand.safety.level} />
+                  {(() => {
+                    const bio = classifyExerciseBiomechanics(cand.exercise);
+                    return (
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${
+                          bio.profile === 'lengthened'
+                            ? 'border-violet-400/25 bg-violet-500/12 text-violet-200'
+                            : bio.profile === 'shortened'
+                              ? 'border-amber-400/25 bg-amber-500/12 text-amber-200'
+                              : 'border-slate-700 bg-[#141923] text-slate-300'
+                        }`}
+                      >
+                        {bio.regionTag}
+                      </span>
+                    );
+                  })()}
                   {cand.exercise.axialLoad === 'none' && (
                     <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300">
                       <ShieldCheck className="h-3 w-3" />

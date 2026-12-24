@@ -1506,3 +1506,55 @@ export function analyzeUnilateralStrengthGap(
     alert: `Unilateral Strength Gap (${avgGap} reps weaker on ${weakerSide} side): Start every unilateral set with your ${weakerSide} side first and cap the stronger side at matching reps.`,
   };
 }
+
+export interface EquivalentRepHint {
+  direction: 'lighter' | 'heavier';
+  minReps: number;
+  maxReps: number;
+  summary: string;
+}
+
+/**
+ * When a lifter grabs a different weight than prescribed (e.g. target dumbbells are taken
+ * or cable stack jump is large, >=8% difference), computes an Epley-matched equivalent rep range
+ * to preserve hypertrophy stimulus at the same RIR.
+ */
+export function computeEquivalentRepRange(
+  targetWeight: number,
+  actualWeight: number,
+  targetMinReps: number,
+  targetMaxReps: number
+): EquivalentRepHint | null {
+  if (
+    !Number.isFinite(targetWeight) ||
+    !Number.isFinite(actualWeight) ||
+    targetWeight <= 0 ||
+    actualWeight <= 0
+  ) {
+    return null;
+  }
+  const diffRatio = Math.abs(actualWeight - targetWeight) / targetWeight;
+  if (diffRatio < 0.08) return null;
+
+  const solveReps = (baseReps: number): number => {
+    const refE1rm = targetWeight * (1 + baseReps / 30);
+    const equiv = Math.round(((refE1rm / actualWeight) - 1) * 30);
+    return Math.max(4, Math.min(35, equiv));
+  };
+
+  const eqMin = solveReps(targetMinReps);
+  const eqMax = Math.max(eqMin, solveReps(targetMaxReps));
+  if (eqMin === targetMinReps && eqMax === targetMaxReps) return null;
+
+  const direction: 'lighter' | 'heavier' = actualWeight < targetWeight ? 'lighter' : 'heavier';
+  const rangeStr = eqMin === eqMax ? `${eqMin}` : `${eqMin}–${eqMax}`;
+  return {
+    direction,
+    minReps: eqMin,
+    maxReps: eqMax,
+    summary:
+      direction === 'lighter'
+        ? `Lighter load → aim ~${rangeStr} reps to match tension`
+        : `Heavier load → aim ~${rangeStr} reps (keep joint-safe RIR)`,
+  };
+}

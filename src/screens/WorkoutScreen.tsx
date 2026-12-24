@@ -56,7 +56,9 @@ import { JOINT_PREHAB_PROTOCOLS } from '../data/prehab';
 import {
   analyzeUnilateralStrengthGap,
   areExercisesAntagonistSafe,
+  calculatePlatesPerSide,
   calculateStimulusQuality,
+  computeEquivalentRepRange,
   evaluateIntraSessionSet,
   evaluateReadiness,
   formatElapsedMinutes,
@@ -94,6 +96,7 @@ import { getAgeAdjustedRepRange } from '../engine/rirAndMeso';
 import { triggerSetCompleteHaptic } from '../utils/device';
 import {
   AthleteProfile,
+  EquipmentType,
   ExerciseDefinition,
   GymProfilePreset,
   JointRegion,
@@ -232,6 +235,7 @@ export function WorkoutScreen({
   const [feedbackMuscle, setFeedbackMuscle] = useState<MuscleGroup | null>(null);
   const [plateCalcTarget, setPlateCalcTarget] = useState<{
     weight: number;
+    equipment?: EquipmentType;
     sessionExerciseId?: string;
     setId?: string;
   } | null>(null);
@@ -530,14 +534,15 @@ export function WorkoutScreen({
       const prevEx = idx > 0 ? activeSession.exercises[idx - 1] : undefined;
 
       if (ex.supersetGroup && nextEx?.supersetGroup === ex.supersetGroup) {
-        onStartRestTimer(30, `Superset ${ex.supersetGroup} → Next Exercise`);
+        const partnerName = byId.get(nextEx.exerciseId)?.name ?? 'Next Exercise';
+        onStartRestTimer(30, `Superset ${ex.supersetGroup} → ${partnerName}`);
       } else if (ex.supersetGroup && prevEx?.supersetGroup === ex.supersetGroup) {
         onStartRestTimer(
           getRecommendedRestSeconds(def, profile),
           `Superset ${ex.supersetGroup} Rest`
         );
       } else {
-        onStartRestTimer(getRecommendedRestSeconds(def, profile));
+        onStartRestTimer(getRecommendedRestSeconds(def, profile), `${def.name} Rest`);
       }
     }
   };
@@ -1039,7 +1044,8 @@ export function WorkoutScreen({
                       allExercises,
                       profile,
                       preset.name,
-                      painHistory
+                      painHistory,
+                      allMesocycles
                     );
                     onUpdateSession(res.session);
                     setGymModeOpen(false);
@@ -2163,6 +2169,55 @@ export function WorkoutScreen({
                       def.equipment === 'dumbbell'
                         ? getEffectiveExerciseIncrement(def, profile)
                         : ex.increment;
+                    const eqRepHint =
+                      !set.completed &&
+                      !activeSession.isDeload &&
+                      set.targetWeight > 0 &&
+                      set.weight !== null &&
+                      set.weight > 0
+                        ? computeEquivalentRepRange(
+                            set.targetWeight,
+                            set.weight,
+                            set.targetRepsMin,
+                            set.targetRepsMax
+                          )
+                        : null;
+                    const inlinePlateLabel = (() => {
+                      if (
+                        curWeightVal <= 0 ||
+                        (def.equipment !== 'barbell' &&
+                          def.equipment !== 'smith' &&
+                          def.equipment !== 'machine')
+                      ) {
+                        return null;
+                      }
+                      const barWt =
+                        def.equipment === 'machine'
+                          ? 0
+                          : def.equipment === 'smith'
+                            ? profile.unit === 'lb'
+                              ? 25
+                              : 15
+                            : profile.unit === 'lb'
+                              ? 45
+                              : 20;
+                      const avail =
+                        profile.unit === 'lb'
+                          ? profile.availablePlatesLb
+                          : profile.availablePlatesKg;
+                      const calc = calculatePlatesPerSide(
+                        curWeightVal,
+                        profile.unit,
+                        barWt,
+                        avail
+                      );
+                      if (calc.perSide.length === 0) return 'Plates';
+                      const compact =
+                        calc.perSide.length <= 3
+                          ? `${calc.perSide.join('+')}/s`
+                          : `${calc.perSide.slice(0, 2).join('+')}+…/s`;
+                      return compact;
+                    })();
                     return (
                       <div
                         key={set.id}
@@ -2305,25 +2360,23 @@ export function WorkoutScreen({
                                   =Set {idx}
                                 </button>
                               )}
-                            {(def.equipment === 'barbell' ||
-                              def.equipment === 'smith' ||
-                              def.equipment === 'machine') &&
-                              curWeightVal > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setPlateCalcTarget({
-                                      weight: curWeightVal,
-                                      sessionExerciseId: ex.id,
-                                      setId: set.id,
-                                    })
-                                  }
-                                  aria-label="Calculate plates for weight"
-                                  className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300"
-                                >
-                                  Plates
-                                </button>
-                              )}
+                            {inlinePlateLabel && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPlateCalcTarget({
+                                    weight: curWeightVal,
+                                    equipment: def.equipment,
+                                    sessionExerciseId: ex.id,
+                                    setId: set.id,
+                                  })
+                                }
+                                aria-label="Calculate plates for weight"
+                                className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 tabular-nums"
+                              >
+                                {inlinePlateLabel}
+                              </button>
+                            )}
                             {workingSets.length > 1 && (
                               <button
                                 type="button"
@@ -2477,6 +2530,22 @@ export function WorkoutScreen({
                             <Check className="h-5 w-5" />
                           </button>
                         </div>
+
+                        {/* Live Load-Adjusted Equivalent Rep Target Hint */}
+                        {eqRepHint && (
+                          <div className="mt-1.5 flex items-center justify-between gap-2 rounded-xl border border-sky-500/30 bg-sky-500/8 px-2.5 py-1 text-[10.5px] font-medium text-sky-200 tabular-nums">
+                            <span>{eqRepHint.summary}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSet(ex.id, set.id, { reps: eqRepHint.minReps })
+                              }
+                              className="shrink-0 rounded-md border border-sky-400/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold text-sky-200"
+                            >
+                              Set {eqRepHint.minReps}r
+                            </button>
+                          </div>
+                        )}
 
                         {/* Split Left / Right Independent Rep Inputs (Unilateral Symmetry) */}
                         {isSplitLR && (
@@ -2968,6 +3037,7 @@ export function WorkoutScreen({
         <PlateCalculatorModal
           unit={profile.unit}
           initialWeight={plateCalcTarget.weight}
+          equipment={plateCalcTarget.equipment}
           availablePlates={
             profile.unit === 'lb'
               ? profile.availablePlatesLb

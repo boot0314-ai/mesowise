@@ -8,6 +8,7 @@ import {
 import {
   BodyweightTrendReport,
   EffectiveVolumeRow,
+  getLocalIsoDate,
   MesoProgressSummary,
 } from '../engine/analytics';
 import {
@@ -45,7 +46,7 @@ function escapeHtml(text: string): string {
 export function buildCoachReportMarkdown(input: CoachReportInput): string {
   const { meso, profile, weeklyReview, progress, volumeRows, bwTrend, physique, painHistory } =
     input;
-  const dateStr = new Date().toISOString().slice(0, 10);
+  const dateStr = getLocalIsoDate();
   const flaggedJoints = ALL_JOINTS.filter((j) => profile.joints[j].status !== 'healthy');
 
   const lines: string[] = [
@@ -163,7 +164,7 @@ export function downloadCoachReportMarkdown(input: CoachReportInput): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `mesowise-coach-report-${new Date().toISOString().slice(0, 10)}.md`;
+  a.download = `mesowise-coach-report-${getLocalIsoDate()}.md`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

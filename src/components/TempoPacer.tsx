@@ -1,6 +1,6 @@
 import { Pause, Play, RotateCcw, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { playTempoTick } from '../utils/device';
+import { playTempoTick, triggerSubtleHaptic, unlockAudioContext } from '../utils/device';
 
 interface TempoPacerProps {
   soundEnabled: boolean;
@@ -61,6 +61,7 @@ export function TempoPacer({ soundEnabled, onClose }: TempoPacerProps) {
       }
       setRunning(false);
     } else {
+      unlockAudioContext();
       setRunning(true);
     }
   };
@@ -103,6 +104,7 @@ export function TempoPacer({ soundEnabled, onClose }: TempoPacerProps) {
     }
     if (lastPhaseRef.current !== phase) {
       lastPhaseRef.current = phase;
+      triggerSubtleHaptic(phase === 'lift' ? 22 : 10);
       if (soundEnabled) {
         playTempoTick(phase === 'lift');
       }
