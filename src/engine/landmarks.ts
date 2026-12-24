@@ -159,6 +159,7 @@ export function calibratePersonalLandmarks(
     for (const sessions of byWeek.values()) {
       let weekSets = 0;
       let latestFb: Mesocycle['sessions'][number]['feedback'][string] | null = null;
+      let hasProtectiveFb = false;
       for (const s of sessions) {
         for (const ex of s.exercises) {
           if (ex.muscle === muscle) {
@@ -168,8 +169,23 @@ export function calibratePersonalLandmarks(
             weekSets += done > 0 ? done : ex.numSets;
           }
         }
-        if (s.feedback[muscle]) {
-          latestFb = s.feedback[muscle];
+        const fb = s.feedback[muscle];
+        if (fb) {
+          const isProtective =
+            fb.v4Rating <= -2 || fb.workload === 3 || fb.jointPainMax >= 4;
+          if (isProtective) {
+            if (
+              !hasProtectiveFb ||
+              !latestFb ||
+              fb.jointPainMax > latestFb.jointPainMax ||
+              fb.v4Rating < latestFb.v4Rating
+            ) {
+              latestFb = fb;
+            }
+            hasProtectiveFb = true;
+          } else if (!hasProtectiveFb) {
+            latestFb = fb;
+          }
         }
       }
       if (latestFb && weekSets > 0) {

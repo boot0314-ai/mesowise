@@ -722,30 +722,17 @@ export function WorkoutScreen({
     const seed = getSeedWeightFromHistory(replacement.id, allMesocycles, newInc, 1.0);
     const seedWt = seed?.weight ?? 0;
 
-    updateExercise(sessionExerciseId, (cur) => ({
-      ...cur,
-      exerciseId: replacement.id,
-      muscle: replacement.primaryMuscle,
-      targetMinReps: adjRange.min,
-      targetMaxReps: adjRange.max,
-      increment: newInc,
-      lastWeight: seedWt > 0 ? seedWt : null,
-      swappedFromId: cur.exerciseId,
-      swapReason: reason,
-      eccentricOverride:
-        safety.level !== 'safe' ? safety.tempoCue : replacement.eccentricCue,
-      coachNote: seed
-        ? `Swapped to ${replacement.name} (auto-seeded from prior ${seed.sourceLabel}): ${reason}`
-        : `Swapped to ${replacement.name}: ${reason}`,
-      sets: cur.sets
-        .filter((s) => !s.isWarmup)
+    updateExercise(sessionExerciseId, (cur) => {
+      const keptSets = cur.sets
+        .filter((s) => !s.isWarmup && !(s.isDownSet && !s.completed))
         .map((s, idx) =>
           s.completed
             ? s
             : {
                 ...s,
                 setNumber: idx + 1,
-                side: 'both',
+                isDownSet: undefined,
+                side: 'both' as const,
                 targetWeight: seedWt,
                 weight: seedWt > 0 ? seedWt : null,
                 targetRepsMin: adjRange.min,
@@ -755,8 +742,32 @@ export function WorkoutScreen({
                 technique: undefined,
                 painScore: 0,
               }
-        ),
-    }));
+        );
+      const hasAnyCompleted = keptSets.some((s) => s.completed);
+      const warmups =
+        !hasAnyCompleted && seedWt > 0
+          ? generateWarmupSets(seedWt, newInc, replacement, profile)
+          : [];
+      const straightCount = keptSets.filter((s) => !s.isDownSet).length;
+      return {
+        ...cur,
+        exerciseId: replacement.id,
+        muscle: replacement.primaryMuscle,
+        targetMinReps: adjRange.min,
+        targetMaxReps: adjRange.max,
+        increment: newInc,
+        numSets: Math.max(1, straightCount),
+        lastWeight: seedWt > 0 ? seedWt : null,
+        swappedFromId: cur.exerciseId,
+        swapReason: reason,
+        eccentricOverride:
+          safety.level !== 'safe' ? safety.tempoCue : replacement.eccentricCue,
+        coachNote: seed
+          ? `Swapped to ${replacement.name} (auto-seeded from prior ${seed.sourceLabel}): ${reason}`
+          : `Swapped to ${replacement.name}: ${reason}`,
+        sets: [...warmups, ...keptSets],
+      };
+    });
     setSwapTarget(null);
   };
 
@@ -2377,7 +2388,8 @@ export function WorkoutScreen({
                                 {inlinePlateLabel}
                               </button>
                             )}
-                            {workingSets.length > 1 && (
+                            {(Boolean(set.isDownSet) ||
+                              workingSets.filter((s) => !s.isDownSet).length > 1) && (
                               <button
                                 type="button"
                                 onClick={() => removeWorkingSet(ex.id, set.id)}
@@ -2633,7 +2645,7 @@ export function WorkoutScreen({
                       const last = straightSets[straightSets.length - 1] ?? workingSets[workingSets.length - 1];
                       updateExercise(ex.id, (cur) => ({
                         ...cur,
-                        numSets: cur.numSets + 1,
+                        numSets: nextNum,
                         sets: [
                           ...cur.sets,
                           {

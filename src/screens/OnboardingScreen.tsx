@@ -243,7 +243,7 @@ export function OnboardingScreen({
                         onClick={() =>
                           setProfile((p) => ({ ...p, dumbbellRackStepLb: step }))
                         }
-                        className={`min-w-[46px] rounded-lg px-2 py-1 text-xs font-bold tabular-nums ${
+                        className={`min-w-[54px] whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-bold tabular-nums ${
                           (profile.dumbbellRackStepLb ?? 5) === step
                             ? 'bg-emerald-500 text-slate-950'
                             : 'text-slate-400'
@@ -259,7 +259,7 @@ export function OnboardingScreen({
                         onClick={() =>
                           setProfile((p) => ({ ...p, dumbbellRackStepKg: step }))
                         }
-                        className={`min-w-[44px] rounded-lg px-2 py-1 text-xs font-bold tabular-nums ${
+                        className={`min-w-[50px] whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-bold tabular-nums ${
                           (profile.dumbbellRackStepKg ?? 2) === step
                             ? 'bg-emerald-500 text-slate-950'
                             : 'text-slate-400'

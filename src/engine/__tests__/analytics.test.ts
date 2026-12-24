@@ -675,5 +675,16 @@ describe('Analytics, Plate Calculator, Structural Balance & CSV Export', () => {
     expect(heavier!.direction).toBe('heavier');
     expect(heavier!.minReps).toBeLessThan(10);
     expect(heavier!.summary).toContain('Heavier load');
+
+    // calculateStimulusQuality ignores skipped sessions
+    const profile = createDefaultProfile();
+    const tpl = MESO_TEMPLATES.find((t) => t.id === 'masters-upper-lower-4')!;
+    const skipMeso = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    skipMeso.sessions[0].status = 'skipped';
+    skipMeso.sessions[0].exercises[0].sets[0].completed = true;
+    skipMeso.sessions[0].exercises[0].sets[0].weight = 100;
+    skipMeso.sessions[0].exercises[0].sets[0].reps = 10;
+    skipMeso.sessions[0].exercises[0].sets[0].rir = 1;
+    expect(calculateStimulusQuality([skipMeso.sessions[0]]).totalCompletedSets).toBe(0);
   });
 });

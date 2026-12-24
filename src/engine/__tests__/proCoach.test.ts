@@ -359,5 +359,36 @@ describe('Pro Coach Engine (v6)', () => {
     const review = generateWeeklyCoachReview(meso, [meso], BUILTIN_EXERCISES, profile, [], []);
     const chestHighlight = review.nextWeekHighlights.find((h) => h.muscle === 'chest');
     expect(chestHighlight?.delta).toBe(-1);
+
+    // Skipped sessions must be ignored in nextWeekHighlights
+    meso.sessions[0].status = 'skipped';
+    const reviewSkipped = generateWeeklyCoachReview(meso, [meso], BUILTIN_EXERCISES, profile, [], []);
+    expect(reviewSkipped.nextWeekHighlights.find((h) => h.muscle === 'chest')?.delta).toBe(1);
+    meso.sessions[0].status = 'completed';
+
+    // calibratePersonalLandmarks preserves severe/protective feedback within a week over later positive feedback
+    const w2Meso = createMesocycleFromTemplate(MESO_TEMPLATES[0], { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    w2Meso.sessions[0].feedback.chest = {
+      muscle: 'chest',
+      soreness: 3,
+      pump: 1,
+      workload: 3,
+      jointPainMax: 4,
+      v4Rating: -2,
+      setsModifier: -1,
+      rationale: 'Overreached day 1',
+    };
+    w2Meso.sessions[2].feedback.chest = {
+      muscle: 'chest',
+      soreness: 0,
+      pump: 2,
+      workload: 1,
+      jointPainMax: 0,
+      v4Rating: 1,
+      setsModifier: 1,
+      rationale: 'Felt okay day 3',
+    };
+    const calibrated = calibratePersonalLandmarks('chest', profile, [meso, w2Meso]);
+    expect(calibrated.mrvShift).toBeLessThan(0);
   });
 });

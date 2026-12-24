@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mesowise-cache-v12';
+const CACHE_NAME = 'mesowise-cache-v12.1';
 const APP_SHELL = [
   './',
   './index.html',
@@ -50,16 +50,25 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.endsWith('/sw.js')) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((res) => {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          if (res && res.status === 200) {
+            const clone = res.clone();
+            const shellClone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              void cache.put(request, clone);
+              void cache.put('./index.html', shellClone);
+            });
+          }
           return res;
         })
-        .catch(() => caches.match('./index.html'))
+        .catch(() =>
+          caches.match(request).then((matched) => matched || caches.match('./index.html'))
+        )
     );
     return;
   }
@@ -67,13 +76,15 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.match(request).then((cached) => {
       if (cached) return cached;
-      return fetch(request).then((res) => {
-        if (res && res.status === 200) {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-        }
-        return res;
-      });
+      return fetch(request)
+        .then((res) => {
+          if (res && res.status === 200) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          }
+          return res;
+        })
+        .catch(() => new Response('', { status: 503 }));
     })
   );
 });

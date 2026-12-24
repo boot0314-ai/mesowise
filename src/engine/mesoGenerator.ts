@@ -273,6 +273,7 @@ export function advanceToNextWeek(
   const muscleBudget = new Map<MuscleGroup, number>();
   const muscleProtected = new Set<MuscleGroup>();
   for (const sess of refSessions) {
+    if (sess.status === 'skipped') continue;
     for (const [muscleKey, fb] of Object.entries(sess.feedback)) {
       if (!fb) continue;
       const muscle = muscleKey as MuscleGroup;

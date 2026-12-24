@@ -23,7 +23,7 @@ import {
   Utensils,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { MuscleBodyMap } from '../components/MuscleBodyMap';
 import { SimpleBarChart, SimpleLineChart } from '../components/SimpleCharts';
 import { ALL_JOINTS, JOINT_LABELS, JOINT_STATUS_LABELS, MUSCLE_LABELS } from '../data/constants';
@@ -233,6 +233,10 @@ export function CoachScreen({
   const [weighInInput, setWeighInInput] = useState<string>(
     String(profile.bodyweight ?? (profile.unit === 'lb' ? 185 : 84))
   );
+
+  useEffect(() => {
+    setWeighInInput(String(profile.bodyweight ?? (profile.unit === 'lb' ? 185 : 84)));
+  }, [profile.bodyweight, profile.unit]);
   const [showPhysiqueForm, setShowPhysiqueForm] = useState<boolean>(false);
   const [showFlareWizard, setShowFlareWizard] = useState<boolean>(false);
   const [flareJoint, setFlareJoint] = useState<JointRegion>('shoulder');
@@ -352,13 +356,38 @@ export function CoachScreen({
     [meso, allMesocycles, allExercises, profile, painHistory, bodyweightLog]
   );
 
+  // Weekly volume per trained muscle (Direct + 0.5× Fractional Synergists)
+  const effectiveVolumeRows = useMemo(
+    () => calculateWeeklyEffectiveVolume(currentWeekSessions, allExercises, profile),
+    [currentWeekSessions, allExercises, profile]
+  );
+
   const calibratedByMuscle = useMemo(() => {
     const map = new Map<MuscleGroup, ReturnType<typeof calibratePersonalLandmarks>>();
-    for (const row of calculateWeeklyEffectiveVolume(currentWeekSessions, allExercises, profile)) {
+    for (const row of effectiveVolumeRows) {
       map.set(row.muscle, calibratePersonalLandmarks(row.muscle, profile, allMesocycles));
     }
     return map;
-  }, [currentWeekSessions, allExercises, profile, allMesocycles]);
+  }, [effectiveVolumeRows, profile, allMesocycles]);
+
+  const calibratedEffectiveVolumeRows = useMemo(
+    () =>
+      effectiveVolumeRows.map((r) => {
+        const cal = calibratedByMuscle.get(r.muscle);
+        if (!cal) return r;
+        const lm = cal.calibrated;
+        const status: typeof r.status =
+          r.effectiveSets > lm.mrv
+            ? 'over_mrv'
+            : r.effectiveSets >= lm.mrv - 1.5
+              ? 'near_mrv'
+              : r.effectiveSets < lm.mev
+                ? 'below_mev'
+                : 'optimal';
+        return { ...r, landmarks: lm, status };
+      }),
+    [effectiveVolumeRows, calibratedByMuscle]
+  );
 
   const consistency = useMemo(
     () => getTrainingConsistencyCalendar(allMesocycles, 8),
@@ -368,12 +397,6 @@ export function CoachScreen({
   const mesoProgress = useMemo(
     () => (meso ? summarizeMesoProgress(meso, allExercises) : null),
     [meso, allExercises]
-  );
-
-  // Weekly volume per trained muscle (Direct + 0.5× Fractional Synergists)
-  const effectiveVolumeRows = useMemo(
-    () => calculateWeeklyEffectiveVolume(currentWeekSessions, allExercises, profile),
-    [currentWeekSessions, allExercises, profile]
   );
 
   const weeklyStimulus = useMemo(
@@ -653,16 +676,16 @@ export function CoachScreen({
                   profile,
                   weeklyReview,
                   progress: mesoProgress,
-                  volumeRows: effectiveVolumeRows,
+                  volumeRows: calibratedEffectiveVolumeRows,
                   bwTrend,
                   physique: physiqueReport,
                   painHistory,
                 })
               }
-              className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-[#0B0E14] text-[11px] font-semibold text-slate-200 hover:border-emerald-500/45"
+              className="flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-700 bg-[#0B0E14] px-2 text-[11px] font-semibold text-slate-200 hover:border-emerald-500/45"
             >
-              <FileText className="h-3.5 w-3.5 text-emerald-400" />
-              Coach &amp; Physio Report (PDF)
+              <FileText className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+              Coach Report (PDF)
             </button>
             <button
               type="button"
@@ -672,16 +695,16 @@ export function CoachScreen({
                   profile,
                   weeklyReview,
                   progress: mesoProgress,
-                  volumeRows: effectiveVolumeRows,
+                  volumeRows: calibratedEffectiveVolumeRows,
                   bwTrend,
                   physique: physiqueReport,
                   painHistory,
                 })
               }
-              className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-[#0B0E14] text-[11px] font-semibold text-slate-200 hover:border-sky-500/45"
+              className="flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-700 bg-[#0B0E14] px-2 text-[11px] font-semibold text-slate-200 hover:border-sky-500/45"
             >
-              <Download className="h-3.5 w-3.5 text-sky-400" />
-              Export Markdown (.md)
+              <Download className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+              Export Markdown
             </button>
           </div>
         </div>
@@ -1903,23 +1926,7 @@ export function CoachScreen({
             </div>
           </div>
 
-          <MuscleBodyMap
-            rows={effectiveVolumeRows.map((r) => {
-              const cal = calibratedByMuscle.get(r.muscle);
-              if (!cal) return r;
-              const lm = cal.calibrated;
-              const status: typeof r.status =
-                r.effectiveSets > lm.mrv
-                  ? 'over_mrv'
-                  : r.effectiveSets >= lm.mrv - 1.5
-                    ? 'near_mrv'
-                    : r.effectiveSets < lm.mev
-                      ? 'below_mev'
-                      : 'optimal';
-              return { ...r, landmarks: lm, status };
-            })}
-            mode={volumeMode}
-          />
+          <MuscleBodyMap rows={calibratedEffectiveVolumeRows} mode={volumeMode} />
 
           <div className="space-y-3">
             {effectiveVolumeRows

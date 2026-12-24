@@ -825,6 +825,7 @@ export function calculateStimulusQuality(
   let dropSet = 0;
 
   for (const sess of sessions) {
+    if (sess.status === 'skipped') continue;
     for (const ex of sess.exercises) {
       for (const s of ex.sets) {
         if (s.isWarmup || !s.completed) continue;

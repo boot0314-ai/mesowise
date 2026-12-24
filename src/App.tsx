@@ -15,7 +15,11 @@ import { getLocalIsoDate, getSeedWeightFromHistory } from './engine/analytics';
 import { applyJointFlareUpToWeek, generateNextMesocycle } from './engine/deload';
 import { assessExerciseSafety } from './engine/injuryAdvisor';
 import { advanceToNextWeek, createMesocycleFromTemplate } from './engine/mesoGenerator';
-import { convertWeight, getEffectiveExerciseIncrement } from './engine/progression';
+import {
+  convertWeight,
+  generateWarmupSets,
+  getEffectiveExerciseIncrement,
+} from './engine/progression';
 import { getAgeAdjustedRepRange } from './engine/rirAndMeso';
 import { OnboardingScreen } from './screens/OnboardingScreen';
 import { WorkoutScreen } from './screens/WorkoutScreen';
@@ -885,45 +889,53 @@ export function App() {
     const seed = getSeedWeightFromHistory(replacement.id, appState.mesocycles, newInc, 1.0);
     const seedWt = seed?.weight ?? 0;
     const swapList = (exercises: SessionExercise[]): SessionExercise[] =>
-      exercises.map((ex) =>
-        ex.exerciseId === oldExerciseId
-          ? {
-              ...ex,
-              exerciseId: replacement.id,
-              muscle: replacement.primaryMuscle,
-              targetMinReps: adjRange.min,
-              targetMaxReps: adjRange.max,
-              increment: newInc,
-              lastWeight: seedWt > 0 ? seedWt : null,
-              swappedFromId: oldExerciseId,
-              swapReason: reason,
-              eccentricOverride:
-                safety.level !== 'safe' ? safety.tempoCue : replacement.eccentricCue,
-              coachNote: seed
-                ? `Swapped to ${replacement.name} (seeded from prior ${seed.sourceLabel}): ${reason}`
-                : `Swapped to ${replacement.name}: ${reason}`,
-              sets: ex.sets
-                .filter((s) => !s.isWarmup)
-                .map((s, idx) =>
-                  s.completed
-                    ? s
-                    : {
-                        ...s,
-                        setNumber: idx + 1,
-                        side: 'both',
-                        targetWeight: seedWt,
-                        weight: seedWt > 0 ? seedWt : null,
-                        targetRepsMin: adjRange.min,
-                        targetRepsMax: adjRange.max,
-                        painScore: 0,
-                        leftReps: undefined,
-                        rightReps: undefined,
-                        technique: undefined,
-                      }
-                ),
-            }
-          : ex
-      );
+      exercises.map((ex) => {
+        if (ex.exerciseId !== oldExerciseId) return ex;
+        const keptSets = ex.sets
+          .filter((s) => !s.isWarmup && !(s.isDownSet && !s.completed))
+          .map((s, idx) =>
+            s.completed
+              ? s
+              : {
+                  ...s,
+                  setNumber: idx + 1,
+                  isDownSet: undefined,
+                  side: 'both' as const,
+                  targetWeight: seedWt,
+                  weight: seedWt > 0 ? seedWt : null,
+                  targetRepsMin: adjRange.min,
+                  targetRepsMax: adjRange.max,
+                  painScore: 0,
+                  leftReps: undefined,
+                  rightReps: undefined,
+                  technique: undefined,
+                }
+          );
+        const hasAnyCompleted = keptSets.some((s) => s.completed);
+        const warmups =
+          !hasAnyCompleted && seedWt > 0
+            ? generateWarmupSets(seedWt, newInc, replacement, appState.profile)
+            : [];
+        const straightCount = keptSets.filter((s) => !s.isDownSet).length;
+        return {
+          ...ex,
+          exerciseId: replacement.id,
+          muscle: replacement.primaryMuscle,
+          targetMinReps: adjRange.min,
+          targetMaxReps: adjRange.max,
+          increment: newInc,
+          numSets: Math.max(1, straightCount),
+          lastWeight: seedWt > 0 ? seedWt : null,
+          swappedFromId: oldExerciseId,
+          swapReason: reason,
+          eccentricOverride:
+            safety.level !== 'safe' ? safety.tempoCue : replacement.eccentricCue,
+          coachNote: seed
+            ? `Swapped to ${replacement.name} (seeded from prior ${seed.sourceLabel}): ${reason}`
+            : `Swapped to ${replacement.name}: ${reason}`,
+          sets: [...warmups, ...keptSets],
+        };
+      });
 
     handleUpdateActiveMeso((meso) => ({
       ...meso,

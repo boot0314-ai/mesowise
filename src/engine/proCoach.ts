@@ -418,12 +418,22 @@ export function generateWeeklyCoachReview(
   const actionItems: WeeklyCoachReview['actionItems'] = [];
   let calibratedCount = 0;
 
-  for (const row of effectiveVol) {
+  const calibratedVol = effectiveVol.map((row) => {
     const cal = calibratePersonalLandmarks(row.muscle, profile, allMesocycles);
     if (cal.sampleWeeks >= 2 && cal.mrvShift !== 0) {
       calibratedCount += 1;
     }
-  }
+    const lm = cal.calibrated;
+    const status: typeof row.status =
+      row.effectiveSets > lm.mrv
+        ? 'over_mrv'
+        : row.effectiveSets >= lm.mrv - 1.5
+          ? 'near_mrv'
+          : row.effectiveSets < lm.mev
+            ? 'below_mev'
+            : 'optimal';
+    return { ...row, landmarks: lm, status };
+  });
 
   if (deloadPrompt) {
     actionItems.push({
@@ -444,7 +454,7 @@ export function generateWeeklyCoachReview(
     });
   }
 
-  const overMrvMuscles = effectiveVol.filter((r) => r.status === 'over_mrv');
+  const overMrvMuscles = calibratedVol.filter((r) => r.status === 'over_mrv');
   if (overMrvMuscles.length > 0) {
     actionItems.push({
       priority: 'medium',
@@ -496,6 +506,7 @@ export function generateWeeklyCoachReview(
   const latestFbByMuscle = new Map<MuscleGroup, { delta: number; note: string }>();
   const protectedMuscles = new Set<MuscleGroup>();
   for (const sess of currentSessions) {
+    if (sess.status === 'skipped') continue;
     for (const [m, fb] of Object.entries(sess.feedback)) {
       if (!fb) continue;
       const muscle = m as MuscleGroup;
