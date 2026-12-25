@@ -311,7 +311,10 @@ export function buildTimedExpressSession(
 ): WorkoutSession {
   const baseExpress = buildExpressSession(session, allExercises);
   if (targetMinutes >= 45) {
-    return baseExpress;
+    return {
+      ...baseExpress,
+      expressMinutes: targetMinutes,
+    };
   }
 
   const byId = new Map(allExercises.map((e) => [e.id, e]));
@@ -357,6 +360,7 @@ export function buildTimedExpressSession(
   return {
     ...baseExpress,
     isExpressSession: true,
+    expressMinutes: targetMinutes,
     exercises: trimmedExercises,
   };
 }
@@ -647,28 +651,31 @@ export function parseVoiceSetCommand(
     };
   }
 
-  // 3. Effort extraction (RIR or RPE)
+  // 3. Effort extraction (RIR or RPE) — strip matched effort clause so it never collides with weight/reps
   let rir: number | undefined;
+  let cleaned = lower;
   const rirMatch =
-    lower.match(/\b(\d)\s*(?:rir|in reserve|reps? in reserve)\b/) ??
-    lower.match(/\brir\s*(?:of|at)?\s*(\d)\b/);
+    lower.match(/(?:\b(?:at|@)\s+)?\b(\d)\s*(?:rir|in reserve|reps? in reserve)\b/) ??
+    lower.match(/(?:\b(?:at|@)\s+)?\brir\s*(?:of|at)?\s*(\d)\b/);
   if (rirMatch) {
     rir = Math.max(0, Math.min(4, Number(rirMatch[1])));
+    cleaned = cleaned.replace(rirMatch[0], ' ').replace(/\s+/g, ' ').trim();
   } else {
     const rpeMatch =
-      lower.match(/\brpe\s*(?:of|at)?\s*(\d+(?:\.\d+)?)\b/) ??
-      lower.match(/\b(\d+(?:\.\d+)?)\s*rpe\b/);
+      lower.match(/(?:\b(?:at|@)\s+)?\brpe\s*(?:of|at)?\s*(\d+(?:\.\d+)?)\b/) ??
+      lower.match(/(?:\b(?:at|@)\s+)?\b(\d+(?:\.\d+)?)\s*rpe\b/);
     if (rpeMatch) {
       const rpeVal = Number(rpeMatch[1]);
       if (Number.isFinite(rpeVal) && rpeVal >= 5 && rpeVal <= 10) {
         rir = Math.max(0, Math.min(4, Math.round(10 - rpeVal)));
       }
+      cleaned = cleaned.replace(rpeMatch[0], ' ').replace(/\s+/g, ' ').trim();
     }
   }
 
   // 4. Bodyweight + reps: "bodyweight for 15" / "bw 12 reps"
-  if (/\b(?:bodyweight|body weight|bw)\b/.test(lower)) {
-    const bwReps = lower.match(/(?:for|x|×|times)?\s*(\d{1,2})\s*(?:reps?)?\b/);
+  if (/\b(?:bodyweight|body weight|bw)\b/.test(cleaned)) {
+    const bwReps = cleaned.match(/(?:for|x|×|times)?\s*(\d{1,2})\s*(?:reps?)?\b/);
     if (bwReps) {
       const reps = Math.max(1, Math.min(60, Number(bwReps[1])));
       return {
@@ -683,7 +690,7 @@ export function parseVoiceSetCommand(
   }
 
   // 5. Weight + Reps: "185 for 10", "185 pounds 10 reps", "185 x 10", "100 kg 12"
-  const wtRepMatch = lower.match(
+  const wtRepMatch = cleaned.match(
     /\b(\d+(?:\.\d+)?)\s*(?:lb|lbs|pound|pounds|kg|kgs|kilo|kilos)?\s*(?:for|x|×|times|by|\s)\s*(\d{1,2})\s*(?:reps?|rep)?\b/
   );
   if (wtRepMatch) {
@@ -703,7 +710,7 @@ export function parseVoiceSetCommand(
 
   // 6. Reps only (uses fallbackWeight): "12 reps", "did 12"
   const repsOnlyMatch =
-    lower.match(/\b(\d{1,2})\s*reps?\b/) ?? lower.match(/\b(?:did|got|hit)\s+(\d{1,2})\b/);
+    cleaned.match(/\b(\d{1,2})\s*reps?\b/) ?? cleaned.match(/\b(?:did|got|hit)\s+(\d{1,2})\b/);
   if (repsOnlyMatch) {
     const reps = Math.max(1, Math.min(60, Number(repsOnlyMatch[1])));
     return {

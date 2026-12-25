@@ -37,7 +37,11 @@ interface FocusModeOverlayProps {
   allExercises: ExerciseDefinition[];
   painHistory: PainEvent[];
   onUpdateSet: (sessionExerciseId: string, setId: string, patch: Partial<SetLog>) => void;
-  onToggleSetComplete: (sessionExerciseId: string, setId: string) => void;
+  onToggleSetComplete: (
+    sessionExerciseId: string,
+    setId: string,
+    overrides?: Partial<SetLog>
+  ) => void;
   onOpenPainPicker: (sessionExerciseId: string, setObj: SetLog, def: ExerciseDefinition) => void;
   onOpenSwap: (sessionExerciseId: string, def: ExerciseDefinition) => void;
   onStartRestTimer: (seconds: number, label?: string) => void;
@@ -142,13 +146,15 @@ export function FocusModeOverlay({
       return;
     }
     if (cmd.action === 'log_set') {
-      onUpdateSet(ex.id, activeSet.id, {
+      const overrides: Partial<SetLog> = {
         weight: cmd.weight !== undefined ? cmd.weight : curWeight,
         reps: cmd.reps ?? curReps,
         rir: cmd.rir !== undefined ? cmd.rir : curRir,
-      });
+      };
       if (!activeSet.completed) {
-        onToggleSetComplete(ex.id, activeSet.id);
+        onToggleSetComplete(ex.id, activeSet.id, overrides);
+      } else {
+        onUpdateSet(ex.id, activeSet.id, overrides);
       }
       setShowVoice(false);
     }
@@ -160,16 +166,12 @@ export function FocusModeOverlay({
       onClose();
       return;
     }
-    // Ensure values are populated before completing
-    if (activeSet.weight === null || activeSet.reps === null) {
-      onUpdateSet(ex.id, activeSet.id, {
+    if (!activeSet.completed) {
+      onToggleSetComplete(ex.id, activeSet.id, {
         weight: curWeight,
         reps: curReps,
         rir: curRir,
       });
-    }
-    if (!activeSet.completed) {
-      onToggleSetComplete(ex.id, activeSet.id);
       // If that was the final working set of this exercise, auto-advance to next uncompleted exercise
       const remainingHere = workingSets.filter((s) => !s.completed && s.id !== activeSet.id).length;
       if (remainingHere === 0 && safeIdx < session.exercises.length - 1) {

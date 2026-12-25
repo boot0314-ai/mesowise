@@ -46,6 +46,7 @@ export function FormCheckModal({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const clipUrlRef = useRef<string | null>(null);
 
   const anthro = assessAnthropometryFit(exercise, anthropometry);
   const checklist = [
@@ -74,11 +75,18 @@ export function FormCheckModal({
   }, []);
 
   useEffect(() => {
+    clipUrlRef.current = clipUrl;
+  }, [clipUrl]);
+
+  useEffect(() => {
     return () => {
       stopStream();
-      if (clipUrl) URL.revokeObjectURL(clipUrl);
+      if (clipUrlRef.current) {
+        URL.revokeObjectURL(clipUrlRef.current);
+        clipUrlRef.current = null;
+      }
     };
-  }, [stopStream, clipUrl]);
+  }, [stopStream]);
 
   useEffect(() => {
     if (reviewVideoRef.current) {
@@ -278,6 +286,26 @@ export function FormCheckModal({
                 <Grid className="h-3.5 w-3.5" />
                 Grid
               </button>
+              {clipUrl && !recording && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void startRecording()}
+                    className="inline-flex h-9 items-center gap-1 rounded-xl border border-violet-500/40 bg-violet-500/12 px-2.5 text-[11px] font-semibold text-violet-200"
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                    New
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-2.5 text-[11px] font-semibold text-slate-200"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-emerald-400" />
+                    Load
+                  </button>
+                </>
+              )}
             </div>
 
             {clipUrl && !recording && (

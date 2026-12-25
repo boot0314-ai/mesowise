@@ -7,6 +7,7 @@ import {
 } from '../../storage/db';
 import { Mesocycle, PartnerSnapshot, SessionExercise, WorkoutSession } from '../../types/models';
 import { getLocalIsoDate, getTrainingConsistencyCalendar } from '../analytics';
+import { restoreOriginalSession } from '../deload';
 import {
   answerCoachQuestion,
   autoRescheduleWeek,
@@ -109,10 +110,15 @@ describe('MesoWise v15 Complete Coaching, Focus, Voice & Accessibility Suite', (
     const express20 = buildTimedExpressSession(fullSess, 20, BUILTIN_EXERCISES);
 
     expect(express30.isExpressSession).toBe(true);
+    expect(express30.expressMinutes).toBe(30);
     expect(express30.preAdapterExercises).toHaveLength(6);
     expect(express30.exercises.length).toBeLessThanOrEqual(5);
+    expect(express20.expressMinutes).toBe(20);
     expect(express20.exercises.length).toBeLessThanOrEqual(4);
     expect(estimateSessionMinutes(express20, profile)).toBeLessThan(fullMin);
+    const restored = restoreOriginalSession(express30);
+    expect(restored.isExpressSession).toBe(false);
+    expect(restored.expressMinutes).toBeUndefined();
   });
 
   it('auto-reschedules missed days via compress and shift without penalty', () => {
@@ -201,6 +207,19 @@ describe('MesoWise v15 Complete Coaching, Focus, Voice & Accessibility Suite', (
     expect(r5.action).toBe('log_pain');
     expect(r5.painScore).toBe(4);
     expect(r5.painJoint).toBe('shoulder');
+
+    // Regression: RIR/RPE clause must never collide with reps or weight
+    const r6 = parseVoiceSetCommand('10 reps 2 RIR', 'lb', 150);
+    expect(r6.ok).toBe(true);
+    expect(r6.weight).toBe(150);
+    expect(r6.reps).toBe(10);
+    expect(r6.rir).toBe(2);
+
+    const r7 = parseVoiceSetCommand('2 RIR bodyweight for 15', 'lb', null);
+    expect(r7.ok).toBe(true);
+    expect(r7.weight).toBe(0);
+    expect(r7.reps).toBe(15);
+    expect(r7.rir).toBe(2);
   });
 
   it('answers log-aware AI Coach questions deterministically offline', () => {

@@ -309,6 +309,9 @@ export function CoachScreen({
   const [tapeCalfR, setTapeCalfR] = useState<string>('');
   const [coachQuery, setCoachQuery] = useState<string>('');
   const [coachAnswer, setCoachAnswer] = useState<CoachAnswer | null>(null);
+  const [nutritionDayOverride, setNutritionDayOverride] = useState<'auto' | 'training' | 'rest'>(
+    'auto'
+  );
   const [photoPose, setPhotoPose] = useState<'front' | 'side' | 'back'>('front');
   const [photoError, setPhotoError] = useState<string | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -2295,23 +2298,60 @@ export function CoachScreen({
 
         {/* Today's Protein & Calorie Intake Tracker */}
         {onLogDailyNutrition && (() => {
-          const pTarget = periodizedMacros.trainingDay.proteinG;
-          const cTarget = periodizedMacros.trainingDay.calories;
+          const todayDate = getLocalIsoDate();
+          const trainedToday = allMesocycles.some((m) =>
+            m.sessions.some(
+              (s) =>
+                (s.completedAt?.slice(0, 10) === todayDate ||
+                  s.startedAt?.slice(0, 10) === todayDate) &&
+                s.status !== 'skipped'
+            )
+          );
+          const isTrainTarget =
+            nutritionDayOverride === 'training' ||
+            (nutritionDayOverride === 'auto' && trainedToday);
+          const activeTarget = isTrainTarget
+            ? periodizedMacros.trainingDay
+            : periodizedMacros.restDay;
+          const pTarget = activeTarget.proteinG;
+          const cTarget = activeTarget.calories;
           const pPct = Math.min(100, Math.round((todayNutrition.proteinG / Math.max(1, pTarget)) * 100));
           const cPct = Math.min(100, Math.round((todayNutrition.calories / Math.max(1, cTarget)) * 100));
           return (
             <div className="rounded-2xl border border-emerald-500/30 bg-[#0B0E14] p-3 space-y-2.5">
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-bold text-white">Today&apos;s Protein &amp; Calories</span>
-                {(todayNutrition.proteinG > 0 || todayNutrition.calories > 0) && (
-                  <button
-                    type="button"
-                    onClick={() => onLogDailyNutrition({ reset: true })}
-                    className="text-[10px] font-semibold text-slate-400 hover:text-rose-300"
-                  >
-                    Reset
-                  </button>
-                )}
+                <div className="flex items-center gap-1.5">
+                  <div className="flex rounded-lg border border-slate-700 bg-[#141923] p-0.5 text-[10px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setNutritionDayOverride('training')}
+                      className={`rounded-md px-2 py-0.5 ${
+                        isTrainTarget ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
+                      }`}
+                    >
+                      Train Day
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNutritionDayOverride('rest')}
+                      className={`rounded-md px-2 py-0.5 ${
+                        !isTrainTarget ? 'bg-sky-500 text-slate-950' : 'text-slate-400'
+                      }`}
+                    >
+                      Rest Day
+                    </button>
+                  </div>
+                  {(todayNutrition.proteinG > 0 || todayNutrition.calories > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => onLogDailyNutrition({ reset: true })}
+                      className="text-[10px] font-semibold text-slate-400 hover:text-rose-300"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="space-y-1.5 text-[11px] tabular-nums">
                 <div>
@@ -2482,30 +2522,37 @@ export function CoachScreen({
 
         {photoError && <p className="text-[11px] text-rose-400">{photoError}</p>}
 
-        {progressPhotos.length >= 2 && (
-          <div className="space-y-1.5">
-            <div className="text-[11px] font-semibold text-violet-200">
-              Before / After Comparison
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              {[progressPhotos[0], progressPhotos[progressPhotos.length - 1]].map((ph, idx) => (
-                <div
-                  key={`cmp-${ph.id}-${idx}`}
-                  className="overflow-hidden rounded-2xl border border-slate-800 bg-[#0B0E14]"
-                >
-                  <img
-                    src={ph.dataUrl}
-                    alt={`${idx === 0 ? 'Before' : 'Latest'} ${ph.pose} progress photo`}
-                    className="h-40 w-full object-cover"
-                  />
-                  <div className="px-2 py-1 text-[10px] text-slate-300 tabular-nums">
-                    <strong>{idx === 0 ? 'Start' : 'Latest'}</strong> • {ph.date.slice(5)} ({ph.pose})
+        {progressPhotos.length >= 2 && (() => {
+          const samePose = progressPhotos.filter((p) => p.pose === photoPose);
+          const pair =
+            samePose.length >= 2
+              ? [samePose[0], samePose[samePose.length - 1]]
+              : [progressPhotos[0], progressPhotos[progressPhotos.length - 1]];
+          return (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold text-violet-200">
+                Before / After Comparison ({samePose.length >= 2 ? `${photoPose} pose` : 'earliest vs latest'})
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {pair.map((ph, idx) => (
+                  <div
+                    key={`cmp-${ph.id}-${idx}`}
+                    className="overflow-hidden rounded-2xl border border-slate-800 bg-[#0B0E14]"
+                  >
+                    <img
+                      src={ph.dataUrl}
+                      alt={`${idx === 0 ? 'Before' : 'Latest'} ${ph.pose} progress photo`}
+                      className="h-40 w-full object-cover"
+                    />
+                    <div className="px-2 py-1 text-[10px] text-slate-300 tabular-nums">
+                      <strong>{idx === 0 ? 'Start' : 'Latest'}</strong> • {ph.date.slice(5)} ({ph.pose})
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {progressPhotos.length > 0 ? (
           <div className="grid grid-cols-3 gap-2">

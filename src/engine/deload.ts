@@ -330,6 +330,7 @@ export function restoreOriginalSession(session: WorkoutSession): WorkoutSession 
     targetRir: session.preAdapterTargetRir ?? session.targetRir,
     isRecoverySession: false,
     isExpressSession: false,
+    expressMinutes: undefined,
     gymModeLabel: undefined,
     preAdapterExercises: undefined,
     preAdapterTargetRir: undefined,

@@ -303,6 +303,7 @@ export interface WorkoutSession {
   isDeload: boolean;
   isRecoverySession: boolean;
   isExpressSession?: boolean;
+  expressMinutes?: 20 | 30 | 45;
   gymModeLabel?: string;
   /** Snapshot of original exercises before Recovery / Express / Today-Only Gym Mode */
   preAdapterExercises?: SessionExercise[];

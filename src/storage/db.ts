@@ -66,11 +66,17 @@ function readFromLocalStorage(): AppState | null {
 }
 
 function writeToLocalStorage(state: AppState): void {
+  if (typeof localStorage === 'undefined') return;
   try {
-    if (typeof localStorage === 'undefined') return;
     localStorage.setItem(LS_FALLBACK_KEY, JSON.stringify(state));
   } catch {
-    // Ignore quota / private browsing errors
+    // QuotaExceededError (e.g. multiple base64 progress photos): mirror core workout state without photos
+    try {
+      const slim: AppState = { ...state, progressPhotos: [] };
+      localStorage.setItem(LS_FALLBACK_KEY, JSON.stringify(slim));
+    } catch {
+      // Ignore private browsing / hard quota errors
+    }
   }
 }
 

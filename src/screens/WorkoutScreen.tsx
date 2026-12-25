@@ -255,6 +255,7 @@ export function WorkoutScreen({
   const [collapsedExIds, setCollapsedExIds] = useState<Record<string, boolean>>({});
   const [expandedWarmups, setExpandedWarmups] = useState<Record<string, boolean>>({});
   const [editingNoteForId, setEditingNoteForId] = useState<string | null>(null);
+  const [setupNoteDraft, setSetupNoteDraft] = useState<string>('');
   const [settingsForExId, setSettingsForExId] = useState<string | null>(null);
   const [confirmRemoveExId, setConfirmRemoveExId] = useState<string | null>(null);
   const [swapTarget, setSwapTarget] = useState<{
@@ -552,18 +553,24 @@ export function WorkoutScreen({
     ex: SessionExercise,
     set: SetLog,
     def: ExerciseDefinition,
-    exIndex?: number
+    exIndex?: number,
+    overrides?: Partial<SetLog>
   ) => {
     const nextCompleted = !set.completed;
     const fillWeight =
-      set.weight ?? (set.targetWeight > 0 ? set.targetWeight : ex.lastWeight ?? 0);
-    const fillReps = set.reps ?? set.targetRepsMin;
-    const fillRir = set.rir ?? set.targetRir;
+      overrides?.weight !== undefined
+        ? overrides.weight
+        : set.weight ?? (set.targetWeight > 0 ? set.targetWeight : ex.lastWeight ?? 0);
+    const fillReps =
+      overrides?.reps !== undefined ? overrides.reps : set.reps ?? set.targetRepsMin;
+    const fillRir =
+      overrides?.rir !== undefined ? overrides.rir : set.rir ?? set.targetRir;
 
     updateSet(
       ex.id,
       set.id,
       {
+        ...overrides,
         completed: nextCompleted,
         weight: fillWeight,
         reps: fillReps,
@@ -899,8 +906,8 @@ export function WorkoutScreen({
                 </span>
               )}
               {activeSession.isExpressSession && (
-                <span className="rounded-full border border-violet-400/25 bg-violet-500/12 px-2.5 py-0.5 text-[10px] font-semibold text-violet-200">
-                  Express 35m
+                <span className="rounded-full border border-violet-400/25 bg-violet-500/12 px-2.5 py-0.5 text-[10px] font-semibold text-violet-200 tabular-nums">
+                  Express {activeSession.expressMinutes ?? 30}m
                 </span>
               )}
             </div>
@@ -1131,23 +1138,47 @@ export function WorkoutScreen({
                     return;
                   }
                   if (cmd.action === 'log_pain' && cmd.painScore !== undefined) {
+                    const resolvedJoint =
+                      cmd.painJoint ??
+                      activeSet.painJoint ??
+                      (Object.keys(activeDef.jointStress) as JointRegion[]).find(
+                        (j) => (activeDef.jointStress[j] ?? 0) > 0
+                      );
                     updateSet(activeSlot.id, activeSet.id, {
                       painScore: cmd.painScore,
-                      painJoint: cmd.painJoint ?? activeSet.painJoint,
+                      painJoint: resolvedJoint,
                     });
+                    if (cmd.painScore >= 3 && resolvedJoint) {
+                      onRecordPainEvent({
+                        id: `pain-${Date.now()}`,
+                        timestamp: new Date().toISOString(),
+                        exerciseId: activeDef.id,
+                        exerciseName: activeDef.name,
+                        joint: resolvedJoint,
+                        painScore: cmd.painScore,
+                        weight: activeSet.weight ?? null,
+                        reps: activeSet.reps ?? null,
+                        actionTaken:
+                          cmd.painScore >= 5
+                            ? 'Voice-logged red pain — flagged for swap'
+                            : 'Voice-logged amber pain guard',
+                      });
+                    }
                     return;
                   }
                   if (cmd.action === 'log_set') {
-                    updateSet(activeSlot.id, activeSet.id, {
+                    const overrides: Partial<SetLog> = {
                       weight:
                         cmd.weight !== undefined
                           ? cmd.weight
                           : activeSet.weight ?? activeSet.targetWeight,
                       reps: cmd.reps ?? activeSet.reps ?? activeSet.targetRepsMin,
                       rir: cmd.rir !== undefined ? cmd.rir : activeSet.rir ?? activeSet.targetRir,
-                    });
+                    };
                     if (!activeSet.completed) {
-                      toggleSetComplete(activeSlot, activeSet, activeDef);
+                      toggleSetComplete(activeSlot, activeSet, activeDef, undefined, overrides);
+                    } else {
+                      updateSet(activeSlot.id, activeSet.id, overrides);
                     }
                   }
                 }}
@@ -1251,7 +1282,7 @@ export function WorkoutScreen({
               {activeSession.isRecoverySession
                 ? 'Recovery Day active'
                 : activeSession.isExpressSession
-                  ? 'Express 35m active'
+                  ? `Express ${activeSession.expressMinutes ?? 30}m active`
                   : `Gym Mode (${activeSession.gymModeLabel ?? 'Today Only'}) active`}
               {' — next week stays unchanged.'}
             </span>
@@ -2338,15 +2369,16 @@ export function WorkoutScreen({
                           key={`${ex.id}-${def.id}`}
                           type="text"
                           autoFocus
-                          defaultValue={savedSetupNote}
+                          value={setupNoteDraft}
+                          onChange={(e) => setSetupNoteDraft(e.target.value)}
                           placeholder="Seat pin, pad position, handle..."
-                          onBlur={(e) => {
-                            onUpdateExerciseNote(def.id, e.target.value);
+                          onBlur={() => {
+                            onUpdateExerciseNote(def.id, setupNoteDraft);
                             setEditingNoteForId(null);
                           }}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') {
-                              onUpdateExerciseNote(def.id, e.currentTarget.value);
+                              onUpdateExerciseNote(def.id, setupNoteDraft);
                               setEditingNoteForId(null);
                             }
                           }}
@@ -2360,10 +2392,10 @@ export function WorkoutScreen({
                             type="button"
                             onMouseDown={(e) => {
                               e.preventDefault();
-                              const nextVal = savedSetupNote
-                                ? `${savedSetupNote}, ${tag} `
-                                : `${tag} `;
-                              onUpdateExerciseNote(def.id, nextVal);
+                              setSetupNoteDraft((prev) => {
+                                const trimmed = prev.trim();
+                                return trimmed ? `${trimmed}, ${tag} ` : `${tag} `;
+                              });
                             }}
                             className="rounded-lg border border-slate-700 bg-[#0B0E14] px-2 py-0.5 text-[10px] font-semibold text-slate-300"
                           >
@@ -2375,7 +2407,10 @@ export function WorkoutScreen({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setEditingNoteForId(ex.id)}
+                      onClick={() => {
+                        setSetupNoteDraft(savedSetupNote);
+                        setEditingNoteForId(ex.id);
+                      }}
                       className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 hover:text-emerald-300"
                     >
                       <StickyNote className="h-3 w-3 text-emerald-400" />
@@ -2542,7 +2577,7 @@ export function WorkoutScreen({
                       {def.equipment === 'dumbbell' ? ' / DB' : ''}
                     </span>
                     <span>Reps</span>
-                    <span>RIR</span>
+                    <span>{profile.effortDisplay === 'rpe' ? 'RPE' : 'RIR'}</span>
                     <span>Pain</span>
                     <span className="text-center">Done</span>
                   </div>
@@ -2635,7 +2670,8 @@ export function WorkoutScreen({
                             {set.targetWeight > 0
                               ? `${set.targetWeight} ${profile.unit}`
                               : 'Pick'}{' '}
-                            × {set.targetRepsMin}–{set.targetRepsMax} @ {set.targetRir} RIR
+                            × {set.targetRepsMin}–{set.targetRepsMax} @{' '}
+                            {formatEffortLabel(set.targetRir, profile.effortDisplay)}
                           </span>
                           <div className="flex items-center gap-1">
                             {(() => {
@@ -2803,7 +2839,9 @@ export function WorkoutScreen({
                                 {ghostSet.leftReps && ghostSet.rightReps
                                   ? ` (L${ghostSet.leftReps}/R${ghostSet.rightReps})`
                                   : ''}
-                                {ghostSet.rir !== null ? ` @ ${ghostSet.rir} RIR` : ''}
+                                {ghostSet.rir !== null
+                                  ? ` @ ${formatEffortLabel(ghostSet.rir, profile.effortDisplay)}`
+                                  : ''}
                               </span>
                             </span>
                             {!set.completed && !activeSession.isDeload && (
@@ -2883,19 +2921,21 @@ export function WorkoutScreen({
 
                           <div className="relative flex h-11 w-full items-center justify-center rounded-xl border border-slate-700 bg-[#141923] focus-within:border-emerald-500">
                             <span className="pointer-events-none text-sm font-bold text-slate-200 tabular-nums">
-                              {set.rir ?? set.targetRir}
+                              {profile.effortDisplay === 'rpe'
+                                ? 10 - (set.rir ?? set.targetRir)
+                                : set.rir ?? set.targetRir}
                             </span>
                             <select
                               value={set.rir ?? set.targetRir}
                               onChange={(e) =>
                                 updateSet(ex.id, set.id, { rir: Number(e.target.value) })
                               }
-                              aria-label={`Set ${idx + 1} RIR`}
+                              aria-label={`Set ${idx + 1} ${profile.effortDisplay === 'rpe' ? 'RPE' : 'RIR'}`}
                               className="mw-compact-select absolute inset-0 h-full w-full cursor-pointer opacity-0"
                             >
                               {[0, 1, 2, 3, 4, 5].map((r) => (
                                 <option key={r} value={r}>
-                                  {r}
+                                  {formatEffortLabel(r, profile.effortDisplay)}
                                 </option>
                               ))}
                             </select>
@@ -3604,12 +3644,12 @@ export function WorkoutScreen({
             allExercises={allExercises}
             painHistory={painHistory}
             onUpdateSet={updateSet}
-            onToggleSetComplete={(sessionExerciseId, setId) => {
+            onToggleSetComplete={(sessionExerciseId, setId, overrides) => {
               const slot = activeSession.exercises.find((e) => e.id === sessionExerciseId);
               const def = slot ? byId.get(slot.exerciseId) : undefined;
               const setObj = slot?.sets.find((s) => s.id === setId);
               if (slot && def && setObj) {
-                toggleSetComplete(slot, setObj, def);
+                toggleSetComplete(slot, setObj, def, undefined, overrides);
               }
             }}
             onOpenPainPicker={(sessionExerciseId, setObj, def) =>
