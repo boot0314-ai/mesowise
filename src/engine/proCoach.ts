@@ -41,6 +41,8 @@ export interface JointLoadMetric {
   currentWeekLoad: number;
   priorWeekLoad: number;
   spikePct: number | null;
+  /** Acute:Chronic Workload Ratio (current week / rolling prior 1-3w chronic avg) */
+  acwr: number | null;
   status: 'safe' | 'elevated' | 'spike_warning';
   flaggedInProfile: boolean;
   note: string;
@@ -133,6 +135,30 @@ export function auditWeeklyJointLoad(
 
   const cur = sumJointLoad(currentSessions);
   const prev = sumJointLoad(priorSessions);
+  const priorWeeksNums = Array.from(
+    new Set(
+      meso.sessions
+        .filter((s) => s.weekNumber < meso.currentWeek && !s.isDeload)
+        .map((s) => s.weekNumber)
+    )
+  )
+    .sort((a, b) => b - a)
+    .slice(0, 3);
+  const chronicByJoint = new Map<JointRegion, number>();
+  if (priorWeeksNums.length > 0) {
+    const sums = new Map<JointRegion, number>();
+    for (const wk of priorWeeksNums) {
+      const wkLoad = sumJointLoad(
+        meso.sessions.filter((s) => s.weekNumber === wk && !s.isDeload)
+      );
+      for (const j of ALL_JOINTS) {
+        sums.set(j, (sums.get(j) ?? 0) + (wkLoad.totals.get(j) ?? 0));
+      }
+    }
+    for (const j of ALL_JOINTS) {
+      chronicByJoint.set(j, (sums.get(j) ?? 0) / priorWeeksNums.length);
+    }
+  }
   const isOlder = profile.ageTier === '50_64' || profile.ageTier === '65_plus';
 
   const metrics: JointLoadMetric[] = [];
@@ -148,16 +174,25 @@ export function auditWeeklyJointLoad(
     const flagged = profile.joints[joint]?.status !== 'healthy';
     const spikePct =
       prevVal > 0 ? Math.round(((curVal - prevVal) / prevVal) * 100) : null;
+    const chronicVal = chronicByJoint.get(joint) ?? 0;
+    const acwr =
+      chronicVal > 0 ? Number((curVal / chronicVal).toFixed(2)) : null;
 
     const highCeiling = flagged ? (isOlder ? 18 : 24) : isOlder ? 30 : 38;
     let status: JointLoadMetric['status'] = 'safe';
     let note = `${curVal} torque units this week — within safe tendon envelope.`;
 
-    if (spikePct !== null && spikePct >= 25 && curVal >= 10) {
+    if (
+      ((spikePct !== null && spikePct >= 25) || (acwr !== null && acwr >= 1.3)) &&
+      curVal >= 10
+    ) {
       status = 'spike_warning';
-      note = `+${spikePct}% week-over-week jump (${prevVal} → ${curVal} units). Acute >25% tendon spikes elevate flare-up risk.`;
+      note =
+        acwr !== null && acwr >= 1.3
+          ? `Tendon ACWR ${acwr.toFixed(2)}× (${prevVal} → ${curVal} units). Acute:chronic spikes ≥1.30× elevate tendinopathy risk.`
+          : `+${spikePct}% week-over-week jump (${prevVal} → ${curVal} units). Acute >25% tendon spikes elevate flare-up risk.`;
       warnings.push(
-        `${JOINT_LABELS[joint]} workload jumped +${spikePct}% vs last week (${prevVal} → ${curVal}).`
+        `${JOINT_LABELS[joint]} workload spiked (${acwr ? `${acwr.toFixed(2)}× ACWR` : `+${spikePct}%`}, ${prevVal} → ${curVal}).`
       );
     } else if (curVal > highCeiling) {
       status = flagged ? 'spike_warning' : 'elevated';
@@ -177,6 +212,7 @@ export function auditWeeklyJointLoad(
       currentWeekLoad: curVal,
       priorWeekLoad: prevVal,
       spikePct,
+      acwr,
       status,
       flaggedInProfile: flagged,
       note,

@@ -14,6 +14,7 @@ import {
   Clock,
   Dumbbell,
   Flame,
+  Gauge,
   HeartPulse,
   History,
   Link2,
@@ -34,7 +35,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ExerciseGuideModal } from '../components/ExerciseGuideModal';
 import { ExerciseHistoryModal } from '../components/ExerciseHistoryModal';
 import { ExercisePickerModal } from '../components/ExercisePickerModal';
@@ -80,6 +81,7 @@ import {
   shouldSuggestDeloadOrRecovery,
 } from '../engine/feedback';
 import { classifyExerciseBiomechanics } from '../engine/hypertrophyScience';
+import { assessAnthropometryFit } from '../engine/biomechanicsLab';
 import {
   assessExerciseSafety,
   generateSessionBriefing,
@@ -97,6 +99,7 @@ import { getAgeAdjustedRepRange } from '../engine/rirAndMeso';
 import { triggerSetCompleteHaptic } from '../utils/device';
 import {
   AthleteProfile,
+  DailySorenessEntry,
   EquipmentType,
   ExerciseDefinition,
   GymProfilePreset,
@@ -109,8 +112,15 @@ import {
   SessionExercise,
   SetLog,
   SetTechnique,
+  VelocityLogEntry,
   WorkoutSession,
 } from '../types/models';
+
+const VelocityTrackerModal = lazy(() =>
+  import('../components/VelocityTrackerModal').then((m) => ({
+    default: m.VelocityTrackerModal,
+  }))
+);
 
 const SUPERSET_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
@@ -159,6 +169,7 @@ interface WorkoutScreenProps {
   profile: AthleteProfile;
   allExercises: ExerciseDefinition[];
   painHistory: PainEvent[];
+  dailySorenessLog?: DailySorenessEntry[];
   exerciseNotes: Record<string, string>;
   customGymPresets: GymProfilePreset[];
   selectedSessionId: string | null;
@@ -170,6 +181,7 @@ interface WorkoutScreenProps {
   onUpdateProfile: (profile: AthleteProfile) => void;
   onApplyGlobalSwap: (oldExerciseId: string, replacement: ExerciseDefinition, reason: string) => void;
   onUpdateExerciseNote: (exerciseId: string, note: string) => void;
+  onRecordVelocityLog?: (log: VelocityLogEntry) => void;
   onRecordPainEvent: (event: PainEvent) => void;
   onStartRestTimer: (seconds: number, label?: string) => void;
   onAdvanceWeek: (forceDeload?: boolean) => void;
@@ -182,6 +194,7 @@ export function WorkoutScreen({
   profile,
   allExercises,
   painHistory,
+  dailySorenessLog = [],
   exerciseNotes,
   customGymPresets,
   selectedSessionId,
@@ -193,6 +206,7 @@ export function WorkoutScreen({
   onUpdateProfile,
   onApplyGlobalSwap,
   onUpdateExerciseNote,
+  onRecordVelocityLog,
   onRecordPainEvent,
   onStartRestTimer,
   onAdvanceWeek,
@@ -243,6 +257,10 @@ export function WorkoutScreen({
   } | null>(null);
   const [historyExercise, setHistoryExercise] = useState<ExerciseDefinition | null>(null);
   const [guideExercise, setGuideExercise] = useState<ExerciseDefinition | null>(null);
+  const [velocityTarget, setVelocityTarget] = useState<{
+    sessionExerciseId: string;
+    exercise: ExerciseDefinition;
+  } | null>(null);
   const [gymModeOpen, setGymModeOpen] = useState<boolean>(false);
   const [gymModeToast, setGymModeToast] = useState<string | null>(null);
   const [restPickerOpen, setRestPickerOpen] = useState<boolean>(false);
@@ -301,8 +319,8 @@ export function WorkoutScreen({
 
   const spacingAlerts = useMemo(() => {
     if (!activeSession || !meso) return [];
-    return checkMuscleRecoverySpacing(activeSession, meso, profile);
-  }, [activeSession, meso, profile]);
+    return checkMuscleRecoverySpacing(activeSession, meso, profile, Date.now(), dailySorenessLog);
+  }, [activeSession, meso, profile, dailySorenessLog]);
 
   const relevantPrehabProtocols = useMemo(() => {
     if (!activeSession) return [];
@@ -1902,6 +1920,7 @@ export function WorkoutScreen({
                 {/* Badges */}
                 {(() => {
                   const bio = classifyExerciseBiomechanics(def);
+                  const anthroFit = assessAnthropometryFit(def, profile.anthropometry);
                   const bioTone =
                     bio.profile === 'lengthened'
                       ? 'border-violet-400/20 bg-violet-500/10 text-violet-200'
@@ -1912,6 +1931,18 @@ export function WorkoutScreen({
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       <SfrBadge score={def.sfrScore} />
                       <SafetyBadge level={safety.level} />
+                      {anthroFit.badgeLabel && (
+                        <span
+                          className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-bold tracking-[0.015em] ${
+                            anthroFit.tier === 'elite'
+                              ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
+                              : 'border-amber-400/35 bg-amber-500/15 text-amber-200'
+                          }`}
+                          title={anthroFit.momentArmNote}
+                        >
+                          {anthroFit.badgeLabel}
+                        </span>
+                      )}
                       <span
                         className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-[0.015em] ${bioTone}`}
                         title={bio.scienceCue}
@@ -2148,20 +2179,32 @@ export function WorkoutScreen({
                     <span className="font-semibold text-slate-300">Tempo:</span>{' '}
                     {ex.eccentricOverride ?? def.eccentricCue}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPacerExId((cur) => (cur === ex.id ? null : ex.id))
-                    }
-                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-semibold ${
-                      pacerExId === ex.id
-                        ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
-                        : 'border-slate-700 bg-[#0B0E14] text-slate-300 hover:border-amber-400/40'
-                    }`}
-                  >
-                    <Activity className="h-3 w-3 text-amber-400" />
-                    Tempo Pacer
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPacerExId((cur) => (cur === ex.id ? null : ex.id))
+                      }
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-semibold ${
+                        pacerExId === ex.id
+                          ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                          : 'border-slate-700 bg-[#0B0E14] text-slate-300 hover:border-amber-400/40'
+                      }`}
+                    >
+                      <Activity className="h-3 w-3 text-amber-400" />
+                      Tempo Pacer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVelocityTarget({ sessionExerciseId: ex.id, exercise: def })
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:border-sky-400/60"
+                    >
+                      <Gauge className="h-3 w-3 text-sky-400" />
+                      Velocity RIR
+                    </button>
+                  </div>
                 </div>
 
                 {pacerExId === ex.id && (
@@ -2856,6 +2899,61 @@ export function WorkoutScreen({
                   )}
                 </div>
 
+                {/* Personal SFR 1-Tap Micro-Check (Pump vs Joint Wear) */}
+                {completedStraightCount >= 1 && (
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#0B0E14] px-2.5 py-2 text-[10px]">
+                    <div className="flex items-center gap-1">
+                      <span className="font-semibold text-slate-400">Pump</span>
+                      {([1, 2, 3, 4, 5] as const).map((val) => (
+                        <button
+                          key={val}
+                          type="button"
+                          aria-label={`Set pump rating ${val} for ${def.name}`}
+                          onClick={() =>
+                            updateExercise(ex.id, (cur) => ({
+                              ...cur,
+                              pumpRating: cur.pumpRating === val ? undefined : val,
+                            }))
+                          }
+                          className={`h-6 w-6 rounded-md border font-bold tabular-nums ${
+                            ex.pumpRating === val
+                              ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
+                              : 'border-slate-800 bg-[#141923] text-slate-400'
+                          }`}
+                        >
+                          {val}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <span className="font-semibold text-slate-400">Wear</span>
+                      {([1, 2, 3, 4, 5] as const).map((val) => (
+                        <button
+                          key={val}
+                          type="button"
+                          aria-label={`Set joint wear rating ${val} for ${def.name}`}
+                          onClick={() =>
+                            updateExercise(ex.id, (cur) => ({
+                              ...cur,
+                              jointFatigueRating:
+                                cur.jointFatigueRating === val ? undefined : val,
+                            }))
+                          }
+                          className={`h-6 w-6 rounded-md border font-bold tabular-nums ${
+                            ex.jointFatigueRating === val
+                              ? val >= 4
+                                ? 'border-rose-400 bg-rose-500/25 text-rose-200'
+                                : 'border-amber-400 bg-amber-500/25 text-amber-200'
+                              : 'border-slate-800 bg-[#141923] text-slate-400'
+                          }`}
+                        >
+                          {val}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* Live Intra-Session Rep-Drop Fatigue Guard */}
                 {intraHint.repDropAlert && (
                   <div className="mt-3 rounded-2xl border border-amber-500/40 bg-amber-500/12 p-3">
@@ -3230,10 +3328,37 @@ export function WorkoutScreen({
           safety={assessExerciseSafety(guideExercise, profile, painHistory)}
           prs={getExercisePRs(guideExercise.id, allMesocycles)}
           unit={profile.unit}
+          anthropometry={profile.anthropometry}
           setupNote={exerciseNotes[guideExercise.id] ?? ''}
           onSaveSetupNote={(note) => onUpdateExerciseNote(guideExercise.id, note)}
           onClose={() => setGuideExercise(null)}
         />
+      )}
+
+      {velocityTarget && (
+        <Suspense fallback={null}>
+          <VelocityTrackerModal
+            exerciseName={velocityTarget.exercise.name}
+            exerciseId={velocityTarget.exercise.id}
+            muscle={velocityTarget.exercise.primaryMuscle}
+            onApplyObjectiveRir={(rir, log) => {
+              const slot = activeSession.exercises.find(
+                (e) => e.id === velocityTarget.sessionExerciseId
+              );
+              if (slot) {
+                const workingSets = slot.sets.filter((s) => !s.isWarmup);
+                const targetSet =
+                  workingSets.find((s) => !s.completed) ??
+                  workingSets[workingSets.length - 1];
+                if (targetSet) {
+                  updateSet(slot.id, targetSet.id, { rir });
+                }
+              }
+              onRecordVelocityLog?.(log);
+            }}
+            onClose={() => setVelocityTarget(null)}
+          />
+        </Suspense>
       )}
 
       {historyExercise && (

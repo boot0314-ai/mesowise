@@ -18,6 +18,8 @@ export function createInitialAppState(): AppState {
     bodyweightLog: [],
     physiqueLog: [],
     dailyRecoveryLog: [],
+    dailySorenessLog: [],
+    velocityLogs: [],
     savedTemplates: [],
     customGymPresets: [],
   };
@@ -111,6 +113,8 @@ function normalizeAppState(state: AppState): AppState {
     bodyweightLog: Array.isArray(state.bodyweightLog) ? state.bodyweightLog : [],
     physiqueLog: Array.isArray(state.physiqueLog) ? state.physiqueLog : [],
     dailyRecoveryLog: Array.isArray(state.dailyRecoveryLog) ? state.dailyRecoveryLog : [],
+    dailySorenessLog: Array.isArray(state.dailySorenessLog) ? state.dailySorenessLog : [],
+    velocityLogs: Array.isArray(state.velocityLogs) ? state.velocityLogs : [],
     savedTemplates: Array.isArray(state.savedTemplates) ? state.savedTemplates : [],
     customGymPresets: Array.isArray(state.customGymPresets) ? state.customGymPresets : [],
   };

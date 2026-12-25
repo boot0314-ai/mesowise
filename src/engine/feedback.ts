@@ -1,10 +1,12 @@
 import {
   AthleteProfile,
+  DailySorenessEntry,
   JointRegion,
   Mesocycle,
   MuscleGroup,
   MuscleGroupFeedback,
 } from '../types/models';
+import { fitMuscleRecoveryCurves } from './biomechanicsLab';
 import { calibratePersonalLandmarks, getAdaptedLandmarks } from './landmarks';
 
 export interface FeedbackInput {
@@ -192,18 +194,33 @@ export function checkMuscleRecoverySpacing(
   activeSession: Mesocycle['sessions'][number],
   meso: Mesocycle,
   profile: Pick<AthleteProfile, 'ageTier'>,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  dailySorenessLog: DailySorenessEntry[] = []
 ): MuscleSpacingAlert[] {
   if (activeSession.isDeload || activeSession.isRecoverySession || activeSession.status === 'completed') {
     return [];
   }
 
   const isOlder = profile.ageTier === '50_64' || profile.ageTier === '65_plus';
-  const minHours = isOlder ? 48 : 36;
+  const defaultMinHours = isOlder ? 48 : 36;
+  const learnedCurves =
+    dailySorenessLog.length > 0
+      ? new Map(
+          fitMuscleRecoveryCurves([meso], dailySorenessLog, profile).map((c) => [
+            c.muscle,
+            c,
+          ])
+        )
+      : null;
   const targetMuscles = new Set(activeSession.exercises.map((e) => e.muscle));
   const alerts: MuscleSpacingAlert[] = [];
 
   for (const muscle of targetMuscles) {
+    const learned = learnedCurves?.get(muscle);
+    const minHours =
+      learned && learned.confidence === 'learned'
+        ? learned.estimatedHours
+        : defaultMinHours;
     let mostRecentMs = 0;
     for (const sess of meso.sessions) {
       if (sess.id === activeSession.id || sess.status !== 'completed') continue;

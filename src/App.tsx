@@ -34,6 +34,7 @@ import {
   AthleteProfile,
   BodyweightEntry,
   DailyRecoveryEntry,
+  DailySorenessEntry,
   ExerciseDefinition,
   GymProfilePreset,
   JointRegion,
@@ -45,6 +46,7 @@ import {
   PainEvent,
   PhysiqueEntry,
   SessionExercise,
+  VelocityLogEntry,
   WorkoutSession,
 } from './types/models';
 import {
@@ -736,6 +738,44 @@ export function App() {
     });
   };
 
+  const handleToggleDailySoreness = (muscle: MuscleGroup) => {
+    const today = getLocalIsoDate();
+    setAppState((prev) => {
+      if (!prev) return prev;
+      const existing = prev.dailySorenessLog ?? [];
+      const cur = existing.find((e) => e.date === today) ?? {
+        date: today,
+        ratings: {},
+      };
+      const curVal = cur.ratings[muscle] ?? 0;
+      const nextVal = ((curVal + 1) % 4) as 0 | 1 | 2 | 3;
+      const nextRatings = { ...cur.ratings };
+      if (nextVal === 0) {
+        delete nextRatings[muscle];
+      } else {
+        nextRatings[muscle] = nextVal;
+      }
+      const filtered = existing.filter((e) => e.date !== today);
+      const hasAny = Object.keys(nextRatings).length > 0;
+      const nextEntry: DailySorenessEntry = { date: today, ratings: nextRatings };
+      return {
+        ...prev,
+        dailySorenessLog: hasAny ? [...filtered, nextEntry].slice(-90) : filtered,
+      };
+    });
+  };
+
+  const handleRecordVelocityLog = (entry: VelocityLogEntry) => {
+    setAppState((prev) =>
+      prev
+        ? {
+            ...prev,
+            velocityLogs: [...(prev.velocityLogs ?? []), entry].slice(-120),
+          }
+        : prev
+    );
+  };
+
   const handleTriggerJointFlareUp = (
     joint: JointRegion,
     status: JointStatus,
@@ -1097,6 +1137,7 @@ export function App() {
           profile={appState.profile}
           allExercises={allExercises}
           painHistory={appState.painHistory}
+          dailySorenessLog={appState.dailySorenessLog ?? []}
           exerciseNotes={appState.exerciseNotes ?? {}}
           customGymPresets={appState.customGymPresets ?? []}
           selectedSessionId={selectedWorkoutSessionId}
@@ -1108,6 +1149,7 @@ export function App() {
           onUpdateProfile={handleUpdateProfile}
           onApplyGlobalSwap={handleApplyGlobalSwap}
           onUpdateExerciseNote={handleUpdateExerciseNote}
+          onRecordVelocityLog={handleRecordVelocityLog}
           onRecordPainEvent={(ev: PainEvent) =>
             setAppState((prev) =>
               prev ? { ...prev, painHistory: [...prev.painHistory, ev] } : prev
@@ -1163,6 +1205,9 @@ export function App() {
             onDeletePhysiqueEntry={handleDeletePhysiqueEntry}
             dailyRecoveryLog={appState.dailyRecoveryLog ?? []}
             onToggleDailyRecovery={handleToggleDailyRecovery}
+            dailySorenessLog={appState.dailySorenessLog ?? []}
+            velocityLogs={appState.velocityLogs ?? []}
+            onToggleDailySoreness={handleToggleDailySoreness}
             onUpdateProfile={handleUpdateProfile}
             onTriggerJointFlareUp={handleTriggerJointFlareUp}
             onApplyGlobalSwap={handleApplyGlobalSwap}

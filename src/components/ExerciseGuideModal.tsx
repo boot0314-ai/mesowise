@@ -2,8 +2,10 @@ import { ExternalLink, Pencil, Plus, StickyNote, Trash2, Trophy, X } from 'lucid
 import { useEffect, useState } from 'react';
 import { EQUIPMENT_LABELS, JOINT_LABELS, MUSCLE_LABELS } from '../data/constants';
 import { ExercisePRStats } from '../engine/analytics';
+import { assessAnthropometryFit } from '../engine/biomechanicsLab';
 import { classifyExerciseBiomechanics } from '../engine/hypertrophyScience';
 import {
+  AnthropometryProfile,
   ExerciseDefinition,
   JointRegion,
   SafetyAssessment,
@@ -16,6 +18,7 @@ interface ExerciseGuideModalProps {
   safety: SafetyAssessment;
   prs: ExercisePRStats;
   unit: WeightUnit;
+  anthropometry?: AnthropometryProfile;
   setupNote: string;
   onSaveSetupNote: (note: string) => void;
   onAddToWorkout?: (exercise: ExerciseDefinition) => void;
@@ -29,6 +32,7 @@ export function ExerciseGuideModal({
   safety,
   prs,
   unit,
+  anthropometry,
   setupNote,
   onSaveSetupNote,
   onAddToWorkout,
@@ -92,6 +96,7 @@ export function ExerciseGuideModal({
           {/* Direct & 0.5x Fractional Synergists + Strength-Curve Profile */}
           {(() => {
             const bio = classifyExerciseBiomechanics(exercise);
+            const anthroFit = assessAnthropometryFit(exercise, anthropometry);
             return (
               <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] px-3.5 py-2.5 text-xs space-y-1.5">
                 <div>
@@ -117,6 +122,34 @@ export function ExerciseGuideModal({
                   </span>
                   <p className="mt-0.5 text-[11px] text-slate-400">{bio.scienceCue}</p>
                 </div>
+                {anthropometry && (
+                  <div className="border-t border-white/[0.06] pt-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-300">
+                        Skeletal Leverage Fit:
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                          anthroFit.tier === 'elite'
+                            ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                            : anthroFit.tier === 'suboptimal'
+                              ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                              : 'border-slate-700 bg-slate-800/70 text-slate-300'
+                        }`}
+                      >
+                        {anthroFit.leverageScore}/10
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-400">
+                      {anthroFit.momentArmNote}
+                    </p>
+                    {anthroFit.recommendation && (
+                      <p className="mt-0.5 text-[11px] text-amber-300">
+                        {anthroFit.recommendation}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })()}

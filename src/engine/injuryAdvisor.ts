@@ -12,6 +12,7 @@ import {
   SwapCandidate,
   WorkoutSession,
 } from '../types/models';
+import { assessAnthropometryFit } from './biomechanicsLab';
 
 const LEVEL_RANK: Record<SafetyLevel, number> = {
   safe: 0,
@@ -224,8 +225,9 @@ export function recommendJointFriendlySwaps(
       }
     }
 
-    // SFR & axial fatigue efficiency
-    rankScore += ex.sfrScore * 5;
+    // SFR, axial fatigue efficiency & personalized anthropometry leverage fit
+    const anthroFit = assessAnthropometryFit(ex, profile.anthropometry);
+    rankScore += ex.sfrScore * 5 + anthroFit.delta * 6;
     if (ex.axialLoad === 'none') rankScore += 16;
     else if (ex.axialLoad === 'low') rankScore += 10;
     else if (ex.axialLoad === 'moderate') rankScore += 2;
@@ -242,6 +244,9 @@ export function recommendJointFriendlySwaps(
       } else if (targetStress === 0) {
         rationaleParts.push(`Zero ${JOINT_LABELS[painJoint].toLowerCase()} stress`);
       }
+    }
+    if (anthroFit.tier === 'elite' && anthroFit.badgeLabel) {
+      rationaleParts.push(anthroFit.badgeLabel);
     }
     rationaleParts.push(`SFR ${ex.sfrScore.toFixed(1)}/10`);
     if (ex.axialLoad === 'none') {

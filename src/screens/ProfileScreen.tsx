@@ -6,6 +6,7 @@ import {
   HardDrive,
   Plus,
   RotateCcw,
+  Ruler,
   ShieldAlert,
   Smartphone,
   Trash2,
@@ -22,9 +23,11 @@ import {
   JOINT_STATUS_LABELS,
 } from '../data/constants';
 import { exportWorkoutsToCsv, getLocalIsoDate } from '../engine/analytics';
+import { deriveAnthropometryFromMeasurements } from '../engine/biomechanicsLab';
 import { exportStateJson, importStateJson } from '../storage/db';
 import {
   AgeTier,
+  AnthropometryProfile,
   AppState,
   AthleteProfile,
   EquipmentType,
@@ -32,6 +35,8 @@ import {
   GymProfilePreset,
   JointRegion,
   JointStatus,
+  LimbRatioTier,
+  RibcageTier,
   WeightUnit,
 } from '../types/models';
 import {
@@ -139,6 +144,24 @@ export function ProfileScreen({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [newGymName, setNewGymName] = useState('');
+  const [showTapeCalc, setShowTapeCalc] = useState(false);
+  const [tapeHeight, setTapeHeight] = useState('');
+  const [tapeArmSpan, setTapeArmSpan] = useState('');
+  const [tapeFemur, setTapeFemur] = useState('');
+  const [tapeTorso, setTapeTorso] = useState('');
+
+  const curAnthro: AnthropometryProfile = profile.anthropometry ?? {
+    femurRatio: 'average',
+    armSpan: 'average',
+    ribcageDepth: 'average',
+  };
+
+  const updateAnthro = (patch: Partial<AnthropometryProfile>) => {
+    onUpdateProfile({
+      ...profile,
+      anthropometry: { ...curAnthro, ...patch },
+    });
+  };
 
   const allGymPresets = [...BUILTIN_GYM_PRESETS, ...customGymPresets];
 
@@ -431,6 +454,178 @@ export function ProfileScreen({
           >
             {profile.restNotificationsEnabled ? 'Enabled' : 'Enable'}
           </button>
+        </div>
+      </div>
+
+      {/* Biomechanical Anthropometry & Leverage Profile */}
+      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <Ruler className="h-4 w-4 text-violet-400" />
+            Biomechanical Anthropometry &amp; Leverage
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowTapeCalc((v) => !v)}
+            className="rounded-full border border-violet-500/35 bg-violet-500/12 px-2.5 py-1 text-[10px] font-bold text-violet-200"
+          >
+            {showTapeCalc ? 'Hide Tape Calc' : 'Auto-Compute from Tape'}
+          </button>
+        </div>
+        <p className="text-[11px] text-slate-400">
+          Tailors moment-arm scoring, exercise swap rankings, and leverage cues to your
+          individual bone ratios.
+        </p>
+
+        {showTapeCalc && (
+          <div className="rounded-2xl border border-violet-500/25 bg-[#0B0E14] p-3 space-y-2.5">
+            <div className="text-[11px] font-semibold text-violet-200">
+              Enter ratios in cm or inches (units cancel out):
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="text-[10px] text-slate-400">Height</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  value={tapeHeight}
+                  onChange={(e) => setTapeHeight(e.target.value)}
+                  placeholder="e.g. 180"
+                  className="mt-0.5 h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-xs text-white tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] text-slate-400">Arm Span</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  value={tapeArmSpan}
+                  onChange={(e) => setTapeArmSpan(e.target.value)}
+                  placeholder="e.g. 186"
+                  className="mt-0.5 h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-xs text-white tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] text-slate-400">Femur (opt.)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  value={tapeFemur}
+                  onChange={(e) => setTapeFemur(e.target.value)}
+                  placeholder="e.g. 46"
+                  className="mt-0.5 h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-xs text-white tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] text-slate-400">Torso (opt.)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  value={tapeTorso}
+                  onChange={(e) => setTapeTorso(e.target.value)}
+                  placeholder="e.g. 52"
+                  className="mt-0.5 h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2 text-xs text-white tabular-nums"
+                />
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={!Number(tapeHeight) || !Number(tapeArmSpan)}
+              onClick={() => {
+                const h = Number(tapeHeight);
+                const as = Number(tapeArmSpan);
+                const fm = Number(tapeFemur) || undefined;
+                const tr = Number(tapeTorso) || undefined;
+                if (h > 0 && as > 0) {
+                  const derived = deriveAnthropometryFromMeasurements(h, as, fm, tr);
+                  const nextAnthro: AnthropometryProfile = {
+                    ...curAnthro,
+                    armSpan: derived.armSpan,
+                    femurRatio: derived.femurRatio ?? curAnthro.femurRatio,
+                  };
+                  onUpdateProfile({ ...profile, anthropometry: nextAnthro });
+                  setShowTapeCalc(false);
+                  setStatusMsg(
+                    `Computed leverage: ${nextAnthro.femurRatio} femur/torso, ${nextAnthro.armSpan} arm span.`
+                  );
+                }
+              }}
+              className="h-9 w-full rounded-xl bg-violet-500 text-xs font-bold text-slate-950 disabled:opacity-40"
+            >
+              Compute Moment-Arm Profile
+            </button>
+          </div>
+        )}
+
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold text-slate-200">Femur-to-Torso</div>
+              <div className="text-[10px] text-slate-500">Squat depth &amp; lumbar lever</div>
+            </div>
+            <div className="flex rounded-xl border border-slate-700 bg-[#0B0E14] p-1">
+              {(['short', 'average', 'long'] as LimbRatioTier[]).map((tier) => (
+                <button
+                  key={tier}
+                  type="button"
+                  onClick={() => updateAnthro({ femurRatio: tier })}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold capitalize ${
+                    curAnthro.femurRatio === tier
+                      ? 'bg-violet-500 text-slate-950'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  {tier}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold text-slate-200">Arm Span</div>
+              <div className="text-[10px] text-slate-500">Press ROM &amp; pull leverage</div>
+            </div>
+            <div className="flex rounded-xl border border-slate-700 bg-[#0B0E14] p-1">
+              {(['short', 'average', 'long'] as LimbRatioTier[]).map((tier) => (
+                <button
+                  key={tier}
+                  type="button"
+                  onClick={() => updateAnthro({ armSpan: tier })}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold capitalize ${
+                    curAnthro.armSpan === tier
+                      ? 'bg-violet-500 text-slate-950'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  {tier}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold text-slate-200">Ribcage Depth</div>
+              <div className="text-[10px] text-slate-500">Pec stretch vs. shoulder stress</div>
+            </div>
+            <div className="flex rounded-xl border border-slate-700 bg-[#0B0E14] p-1">
+              {(['shallow', 'average', 'deep'] as RibcageTier[]).map((tier) => (
+                <button
+                  key={tier}
+                  type="button"
+                  onClick={() => updateAnthro({ ribcageDepth: tier })}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold capitalize ${
+                    curAnthro.ribcageDepth === tier
+                      ? 'bg-violet-500 text-slate-950'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  {tier}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
 

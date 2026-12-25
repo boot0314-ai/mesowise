@@ -420,6 +420,7 @@ export function LibraryScreen({
           safety={detailSafety}
           prs={detailPrs}
           unit={profile.unit}
+          anthropometry={profile.anthropometry}
           setupNote={exerciseNotes[detailEx.id] ?? ''}
           onSaveSetupNote={(note) => onUpdateExerciseNote(detailEx.id, note)}
           onAddToWorkout={hasActiveMeso ? onAddToWorkout : undefined}

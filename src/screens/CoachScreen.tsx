@@ -42,6 +42,14 @@ import {
 } from '../engine/analytics';
 import { shouldSuggestDeloadOrRecovery } from '../engine/feedback';
 import {
+  analyzeFiberTypeProfile,
+  analyzeGrowthAttribution,
+  analyzeIntraMuscularDivisions,
+  analyzePersonalSfrCurves,
+  fitMuscleRecoveryCurves,
+  forecastAutoDeload,
+} from '../engine/biomechanicsLab';
+import {
   analyzeFrequencyAndDiminishingReturns,
   analyzeRegionalCoverage,
   analyzeRepZoneDistribution,
@@ -66,6 +74,7 @@ import {
   AthleteProfile,
   BodyweightEntry,
   DailyRecoveryEntry,
+  DailySorenessEntry,
   ExerciseDefinition,
   JointRegion,
   JointStatus,
@@ -75,6 +84,7 @@ import {
   NutritionGoal,
   PainEvent,
   PhysiqueEntry,
+  VelocityLogEntry,
 } from '../types/models';
 
 interface CoachScreenProps {
@@ -91,6 +101,9 @@ interface CoachScreenProps {
   onDeletePhysiqueEntry: (entryId: string) => void;
   dailyRecoveryLog: DailyRecoveryEntry[];
   onToggleDailyRecovery: (pillar: keyof Omit<DailyRecoveryEntry, 'date'>) => void;
+  dailySorenessLog?: DailySorenessEntry[];
+  velocityLogs?: VelocityLogEntry[];
+  onToggleDailySoreness?: (muscle: MuscleGroup) => void;
   onUpdateProfile: (profile: AthleteProfile) => void;
   onTriggerJointFlareUp: (joint: JointRegion, status: JointStatus, note: string) => void;
   onApplyGlobalSwap: (oldExerciseId: string, replacement: ExerciseDefinition, reason: string) => void;
@@ -191,6 +204,9 @@ export function CoachScreen({
   onDeletePhysiqueEntry,
   dailyRecoveryLog,
   onToggleDailyRecovery,
+  dailySorenessLog = [],
+  velocityLogs = [],
+  onToggleDailySoreness,
   onUpdateProfile,
   onTriggerJointFlareUp,
   onApplyGlobalSwap,
@@ -415,6 +431,76 @@ export function CoachScreen({
   const regionalCoverage = useMemo(
     () => analyzeRegionalCoverage(currentWeekSessions, allExercises),
     [currentWeekSessions, allExercises]
+  );
+
+  const intraDivisions = useMemo(
+    () => analyzeIntraMuscularDivisions(currentWeekSessions, allExercises),
+    [currentWeekSessions, allExercises]
+  );
+
+  const fiberProfile = useMemo(
+    () => analyzeFiberTypeProfile(allMesocycles, velocityLogs, allExercises),
+    [allMesocycles, velocityLogs, allExercises]
+  );
+
+  const growthAttribution = useMemo(
+    () => analyzeGrowthAttribution(allMesocycles, physiqueLog, allExercises, lengthUnit),
+    [allMesocycles, physiqueLog, allExercises, lengthUnit]
+  );
+
+  const recoveryCurves = useMemo(
+    () => fitMuscleRecoveryCurves(allMesocycles, dailySorenessLog, profile),
+    [allMesocycles, dailySorenessLog, profile]
+  );
+
+  const autoDeloadForecast = useMemo(() => {
+    const metrics = weeklyReview?.jointAudit.metrics ?? [];
+    const jointWarningsCount = metrics.filter((m) => m.status === 'spike_warning').length;
+    const acwrs = metrics
+      .map((m) => m.acwr)
+      .filter((v): v is number => v !== null && Number.isFinite(v));
+    const maxAcwr = acwrs.length > 0 ? Math.max(...acwrs) : null;
+    return forecastAutoDeload(
+      meso,
+      allMesocycles,
+      allExercises,
+      profile,
+      dailyRecoveryLog,
+      dailySorenessLog,
+      jointWarningsCount,
+      maxAcwr
+    );
+  }, [
+    meso,
+    allMesocycles,
+    allExercises,
+    profile,
+    dailyRecoveryLog,
+    dailySorenessLog,
+    weeklyReview,
+  ]);
+
+  const sfrRetirementAlerts = useMemo(
+    () =>
+      analyzePersonalSfrCurves(meso, allMesocycles, allExercises, (ex) => {
+        const candidates = recommendJointFriendlySwaps(
+          ex,
+          allExercises,
+          profile,
+          undefined,
+          5,
+          painHistory
+        );
+        return candidates[0]
+          ? { exercise: candidates[0].exercise, rationale: candidates[0].rationale }
+          : null;
+      }),
+    [meso, allMesocycles, allExercises, profile, painHistory]
+  );
+
+  const todaySorenessRatings = useMemo(
+    () => dailySorenessLog.find((e) => e.date === getLocalIsoDate())?.ratings ?? {},
+    [dailySorenessLog]
   );
 
   const repZoneDist = useMemo(
@@ -766,6 +852,75 @@ export function CoachScreen({
         </div>
       )}
 
+      {/* Auto-Deload Prophet (Proactive 1-2 Week Fatigue Forecast) */}
+      <div
+        className={`rounded-3xl border bg-[#141923] p-4 space-y-3 ${
+          autoDeloadForecast.status === 'red'
+            ? 'border-rose-500/45'
+            : autoDeloadForecast.status === 'amber'
+              ? 'border-amber-500/40'
+              : 'border-[#1E2635]'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <Gauge className="h-4 w-4 text-sky-400" />
+            Auto-Deload Prophet
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="rounded-full border border-slate-700 bg-[#0B0E14] px-2 py-0.5 text-[10px] font-bold text-slate-300 tabular-nums">
+              Risk {autoDeloadForecast.riskScore}/100
+            </span>
+            <span
+              className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                autoDeloadForecast.status === 'red'
+                  ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
+                  : autoDeloadForecast.status === 'amber'
+                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                    : 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
+              }`}
+            >
+              {autoDeloadForecast.badge}
+            </span>
+          </div>
+        </div>
+        <div>
+          <div className="text-xs font-bold text-white">{autoDeloadForecast.headline}</div>
+          <p className="mt-0.5 text-[11px] leading-relaxed text-slate-300">
+            {autoDeloadForecast.recommendation}
+          </p>
+        </div>
+        {autoDeloadForecast.signals.length > 0 && (
+          <div className="space-y-1.5">
+            {autoDeloadForecast.signals.map((sig) => (
+              <div
+                key={sig.label}
+                className="flex items-start justify-between gap-2 rounded-xl border border-slate-800 bg-[#0B0E14] px-3 py-2 text-[11px]"
+              >
+                <div>
+                  <span className="font-bold text-slate-200">{sig.label}: </span>
+                  <span className="text-slate-400">{sig.detail}</span>
+                </div>
+                {sig.score > 0 && (
+                  <span className="shrink-0 font-bold text-amber-300 tabular-nums">
+                    +{sig.score}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        {autoDeloadForecast.weeksUntilDeload === 0 && meso && (
+          <button
+            type="button"
+            onClick={onTriggerEarlyDeload}
+            className="h-9 w-full rounded-xl bg-amber-500 text-xs font-bold text-slate-950"
+          >
+            Start Proactive Deload Week Now
+          </button>
+        )}
+      </div>
+
       {/* Weekly Joint Torque & Axial Load Audit */}
       {meso && weeklyReview && weeklyReview.jointAudit.metrics.length > 0 && (
         <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
@@ -803,6 +958,19 @@ export function CoachScreen({
                     </span>
                     <span className="text-[11px] text-slate-300 tabular-nums">
                       <strong>{jm.currentWeekLoad}</strong> torque units
+                      {jm.acwr !== null && (
+                        <span
+                          className={`ml-1.5 rounded-full border px-1.5 py-0.5 text-[9px] font-bold ${
+                            jm.acwr >= 1.3
+                              ? 'border-rose-500/50 bg-rose-500/15 text-rose-300'
+                              : jm.acwr >= 1.15
+                                ? 'border-amber-500/45 bg-amber-500/15 text-amber-200'
+                                : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                          }`}
+                        >
+                          {jm.acwr.toFixed(2)}× ACWR
+                        </span>
+                      )}
                       {jm.spikePct !== null && (
                         <span
                           className={`ml-1 font-bold ${
@@ -1207,6 +1375,40 @@ export function CoachScreen({
           </div>
         )}
 
+        {sfrRetirementAlerts.map((alert) => (
+          <div
+            key={`sfr-retire-${alert.exerciseId}`}
+            className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-3.5 text-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-bold text-rose-300">
+                <RefreshCw className="h-3.5 w-3.5" />
+                Exercise Retirement Alert: {alert.exerciseName}
+              </div>
+              <span className="rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-200 tabular-nums">
+                Net SFR {alert.latestNetSfr > 0 ? `+${alert.latestNetSfr}` : alert.latestNetSfr}
+              </span>
+            </div>
+            <p className="mt-1 text-slate-200">{alert.reason}</p>
+            {alert.recommendedSwap && (
+              <button
+                type="button"
+                onClick={() =>
+                  onApplyGlobalSwap(
+                    alert.exerciseId,
+                    alert.recommendedSwap!,
+                    alert.swapRationale
+                  )
+                }
+                className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl bg-rose-500 px-3 py-1.5 text-[11px] font-bold text-white"
+              >
+                <ArrowRightLeft className="h-3.5 w-3.5" />
+                Retire &amp; Swap → {alert.recommendedSwap.name}
+              </button>
+            )}
+          </div>
+        ))}
+
         {weeklyReview?.staleAlerts.map((alert) => (
           <div
             key={`stale-${alert.exerciseId}`}
@@ -1600,6 +1802,59 @@ export function CoachScreen({
         )}
       </div>
 
+      {/* Growth Attribution Engine (n-of-1 Lab) */}
+      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <TrendingUp className="h-4 w-4 text-violet-400" />
+            Growth Attribution Engine (n-of-1 Lab)
+          </div>
+          <span className="rounded-full border border-violet-500/35 bg-violet-500/12 px-2.5 py-0.5 text-[10px] font-bold text-violet-200 tabular-nums">
+            {growthAttribution.windowsAnalyzed} block{growthAttribution.windowsAnalyzed === 1 ? '' : 's'}
+          </span>
+        </div>
+
+        <p className="rounded-xl border border-slate-800 bg-[#0B0E14] px-3 py-2 text-[11px] text-slate-300">
+          {growthAttribution.pumpCorrelationNote}
+        </p>
+
+        {growthAttribution.ready ? (
+          <div className="space-y-2">
+            {growthAttribution.items.slice(0, 6).map((item) => (
+              <div
+                key={item.exerciseId}
+                className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3 text-xs space-y-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-white">{item.exerciseName}</span>
+                  <span
+                    className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                      item.verdict === 'top_grower'
+                        ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
+                        : item.verdict === 'low_return'
+                          ? 'border-amber-500/45 bg-amber-500/15 text-amber-200'
+                          : 'border-sky-500/40 bg-sky-500/12 text-sky-200'
+                    }`}
+                  >
+                    {item.verdict === 'top_grower'
+                      ? 'Top Grower'
+                      : item.verdict === 'low_return'
+                        ? 'Low Return'
+                        : 'Solid'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400">{item.summary}</p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-dashed border-slate-800 bg-[#0B0E14] px-3 py-2.5 text-[11px] text-slate-400">
+            Log at least 2 tape check-ins above with completed workouts between them to see which
+            specific exercises produced the highest measured site growth per 10 sets.
+          </div>
+        )}
+      </div>
+
       {/* Periodized Macro & Calorie Coach (Training vs Rest Day Carb Cycling) */}
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
@@ -1975,6 +2230,115 @@ export function CoachScreen({
         </div>
       )}
 
+      {/* Intra-Muscular Functional Divisions Heat Map (17 Divisions) */}
+      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-white">
+              Intra-Muscular Functional Divisions Heat Map
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              17 fiber-level divisions (e.g., Iliac vs. Thoracic Lat, Clavicular vs. Sternal Pec).
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-2.5">
+          {intraDivisions.map((row) => (
+            <div
+              key={row.muscle}
+              className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3 space-y-2"
+            >
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-white">{row.muscleLabel}</span>
+                <span className="text-[11px] text-slate-400 tabular-nums">
+                  {row.coveragePct}% covered • {row.totalSets} sets
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {row.divisions.map((div) => {
+                  const tone =
+                    div.status === 'active'
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                      : div.status === 'low'
+                        ? 'border-amber-500/40 bg-amber-500/12 text-amber-200'
+                        : 'border-slate-700 bg-[#141923] text-slate-400';
+                  return (
+                    <div
+                      key={div.id}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[10.5px] font-semibold ${tone}`}
+                    >
+                      <span>{div.label}</span>
+                      <span className="opacity-80 tabular-nums">{div.sets}s</span>
+                      {div.status === 'dormant' && onBrowseLibraryForGap && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onBrowseLibraryForGap(
+                              row.muscle,
+                              div.targetProfile === 'all' ? 'lengthened' : div.targetProfile,
+                              div.filterQuery
+                            )
+                          }
+                          className="ml-0.5 rounded-md bg-violet-500/25 px-1.5 py-0.5 text-[9.5px] font-bold text-violet-200 hover:bg-violet-500/40"
+                        >
+                          Target →
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Fiber-Type Decay Profiler */}
+      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <Activity className="h-4 w-4 text-sky-400" />
+            Fiber-Type Decay Profiler
+          </div>
+          <span className="rounded-full border border-slate-700 bg-[#0B0E14] px-2.5 py-0.5 text-[10px] font-bold text-slate-300 tabular-nums">
+            {fiberProfile.totalSamples} decay sample{fiberProfile.totalSamples === 1 ? '' : 's'}
+          </span>
+        </div>
+
+        {fiberProfile.items.length > 0 ? (
+          <div className="space-y-2">
+            {fiberProfile.items.map((item) => (
+              <div
+                key={item.muscle}
+                className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3 text-xs space-y-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-white">{MUSCLE_LABELS[item.muscle]}</span>
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                      item.profile === 'fast_twitch'
+                        ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                        : item.profile === 'slow_twitch'
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                          : 'border-sky-500/40 bg-sky-500/15 text-sky-200'
+                    }`}
+                  >
+                    {item.label} • {item.recommendedRepRange}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400">{item.rationale}</p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="rounded-xl border border-dashed border-slate-800 bg-[#0B0E14] px-3 py-2.5 text-[11px] text-slate-400">
+            Use <strong>Velocity RIR</strong> during workouts (or complete 2+ constant-load working
+            sets per muscle) to profile your fast- vs. slow-twitch fatigue curves and optimal rep ranges.
+          </p>
+        )}
+      </div>
+
       {/* Weekly Volume Landmarks (Direct + 0.5x Fractional Synergists) */}
       {effectiveVolumeRows.length > 0 && (
         <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
@@ -2100,6 +2464,70 @@ export function CoachScreen({
 
       {coachTab === 'joints' && (
         <>
+      {/* Personal Learned Recovery Curves & 10s Daily Soreness Tap */}
+      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <Activity className="h-4 w-4 text-emerald-400" />
+            Learned Recovery Curves &amp; 10s Soreness Tap
+          </div>
+          <span className="rounded-full border border-slate-700 bg-[#0B0E14] px-2 py-0.5 text-[10px] font-bold text-slate-300">
+            Today
+          </span>
+        </div>
+        <p className="text-[11px] text-slate-400">
+          Tap any muscle to cycle today&apos;s soreness (Fresh → Mild → Sore → Wrecked). MesoWise
+          learns your personal recovery hours and updates session spacing alerts.
+        </p>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          {recoveryCurves.map((rc) => {
+            const rating = todaySorenessRatings[rc.muscle] ?? 0;
+            const ratingLabel =
+              rating === 0
+                ? 'Fresh'
+                : rating === 1
+                  ? 'Mild'
+                  : rating === 2
+                    ? 'Sore'
+                    : 'Wrecked';
+            const tone =
+              rating === 3
+                ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
+                : rating === 2
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                  : rating === 1
+                    ? 'border-sky-500/45 bg-sky-500/12 text-sky-200'
+                    : 'border-slate-800 bg-[#0B0E14] text-slate-300';
+            return (
+              <button
+                key={rc.muscle}
+                type="button"
+                onClick={() => onToggleDailySoreness?.(rc.muscle)}
+                className={`flex flex-col rounded-xl border p-2.5 text-left transition ${tone}`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="truncate text-xs font-bold text-white">
+                    {MUSCLE_LABELS[rc.muscle]}
+                  </span>
+                  <span className="shrink-0 text-[10px] font-bold">{ratingLabel}</span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[10px] opacity-80 tabular-nums">
+                  <span>
+                    ~{rc.estimatedHours}h • {rc.recommendedFrequency}
+                  </span>
+                  {rc.confidence === 'learned' && (
+                    <span className="rounded bg-emerald-500/20 px-1 text-[9px] font-bold text-emerald-300">
+                      Learned
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Active Joint Flags, Pain Trend & Flare-Up Wizard */}
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">

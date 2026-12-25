@@ -8,6 +8,20 @@ export type NutritionGoal = 'lean_bulk' | 'recomp' | 'cut';
 
 export type AgeTier = 'under_35' | '35_49' | '50_64' | '65_plus';
 
+export type LimbRatioTier = 'short' | 'average' | 'long';
+
+export type RibcageTier = 'shallow' | 'average' | 'deep';
+
+export interface AnthropometryProfile {
+  femurRatio: LimbRatioTier;
+  armSpan: LimbRatioTier;
+  ribcageDepth: RibcageTier;
+  heightCm?: number;
+  wingspanCm?: number;
+  femurCm?: number;
+  torsoCm?: number;
+}
+
 export type JointRegion =
   | 'shoulder'
   | 'lower_back'
@@ -112,6 +126,26 @@ export interface DailyRecoveryEntry {
   steps7k: boolean;
 }
 
+export interface DailySorenessEntry {
+  /** Local ISO date string YYYY-MM-DD */
+  date: string;
+  /** 0 = fresh, 1 = mild, 2 = sore, 3 = wrecked */
+  ratings: Partial<Record<MuscleGroup, 0 | 1 | 2 | 3>>;
+}
+
+export interface VelocityLogEntry {
+  id: string;
+  timestamp: string;
+  exerciseId: string;
+  muscle: MuscleGroup;
+  mode: 'camera' | 'tap';
+  repsDetected: number;
+  peakVelocity: number;
+  velocityLossPct: number;
+  objectiveRir: number;
+  repVelocities: number[];
+}
+
 export type AxialLoadLevel = 'none' | 'low' | 'moderate' | 'high';
 
 export type MusclePriority = 'grow' | 'maintain' | 'low';
@@ -176,6 +210,8 @@ export interface AthleteProfile {
   /** Custom gym plate inventory for the Plate Calculator (includes optional fractional micro-plates). */
   availablePlatesLb?: number[];
   availablePlatesKg?: number[];
+  /** Individual skeletal leverage ratios for personalized moment-arm exercise scoring. */
+  anthropometry?: AnthropometryProfile;
   deloadConfig: DeloadConfig;
   onboardingComplete: boolean;
 }
@@ -242,6 +278,10 @@ export interface SessionExercise {
   setupNotes?: string;
   /** Optional antagonist superset pair identifier (e.g. 'A', 'B') */
   supersetGroup?: string;
+  /** Optional 1-tap local muscle pump / disruption rating (1-5) for personal SFR decay & growth attribution */
+  pumpRating?: 1 | 2 | 3 | 4 | 5;
+  /** Optional 1-tap joint wear / axial fatigue rating (1-5) for personal SFR decay & retirement */
+  jointFatigueRating?: 1 | 2 | 3 | 4 | 5;
 }
 
 export interface WorkoutSession {
@@ -303,6 +343,8 @@ export interface AppState {
   bodyweightLog?: BodyweightEntry[];
   physiqueLog?: PhysiqueEntry[];
   dailyRecoveryLog?: DailyRecoveryEntry[];
+  dailySorenessLog?: DailySorenessEntry[];
+  velocityLogs?: VelocityLogEntry[];
   savedTemplates?: MesoTemplate[];
   customGymPresets?: GymProfilePreset[];
   lastExportedAt?: string;
