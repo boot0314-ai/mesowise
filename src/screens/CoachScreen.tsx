@@ -282,6 +282,11 @@ export function CoachScreen({
 
   const [selectedChartExId, setSelectedChartExId] = useState<string>('');
   const [coachTab, setCoachTab] = useState<'overview' | 'volume' | 'fuel' | 'joints'>('overview');
+  const [expandedCoachCards, setExpandedCoachCards] = useState<Record<string, boolean>>({});
+  const toggleCoachCard = (key: string, currentOpen: boolean) =>
+    setExpandedCoachCards((prev) => ({ ...prev, [key]: !currentOpen }));
+  const isCoachCardOpen = (key: string, defaultOpen = false) =>
+    expandedCoachCards[key] ?? defaultOpen;
   const [volumeMode, setVolumeMode] = useState<'effective' | 'direct'>('effective');
   const [openPlaybookId, setOpenPlaybookId] = useState<string | null>(null);
   const [showPeriProtocol, setShowPeriProtocol] = useState<boolean>(false);
@@ -806,10 +811,10 @@ export function CoachScreen({
               role="tab"
               aria-selected={active}
               onClick={() => setCoachTab(tab.id)}
-              className={`relative flex h-9 items-center justify-center gap-1 whitespace-nowrap rounded-xl border text-[11px] font-bold transition ${
+              className={`relative flex h-11 items-center justify-center gap-1 whitespace-nowrap rounded-xl border text-xs font-bold transition ${
                 active
                   ? 'border-emerald-400/35 bg-emerald-500/18 text-emerald-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
+                  : 'border-transparent text-slate-300 hover:text-white'
               }`}
             >
               <span>{tab.label}</span>
@@ -1009,7 +1014,7 @@ export function CoachScreen({
             }}
             aria-label="Ask your AI coach a question"
             placeholder="Ask about stalls, pain, macros, recovery..."
-            className="h-9 min-w-0 flex-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+            className="h-9 min-w-0 flex-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs text-white placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
           />
           <button
             type="button"
@@ -1047,74 +1052,92 @@ export function CoachScreen({
         )}
       </div>
 
-      {/* Auto-Deload Prophet (Proactive 1-2 Week Fatigue Forecast) */}
-      <div
-        className={`rounded-3xl border bg-[#141923] p-4 space-y-3 ${
-          autoDeloadForecast.status === 'red'
-            ? 'border-rose-500/45'
-            : autoDeloadForecast.status === 'amber'
-              ? 'border-amber-500/40'
-              : 'border-[#1E2635]'
-        }`}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-bold text-white">
-            <Gauge className="h-4 w-4 text-sky-400" />
-            Auto-Deload Prophet
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="rounded-full border border-slate-700 bg-[#0B0E14] px-2 py-0.5 text-[10px] font-bold text-slate-300 tabular-nums">
-              Risk {autoDeloadForecast.riskScore}/100
-            </span>
-            <span
-              className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
-                autoDeloadForecast.status === 'red'
-                  ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
-                  : autoDeloadForecast.status === 'amber'
-                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
-                    : 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
-              }`}
+      {/* Auto-Deload Prophet (Proactive 1-2 Week Fatigue Forecast — Collapsible when Green) */}
+      {(() => {
+        const open = isCoachCardOpen('autoDeload', autoDeloadForecast.status !== 'green');
+        return (
+          <div
+            className={`rounded-3xl border bg-[#141923] p-4 space-y-3 ${
+              autoDeloadForecast.status === 'red'
+                ? 'border-rose-500/45'
+                : autoDeloadForecast.status === 'amber'
+                  ? 'border-amber-500/40'
+                  : 'border-[#1E2635]'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => toggleCoachCard('autoDeload', open)}
+              className="flex min-h-[44px] w-full flex-wrap items-center justify-between gap-2 text-left"
             >
-              {autoDeloadForecast.badge}
-            </span>
-          </div>
-        </div>
-        <div>
-          <div className="text-xs font-bold text-white">{autoDeloadForecast.headline}</div>
-          <p className="mt-0.5 text-[11px] leading-relaxed text-slate-300">
-            {autoDeloadForecast.recommendation}
-          </p>
-        </div>
-        {autoDeloadForecast.signals.length > 0 && (
-          <div className="space-y-1.5">
-            {autoDeloadForecast.signals.map((sig) => (
-              <div
-                key={sig.label}
-                className="flex items-start justify-between gap-2 rounded-xl border border-slate-800 bg-[#0B0E14] px-3 py-2 text-[11px]"
-              >
-                <div>
-                  <span className="font-bold text-slate-200">{sig.label}: </span>
-                  <span className="text-slate-400">{sig.detail}</span>
-                </div>
-                {sig.score > 0 && (
-                  <span className="shrink-0 font-bold text-amber-300 tabular-nums">
-                    +{sig.score}
-                  </span>
+              <div className="flex items-center gap-2 text-sm font-bold text-white">
+                <Gauge className="h-4 w-4 text-sky-400" />
+                Auto-Deload Prophet
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="rounded-full border border-slate-700 bg-[#0B0E14] px-2.5 py-0.5 text-[11px] font-bold text-slate-200 tabular-nums">
+                  Risk {autoDeloadForecast.riskScore}/100
+                </span>
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                    autoDeloadForecast.status === 'red'
+                      ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
+                      : autoDeloadForecast.status === 'amber'
+                        ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                        : 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
+                  }`}
+                >
+                  {autoDeloadForecast.badge}
+                </span>
+                {open ? (
+                  <ChevronUp className="h-4 w-4 text-slate-400" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 text-slate-400" />
                 )}
               </div>
-            ))}
+            </button>
+            {open && (
+              <>
+                <div>
+                  <div className="text-xs font-bold text-white">{autoDeloadForecast.headline}</div>
+                  <p className="mt-0.5 text-xs leading-relaxed text-slate-300">
+                    {autoDeloadForecast.recommendation}
+                  </p>
+                </div>
+                {autoDeloadForecast.signals.length > 0 && (
+                  <div className="space-y-1.5">
+                    {autoDeloadForecast.signals.map((sig) => (
+                      <div
+                        key={sig.label}
+                        className="flex items-start justify-between gap-2 rounded-xl border border-slate-800 bg-[#0B0E14] px-3 py-2 text-xs"
+                      >
+                        <div>
+                          <span className="font-bold text-slate-200">{sig.label}: </span>
+                          <span className="text-slate-300">{sig.detail}</span>
+                        </div>
+                        {sig.score > 0 && (
+                          <span className="shrink-0 font-bold text-amber-300 tabular-nums">
+                            +{sig.score}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {autoDeloadForecast.weeksUntilDeload === 0 && meso && (
+                  <button
+                    type="button"
+                    onClick={onTriggerEarlyDeload}
+                    className="h-11 w-full rounded-xl bg-amber-500 text-xs font-bold text-slate-950"
+                  >
+                    Start Proactive Deload Week Now
+                  </button>
+                )}
+              </>
+            )}
           </div>
-        )}
-        {autoDeloadForecast.weeksUntilDeload === 0 && meso && (
-          <button
-            type="button"
-            onClick={onTriggerEarlyDeload}
-            className="h-9 w-full rounded-xl bg-amber-500 text-xs font-bold text-slate-950"
-          >
-            Start Proactive Deload Week Now
-          </button>
-        )}
-      </div>
+        );
+      })()}
 
       {/* Weekly Joint Torque & Axial Load Audit */}
       {meso && weeklyReview && weeklyReview.jointAudit.metrics.length > 0 && (
@@ -1407,7 +1430,7 @@ export function CoachScreen({
               }}
               aria-label="Paste friend or client snapshot code"
               placeholder="Paste MESOWISE_PARTNER:... code"
-              className="h-9 min-w-0 flex-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-2.5 text-xs text-white placeholder:text-slate-500"
+              className="h-9 min-w-0 flex-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-2.5 text-xs text-white placeholder:text-slate-400"
             />
             <button
               type="button"
@@ -1466,7 +1489,7 @@ export function CoachScreen({
                         type="button"
                         onClick={() => onRemovePartnerSnapshot(row.id)}
                         aria-label={`Remove ${row.displayName}`}
-                        className="text-slate-500 hover:text-rose-400"
+                        className="text-slate-400 hover:text-rose-400"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -1915,7 +1938,7 @@ export function CoachScreen({
                   type="button"
                   onClick={() => onDeleteBodyweightEntry(entry.id)}
                   aria-label={`Remove weigh-in from ${entry.date}`}
-                  className="text-slate-500 hover:text-rose-400"
+                  className="text-slate-400 hover:text-rose-400"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -2131,7 +2154,7 @@ export function CoachScreen({
                   type="button"
                   onClick={() => onDeletePhysiqueEntry(entry.id)}
                   aria-label={`Remove physique check-in from ${entry.date}`}
-                  className="text-slate-500 hover:text-rose-400"
+                  className="text-slate-400 hover:text-rose-400"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -2322,12 +2345,12 @@ export function CoachScreen({
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-bold text-white">Today&apos;s Protein &amp; Calories</span>
                 <div className="flex items-center gap-1.5">
-                  <div className="flex rounded-lg border border-slate-700 bg-[#141923] p-0.5 text-[10px] font-bold">
+                  <div className="flex rounded-lg border border-slate-700 bg-[#141923] p-0.5 text-[11px] font-bold">
                     <button
                       type="button"
                       onClick={() => setNutritionDayOverride('training')}
-                      className={`rounded-md px-2 py-0.5 ${
-                        isTrainTarget ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
+                      className={`h-9 rounded-md px-2.5 ${
+                        isTrainTarget ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'
                       }`}
                     >
                       Train Day
@@ -2335,8 +2358,8 @@ export function CoachScreen({
                     <button
                       type="button"
                       onClick={() => setNutritionDayOverride('rest')}
-                      className={`rounded-md px-2 py-0.5 ${
-                        !isTrainTarget ? 'bg-sky-500 text-slate-950' : 'text-slate-400'
+                      className={`h-9 rounded-md px-2.5 ${
+                        !isTrainTarget ? 'bg-sky-500 text-slate-950' : 'text-slate-300'
                       }`}
                     >
                       Rest Day
@@ -2383,32 +2406,32 @@ export function CoachScreen({
                   </div>
                 </div>
               </div>
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <button
                   type="button"
                   onClick={() => onLogDailyNutrition({ proteinG: 30, calories: 160 })}
-                  className="h-8 rounded-lg border border-emerald-500/35 bg-emerald-500/15 text-[10.5px] font-bold text-emerald-200 tabular-nums"
+                  className="h-11 rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-xs font-bold text-emerald-200 tabular-nums"
                 >
                   +30g P
                 </button>
                 <button
                   type="button"
                   onClick={() => onLogDailyNutrition({ proteinG: 45, calories: 260 })}
-                  className="h-8 rounded-lg border border-emerald-500/35 bg-emerald-500/15 text-[10.5px] font-bold text-emerald-200 tabular-nums"
+                  className="h-11 rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-xs font-bold text-emerald-200 tabular-nums"
                 >
                   +45g P
                 </button>
                 <button
                   type="button"
                   onClick={() => onLogDailyNutrition({ calories: 300 })}
-                  className="h-8 rounded-lg border border-sky-500/35 bg-sky-500/15 text-[10.5px] font-bold text-sky-200 tabular-nums"
+                  className="h-11 rounded-xl border border-sky-500/40 bg-sky-500/15 text-xs font-bold text-sky-200 tabular-nums"
                 >
                   +300 cal
                 </button>
                 <button
                   type="button"
                   onClick={() => onLogDailyNutrition({ calories: 500 })}
-                  className="h-8 rounded-lg border border-sky-500/35 bg-sky-500/15 text-[10.5px] font-bold text-sky-200 tabular-nums"
+                  className="h-11 rounded-xl border border-sky-500/40 bg-sky-500/15 text-xs font-bold text-sky-200 tabular-nums"
                 >
                   +500 cal
                 </button>
@@ -2809,114 +2832,158 @@ export function CoachScreen({
         </div>
       )}
 
-      {/* Intra-Muscular Functional Divisions Heat Map (17 Divisions) */}
-      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-bold text-white">
-              Intra-Muscular Functional Divisions Heat Map
-            </h2>
-            <p className="text-[11px] text-slate-400">
-              17 fiber-level divisions (e.g., Iliac vs. Thoracic Lat, Clavicular vs. Sternal Pec).
-            </p>
-          </div>
-        </div>
-
-        <div className="space-y-2.5">
-          {intraDivisions.map((row) => (
-            <div
-              key={row.muscle}
-              className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3 space-y-2"
+      {/* Intra-Muscular Functional Divisions Heat Map (17 Divisions — Collapsible) */}
+      {(() => {
+        const open = isCoachCardOpen('intraDivisions', false);
+        const activeDivs = intraDivisions.reduce(
+          (sum, r) => sum + r.divisions.filter((d) => d.status !== 'dormant').length,
+          0
+        );
+        return (
+          <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+            <button
+              type="button"
+              onClick={() => toggleCoachCard('intraDivisions', open)}
+              className="flex min-h-[44px] w-full items-center justify-between gap-2 text-left"
             >
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-white">{row.muscleLabel}</span>
-                <span className="text-[11px] text-slate-400 tabular-nums">
-                  {row.coveragePct}% covered • {row.totalSets} sets
+              <div>
+                <h2 className="text-sm font-bold text-white">
+                  Intra-Muscular Functional Divisions Heat Map
+                </h2>
+                <p className="text-xs text-slate-400">
+                  {activeDivs}/17 fiber divisions active this week
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span className="rounded-full border border-violet-500/35 bg-violet-500/12 px-2.5 py-0.5 text-[11px] font-bold text-violet-200 tabular-nums">
+                  {activeDivs}/17
                 </span>
+                {open ? (
+                  <ChevronUp className="h-4 w-4 text-slate-400" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 text-slate-400" />
+                )}
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {row.divisions.map((div) => {
-                  const tone =
-                    div.status === 'active'
-                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
-                      : div.status === 'low'
-                        ? 'border-amber-500/40 bg-amber-500/12 text-amber-200'
-                        : 'border-slate-700 bg-[#141923] text-slate-400';
-                  return (
-                    <div
-                      key={div.id}
-                      className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[10.5px] font-semibold ${tone}`}
-                    >
-                      <span>{div.label}</span>
-                      <span className="opacity-80 tabular-nums">{div.sets}s</span>
-                      {div.status === 'dormant' && onBrowseLibraryForGap && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onBrowseLibraryForGap(
-                              row.muscle,
-                              div.targetProfile === 'all' ? 'lengthened' : div.targetProfile,
-                              div.filterQuery
-                            )
-                          }
-                          className="ml-0.5 rounded-md bg-violet-500/25 px-1.5 py-0.5 text-[9.5px] font-bold text-violet-200 hover:bg-violet-500/40"
-                        >
-                          Target →
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
+            </button>
 
-      {/* Fiber-Type Decay Profiler */}
-      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-bold text-white">
-            <Activity className="h-4 w-4 text-sky-400" />
-            Fiber-Type Decay Profiler
-          </div>
-          <span className="rounded-full border border-slate-700 bg-[#0B0E14] px-2.5 py-0.5 text-[10px] font-bold text-slate-300 tabular-nums">
-            {fiberProfile.totalSamples} decay sample{fiberProfile.totalSamples === 1 ? '' : 's'}
-          </span>
-        </div>
-
-        {fiberProfile.items.length > 0 ? (
-          <div className="space-y-2">
-            {fiberProfile.items.map((item) => (
-              <div
-                key={item.muscle}
-                className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3 text-xs space-y-1"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-white">{MUSCLE_LABELS[item.muscle]}</span>
-                  <span
-                    className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                      item.profile === 'fast_twitch'
-                        ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
-                        : item.profile === 'slow_twitch'
-                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
-                          : 'border-sky-500/40 bg-sky-500/15 text-sky-200'
-                    }`}
+            {open && (
+              <div className="space-y-2.5">
+                {intraDivisions.map((row) => (
+                  <div
+                    key={row.muscle}
+                    className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3 space-y-2"
                   >
-                    {item.label} • {item.recommendedRepRange}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400">{item.rationale}</p>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-white">{row.muscleLabel}</span>
+                      <span className="text-xs text-slate-400 tabular-nums">
+                        {row.coveragePct}% covered • {row.totalSets} sets
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {row.divisions.map((div) => {
+                        const tone =
+                          div.status === 'active'
+                            ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                            : div.status === 'low'
+                              ? 'border-amber-500/40 bg-amber-500/12 text-amber-200'
+                              : 'border-slate-700 bg-[#141923] text-slate-300';
+                        return (
+                          <div
+                            key={div.id}
+                            className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold ${tone}`}
+                          >
+                            <span>{div.label}</span>
+                            <span className="opacity-85 tabular-nums">{div.sets}s</span>
+                            {div.status === 'dormant' && onBrowseLibraryForGap && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onBrowseLibraryForGap(
+                                    row.muscle,
+                                    div.targetProfile === 'all' ? 'lengthened' : div.targetProfile,
+                                    div.filterQuery
+                                  )
+                                }
+                                className="ml-0.5 h-8 rounded-lg bg-violet-500/25 px-2.5 text-[11px] font-bold text-violet-200 hover:bg-violet-500/40"
+                              >
+                                Target →
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
           </div>
-        ) : (
-          <p className="rounded-xl border border-dashed border-slate-800 bg-[#0B0E14] px-3 py-2.5 text-[11px] text-slate-400">
-            Use <strong>Velocity RIR</strong> during workouts (or complete 2+ constant-load working
-            sets per muscle) to profile your fast- vs. slow-twitch fatigue curves and optimal rep ranges.
-          </p>
-        )}
-      </div>
+        );
+      })()}
+
+      {/* Fiber-Type Decay Profiler (Collapsible) */}
+      {(() => {
+        const open = isCoachCardOpen('fiberProfile', false);
+        return (
+          <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+            <button
+              type="button"
+              onClick={() => toggleCoachCard('fiberProfile', open)}
+              className="flex min-h-[44px] w-full items-center justify-between gap-2 text-left"
+            >
+              <div className="flex items-center gap-2 text-sm font-bold text-white">
+                <Activity className="h-4 w-4 text-sky-400" />
+                Fiber-Type Decay Profiler
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span className="rounded-full border border-slate-700 bg-[#0B0E14] px-2.5 py-0.5 text-[11px] font-bold text-slate-200 tabular-nums">
+                  {fiberProfile.totalSamples} sample{fiberProfile.totalSamples === 1 ? '' : 's'}
+                </span>
+                {open ? (
+                  <ChevronUp className="h-4 w-4 text-slate-400" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 text-slate-400" />
+                )}
+              </div>
+            </button>
+
+            {open && (
+              fiberProfile.items.length > 0 ? (
+                <div className="space-y-2">
+                  {fiberProfile.items.map((item) => (
+                    <div
+                      key={item.muscle}
+                      className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3 text-xs space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-white">{MUSCLE_LABELS[item.muscle]}</span>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${
+                            item.profile === 'fast_twitch'
+                              ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                              : item.profile === 'slow_twitch'
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                                : 'border-sky-500/40 bg-sky-500/15 text-sky-200'
+                          }`}
+                        >
+                          {item.label} • {item.recommendedRepRange}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-300">{item.rationale}</p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="rounded-xl border border-dashed border-slate-700 bg-[#0B0E14] px-3 py-2.5 text-xs text-slate-300">
+                  Use <strong>Velocity RIR</strong> inside exercise Tools (or complete 2+ constant-load
+                  working sets per muscle) to profile your fast- vs. slow-twitch fatigue curves and
+                  optimal rep ranges.
+                </p>
+              )
+            )}
+          </div>
+        );
+      })()}
 
       {/* Weekly Volume Landmarks (Direct + 0.5x Fractional Synergists) */}
       {effectiveVolumeRows.length > 0 && (
@@ -3009,7 +3076,7 @@ export function CoachScreen({
                         ) : (
                           'sets'
                         )}{' '}
-                        <span className="text-slate-500">
+                        <span className="text-slate-400">
                           (MEV {landmarks.mev} • MAV {landmarks.mav} • MRV {landmarks.mrv})
                         </span>
                       </span>
@@ -3178,7 +3245,7 @@ export function CoachScreen({
               value={flareNote}
               onChange={(e) => setFlareNote(e.target.value)}
               placeholder="Optional note (e.g. tweaked front delt on incline press)..."
-              className="h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2.5 text-xs text-white placeholder:text-slate-500"
+              className="h-9 w-full rounded-lg border border-slate-700 bg-[#141923] px-2.5 text-xs text-white placeholder:text-slate-400"
             />
             <button
               type="button"
@@ -3303,7 +3370,7 @@ export function CoachScreen({
                   {open ? (
                     <ChevronUp className="h-4 w-4 shrink-0 text-emerald-400" />
                   ) : (
-                    <ChevronDown className="h-4 w-4 shrink-0 text-slate-500" />
+                    <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
                   )}
                 </button>
                 {open && (

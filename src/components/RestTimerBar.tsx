@@ -82,12 +82,12 @@ export function RestTimerBar({
           </div>
           <div className="min-w-0">
             <div
-              className={`truncate text-[9.5px] font-semibold uppercase tracking-[0.08em] ${
+              className={`truncate text-[11px] font-semibold uppercase tracking-[0.06em] ${
                 isCompleted
                   ? 'text-emerald-300'
                   : isWarning
                     ? 'text-amber-300'
-                    : 'text-slate-400'
+                    : 'text-slate-300'
               }`}
             >
               {isCompleted
@@ -96,31 +96,31 @@ export function RestTimerBar({
                   ? 'Get Ready — Almost Up'
                   : label}
             </div>
-            <div className="text-[21px] font-bold leading-none tracking-tight text-white tabular-nums">
+            <div className="text-[22px] font-bold leading-none tracking-tight text-white tabular-nums">
               {isCompleted ? `+${formatTime(overRestSec)}` : formatTime(remainingSec)}
             </div>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1.5">
           {!isCompleted && (
             <button
               type="button"
               onClick={() => onAdjust(-15)}
-              className="flex h-8.5 items-center justify-center gap-0.5 rounded-xl border border-white/[0.08] bg-white/[0.05] px-2 text-[11px] font-semibold text-slate-200 hover:bg-white/[0.09] active:scale-95"
+              className="flex h-11 items-center justify-center gap-0.5 rounded-xl border border-white/[0.12] bg-white/[0.06] px-2.5 text-xs font-bold text-slate-200 hover:bg-white/[0.1] active:scale-95"
               aria-label="Subtract 15 seconds"
             >
-              <Minus className="h-3 w-3" />
+              <Minus className="h-3.5 w-3.5" />
               15s
             </button>
           )}
           <button
             type="button"
             onClick={() => onAdjust(30)}
-            className="flex h-8.5 items-center justify-center gap-0.5 rounded-xl border border-white/[0.08] bg-white/[0.05] px-2 text-[11px] font-semibold text-slate-200 hover:bg-white/[0.09] active:scale-95"
+            className="flex h-11 items-center justify-center gap-0.5 rounded-xl border border-white/[0.12] bg-white/[0.06] px-2.5 text-xs font-bold text-slate-200 hover:bg-white/[0.1] active:scale-95"
             aria-label="Add 30 seconds"
           >
-            <Plus className="h-3 w-3" />
+            <Plus className="h-3.5 w-3.5" />
             30s
           </button>
           {!isCompleted && (
@@ -128,10 +128,10 @@ export function RestTimerBar({
               <button
                 type="button"
                 onClick={onToggleSound}
-                className={`flex h-8.5 w-8.5 items-center justify-center rounded-xl border active:scale-95 ${
+                className={`flex h-11 w-11 items-center justify-center rounded-xl border active:scale-95 ${
                   soundEnabled
-                    ? 'border-emerald-400/25 bg-emerald-500/12 text-emerald-300'
-                    : 'border-white/[0.08] bg-white/[0.04] text-slate-500'
+                    ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-300'
+                    : 'border-white/[0.12] bg-white/[0.05] text-slate-300'
                 }`}
                 aria-label={soundEnabled ? 'Mute rest timer sound' : 'Unmute rest timer sound'}
               >
@@ -140,7 +140,7 @@ export function RestTimerBar({
               <button
                 type="button"
                 onClick={onTogglePause}
-                className="flex h-8.5 w-8.5 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.05] text-slate-200 hover:bg-white/[0.09] active:scale-95"
+                className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/[0.12] bg-white/[0.06] text-slate-200 hover:bg-white/[0.1] active:scale-95"
                 aria-label={paused ? 'Resume timer' : 'Pause timer'}
               >
                 {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
@@ -150,10 +150,10 @@ export function RestTimerBar({
           <button
             type="button"
             onClick={onSkip}
-            className={`flex h-8.5 items-center justify-center rounded-xl active:scale-95 ${
+            className={`flex h-11 items-center justify-center rounded-xl active:scale-95 ${
               isCompleted
-                ? 'bg-emerald-500 px-3 text-[11px] font-bold text-slate-950'
-                : 'w-8.5 bg-white/[0.05] text-slate-400 hover:bg-white/[0.1] hover:text-white'
+                ? 'bg-emerald-500 px-4 text-xs font-extrabold text-slate-950'
+                : 'w-11 border border-white/[0.12] bg-white/[0.06] text-slate-300 hover:bg-white/[0.12] hover:text-white'
             }`}
             aria-label={isCompleted ? 'Dismiss rest complete banner' : 'Skip rest timer'}
           >

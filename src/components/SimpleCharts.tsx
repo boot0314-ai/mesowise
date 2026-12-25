@@ -25,7 +25,7 @@ export function SimpleLineChart({
 
   if (points.length === 0) {
     return (
-      <div className="flex h-28 items-center justify-center rounded-2xl border border-slate-800 bg-[#0B0E14] text-xs text-slate-500">
+      <div className="flex h-28 items-center justify-center rounded-2xl border border-slate-800 bg-[#0B0E14] text-xs text-slate-400">
         Log completed working sets to chart your trend.
       </div>
     );

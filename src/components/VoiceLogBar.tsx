@@ -156,7 +156,7 @@ export function VoiceLogBar({
           }}
           aria-label="Voice log transcript or command"
           placeholder={`e.g. "185 for 10 at 2 RIR" or "rest 90"`}
-          className="h-10 min-w-0 flex-1 rounded-xl border border-slate-700 bg-[#141923] px-2.5 text-xs text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+          className="h-10 min-w-0 flex-1 rounded-xl border border-slate-700 bg-[#141923] px-2.5 text-xs text-white placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
         />
       </div>
 

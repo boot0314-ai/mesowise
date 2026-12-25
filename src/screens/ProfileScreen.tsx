@@ -342,7 +342,7 @@ export function ProfileScreen({
         <div className="flex items-center justify-between">
           <div>
             <span className="text-xs font-semibold text-slate-200">Weight Units</span>
-            <p className="text-[10px] text-slate-500">Auto-converts active meso targets</p>
+            <p className="text-[10px] text-slate-400">Auto-converts active meso targets</p>
           </div>
           <div className="flex rounded-xl border border-slate-700 bg-[#0B0E14] p-1">
             {(['lb', 'kg'] as WeightUnit[]).map((u) => (
@@ -367,7 +367,7 @@ export function ProfileScreen({
             onChange={(e) =>
               onUpdateProfile({ ...profile, defaultRestSec: Number(e.target.value) })
             }
-            className="h-9 rounded-xl border border-slate-700 bg-[#0B0E14] px-2.5 text-xs font-semibold text-white"
+            className="h-11 rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs font-semibold text-white"
           >
             {[60, 90, 120, 150, 180].map((s) => (
               <option key={s} value={s}>
@@ -380,7 +380,7 @@ export function ProfileScreen({
         <div className="flex items-center justify-between gap-2">
           <div>
             <span className="text-xs font-semibold text-slate-200">Dumbbell Rack Step</span>
-            <p className="text-[10px] text-slate-500">
+            <p className="text-[10px] text-slate-400">
               Auto-bridges reps + tempo when next DB jump &gt;10%
             </p>
           </div>
@@ -421,7 +421,7 @@ export function ProfileScreen({
           </div>
         </div>
 
-        <label className="flex items-center justify-between gap-2 text-xs text-slate-200">
+        <label className="flex min-h-[44px] items-center justify-between gap-3 py-1 text-xs text-slate-200">
           <span>10-Second &ldquo;Get Ready&rdquo; Rest Warning</span>
           <input
             type="checkbox"
@@ -429,11 +429,11 @@ export function ProfileScreen({
             onChange={(e) =>
               onUpdateProfile({ ...profile, restWarning10s: e.target.checked })
             }
-            className="h-5 w-5 accent-emerald-500"
+            className="h-6 w-6 shrink-0 accent-emerald-500"
           />
         </label>
 
-        <label className="flex items-center justify-between gap-2 text-xs text-slate-200">
+        <label className="flex min-h-[44px] items-center justify-between gap-3 py-1 text-xs text-slate-200">
           <span>Joint-Safe 1 RIR Floor (no 0 RIR failure)</span>
           <input
             type="checkbox"
@@ -441,11 +441,11 @@ export function ProfileScreen({
             onChange={(e) =>
               onUpdateProfile({ ...profile, jointSafeRirFloor: e.target.checked })
             }
-            className="h-5 w-5 accent-emerald-500"
+            className="h-6 w-6 shrink-0 accent-emerald-500"
           />
         </label>
 
-        <label className="flex items-center justify-between gap-2 text-xs text-slate-200">
+        <label className="flex min-h-[44px] items-center justify-between gap-3 py-1 text-xs text-slate-200">
           <span>Auto Down-Set Mode (v4.1 drop sets)</span>
           <input
             type="checkbox"
@@ -453,11 +453,11 @@ export function ProfileScreen({
             onChange={(e) =>
               onUpdateProfile({ ...profile, autoDownSetMode: e.target.checked })
             }
-            className="h-5 w-5 accent-emerald-500"
+            className="h-6 w-6 shrink-0 accent-emerald-500"
           />
         </label>
 
-        <label className="flex items-center justify-between gap-2 text-xs text-slate-200">
+        <label className="flex min-h-[44px] items-center justify-between gap-3 py-1 text-xs text-slate-200">
           <span>Tendon Ramp-Up Warm-Up Sets</span>
           <input
             type="checkbox"
@@ -465,13 +465,13 @@ export function ProfileScreen({
             onChange={(e) =>
               onUpdateProfile({ ...profile, includeWarmups: e.target.checked })
             }
-            className="h-5 w-5 accent-emerald-500"
+            className="h-6 w-6 shrink-0 accent-emerald-500"
           />
         </label>
 
-        <div className="flex items-center justify-between gap-2 border-t border-[#1E2635] pt-3 text-xs text-slate-200">
+        <div className="flex min-h-[44px] items-center justify-between gap-2 border-t border-[#1E2635] pt-3 text-xs text-slate-200">
           <div className="flex items-center gap-1.5">
-            <Bell className="h-3.5 w-3.5 text-sky-400" />
+            <Bell className="h-4 w-4 text-sky-400" />
             <span>Background Lock-Screen Rest Alerts</span>
           </div>
           <button
@@ -487,10 +487,10 @@ export function ProfileScreen({
                 }
               }
             }}
-            className={`rounded-xl border px-3 py-1 text-[11px] font-bold ${
+            className={`h-10 rounded-xl border px-3.5 text-xs font-bold ${
               profile.restNotificationsEnabled
                 ? 'border-emerald-500/45 bg-emerald-500/20 text-emerald-300'
-                : 'border-slate-700 bg-[#0B0E14] text-slate-400'
+                : 'border-slate-700 bg-[#0B0E14] text-slate-300'
             }`}
           >
             {profile.restNotificationsEnabled ? 'Enabled' : 'Enable'}
@@ -602,7 +602,7 @@ export function ProfileScreen({
           <div className="flex items-center justify-between gap-2">
             <div>
               <div className="text-xs font-semibold text-slate-200">Femur-to-Torso</div>
-              <div className="text-[10px] text-slate-500">Squat depth &amp; lumbar lever</div>
+              <div className="text-[10px] text-slate-400">Squat depth &amp; lumbar lever</div>
             </div>
             <div className="flex rounded-xl border border-slate-700 bg-[#0B0E14] p-1">
               {(['short', 'average', 'long'] as LimbRatioTier[]).map((tier) => (
@@ -625,7 +625,7 @@ export function ProfileScreen({
           <div className="flex items-center justify-between gap-2">
             <div>
               <div className="text-xs font-semibold text-slate-200">Arm Span</div>
-              <div className="text-[10px] text-slate-500">Press ROM &amp; pull leverage</div>
+              <div className="text-[10px] text-slate-400">Press ROM &amp; pull leverage</div>
             </div>
             <div className="flex rounded-xl border border-slate-700 bg-[#0B0E14] p-1">
               {(['short', 'average', 'long'] as LimbRatioTier[]).map((tier) => (
@@ -648,7 +648,7 @@ export function ProfileScreen({
           <div className="flex items-center justify-between gap-2">
             <div>
               <div className="text-xs font-semibold text-slate-200">Ribcage Depth</div>
-              <div className="text-[10px] text-slate-500">Pec stretch vs. shoulder stress</div>
+              <div className="text-[10px] text-slate-400">Pec stretch vs. shoulder stress</div>
             </div>
             <div className="flex rounded-xl border border-slate-700 bg-[#0B0E14] p-1">
               {(['shallow', 'average', 'deep'] as RibcageTier[]).map((tier) => (
@@ -742,7 +742,7 @@ export function ProfileScreen({
                       },
                     })
                   }
-                  className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs text-white placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+                  className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs text-white placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
                 />
               </div>
             ))}
@@ -794,7 +794,7 @@ export function ProfileScreen({
                       type="button"
                       onClick={() => onDeleteCustomGymPreset(preset.id)}
                       aria-label={`Delete custom gym ${preset.name}`}
-                      className="absolute right-1.5 top-1.5 rounded-md p-1 text-slate-500 hover:text-rose-400"
+                      className="absolute right-1.5 top-1.5 rounded-md p-1 text-slate-400 hover:text-rose-400"
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>
@@ -813,7 +813,7 @@ export function ProfileScreen({
             onChange={(e) => setNewGymName(e.target.value)}
             placeholder="Save current gear as gym (e.g. Basement Gym)..."
             aria-label="Custom gym preset name"
-            className="h-9 flex-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-2.5 text-xs text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+            className="h-9 flex-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-2.5 text-xs text-white placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
           />
           <button
             type="button"
@@ -953,7 +953,7 @@ export function ProfileScreen({
         <div className="flex items-center justify-between gap-2">
           <div>
             <div className="text-xs font-semibold text-slate-200">Effort Scale</div>
-            <div className="text-[10px] text-slate-500">Show RIR, RPE (10−RIR), or both</div>
+            <div className="text-[10px] text-slate-400">Show RIR, RPE (10−RIR), or both</div>
           </div>
           <div className="flex rounded-xl border border-slate-700 bg-[#0B0E14] p-1">
             {(['rir', 'rpe', 'both'] as EffortDisplayMode[]).map((m) => (
@@ -976,7 +976,7 @@ export function ProfileScreen({
         <div className="flex items-center justify-between gap-2">
           <div>
             <div className="text-xs font-semibold text-slate-200">Experience Tier</div>
-            <div className="text-[10px] text-slate-500">Used by Smart Plan Generator</div>
+            <div className="text-[10px] text-slate-400">Used by Smart Plan Generator</div>
           </div>
           <div className="flex rounded-xl border border-slate-700 bg-[#0B0E14] p-1">
             {(['beginner', 'intermediate', 'advanced'] as ExperienceLevel[]).map((lvl) => (
@@ -996,7 +996,7 @@ export function ProfileScreen({
           </div>
         </div>
 
-        <label className="flex items-center justify-between gap-2 text-xs text-slate-200">
+        <label className="flex min-h-[44px] items-center justify-between gap-3 py-1 text-xs text-slate-200">
           <span>Large Text Mode (114% gym-floor readability)</span>
           <input
             type="checkbox"
@@ -1004,11 +1004,11 @@ export function ProfileScreen({
             onChange={(e) =>
               onUpdateProfile({ ...profile, largeTextMode: e.target.checked })
             }
-            className="h-5 w-5 accent-emerald-500"
+            className="h-6 w-6 shrink-0 accent-emerald-500"
           />
         </label>
 
-        <label className="flex items-center justify-between gap-2 text-xs text-slate-200">
+        <label className="flex min-h-[44px] items-center justify-between gap-3 py-1 text-xs text-slate-200">
           <span>High Contrast Borders &amp; Labels</span>
           <input
             type="checkbox"
@@ -1016,7 +1016,7 @@ export function ProfileScreen({
             onChange={(e) =>
               onUpdateProfile({ ...profile, highContrastMode: e.target.checked })
             }
-            className="h-5 w-5 accent-emerald-500"
+            className="h-6 w-6 shrink-0 accent-emerald-500"
           />
         </label>
       </div>

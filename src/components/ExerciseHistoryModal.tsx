@@ -118,7 +118,7 @@ export function ExerciseHistoryModal({
                 }
               }}
               placeholder="e.g. Seat pin 4, chest pad 2, neutral mag grip..."
-              className="h-10 w-full rounded-xl border border-slate-700 bg-[#141923] px-3 text-xs text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+              className="h-10 w-full rounded-xl border border-slate-700 bg-[#141923] px-3 text-xs text-white placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
             />
           </div>
 
@@ -126,7 +126,7 @@ export function ExerciseHistoryModal({
           <div>
             <div className="mb-1.5 flex items-center justify-between text-xs">
               <span className="font-semibold text-slate-300">Estimated 1RM Progression</span>
-              <span className="text-[11px] text-slate-500">Red dot = pain ≥ 4/10</span>
+              <span className="text-[11px] text-slate-400">Red dot = pain ≥ 4/10</span>
             </div>
             <SimpleLineChart points={chartPoints} unit={unit} />
           </div>

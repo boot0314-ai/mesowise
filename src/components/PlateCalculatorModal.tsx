@@ -212,7 +212,7 @@ export function PlateCalculatorModal({
                     className={`h-8 min-w-[44px] rounded-lg border px-2 text-xs font-bold tabular-nums transition ${
                       enabled
                         ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
-                        : 'border-slate-800 bg-[#0B0E14] text-slate-500 line-through'
+                        : 'border-slate-800 bg-[#0B0E14] text-slate-400 line-through'
                     }`}
                   >
                     {plate}

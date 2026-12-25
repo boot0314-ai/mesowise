@@ -250,16 +250,16 @@ export function FormCheckModal({
             />
           </div>
 
-          {/* Controls */}
+          {/* Controls — 44px Targets */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {recording ? (
                 <button
                   type="button"
                   onClick={stopStream}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-rose-500 px-3 text-xs font-bold text-white"
+                  className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-rose-500 px-3.5 text-xs font-bold text-white"
                 >
-                  <Square className="h-3.5 w-3.5" />
+                  <Square className="h-4 w-4" />
                   Stop Recording
                 </button>
               ) : (
@@ -268,22 +268,22 @@ export function FormCheckModal({
                   onClick={() =>
                     setFacingMode((m) => (m === 'user' ? 'environment' : 'user'))
                   }
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-700 bg-[#0B0E14] px-2.5 text-[11px] font-semibold text-slate-200"
+                  className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs font-semibold text-slate-200"
                 >
-                  <SwitchCamera className="h-3.5 w-3.5 text-violet-400" />
+                  <SwitchCamera className="h-4 w-4 text-violet-400" />
                   {facingMode === 'user' ? 'Front' : 'Rear'}
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => setShowGrid((g) => !g)}
-                className={`inline-flex h-9 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold ${
+                className={`inline-flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold ${
                   showGrid
                     ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
-                    : 'border-slate-700 bg-[#0B0E14] text-slate-400'
+                    : 'border-slate-700 bg-[#0B0E14] text-slate-300'
                 }`}
               >
-                <Grid className="h-3.5 w-3.5" />
+                <Grid className="h-4 w-4" />
                 Grid
               </button>
               {clipUrl && !recording && (
@@ -291,17 +291,17 @@ export function FormCheckModal({
                   <button
                     type="button"
                     onClick={() => void startRecording()}
-                    className="inline-flex h-9 items-center gap-1 rounded-xl border border-violet-500/40 bg-violet-500/12 px-2.5 text-[11px] font-semibold text-violet-200"
+                    className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-violet-500/40 bg-violet-500/12 px-3 text-xs font-semibold text-violet-200"
                   >
-                    <Camera className="h-3.5 w-3.5" />
+                    <Camera className="h-4 w-4" />
                     New
                   </button>
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-2.5 text-[11px] font-semibold text-slate-200"
+                    className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs font-semibold text-slate-200"
                   >
-                    <Upload className="h-3.5 w-3.5 text-emerald-400" />
+                    <Upload className="h-4 w-4 text-emerald-400" />
                     Load
                   </button>
                 </>
@@ -309,16 +309,16 @@ export function FormCheckModal({
             </div>
 
             {clipUrl && !recording && (
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {([0.25, 0.5, 1] as const).map((rate) => (
                   <button
                     key={rate}
                     type="button"
                     onClick={() => setPlaybackRate(rate)}
-                    className={`h-8 rounded-lg border px-2 text-[11px] font-bold tabular-nums ${
+                    className={`h-11 rounded-xl border px-3 text-xs font-bold tabular-nums ${
                       playbackRate === rate
                         ? 'border-violet-400 bg-violet-500/20 text-violet-200'
-                        : 'border-slate-700 bg-[#0B0E14] text-slate-400'
+                        : 'border-slate-700 bg-[#0B0E14] text-slate-300'
                     }`}
                   >
                     {rate}×
@@ -328,25 +328,25 @@ export function FormCheckModal({
                   type="button"
                   onClick={() => stepFrame(-0.1)}
                   aria-label="Step back 0.1 seconds"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-[#0B0E14] text-slate-300"
+                  className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-[#0B0E14] text-slate-200"
                 >
-                  <SkipBack className="h-3.5 w-3.5" />
+                  <SkipBack className="h-4 w-4" />
                 </button>
                 <button
                   type="button"
                   onClick={() => stepFrame(0.1)}
                   aria-label="Step forward 0.1 seconds"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-[#0B0E14] text-slate-300"
+                  className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-[#0B0E14] text-slate-200"
                 >
-                  <SkipForward className="h-3.5 w-3.5" />
+                  <SkipForward className="h-4 w-4" />
                 </button>
                 <a
                   href={clipUrl}
                   download={`form-check-${exercise.id}.webm`}
                   aria-label="Save clip to device"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                  className="flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                 >
-                  <Download className="h-3.5 w-3.5" />
+                  <Download className="h-4 w-4" />
                 </a>
               </div>
             )}

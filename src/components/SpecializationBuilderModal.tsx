@@ -181,7 +181,7 @@ export function SpecializationBuilderModal({
                 value={customName}
                 onChange={(e) => setCustomName(e.target.value)}
                 placeholder={previewTemplate.name}
-                className="h-9 w-full rounded-xl border border-slate-700 bg-[#141923] px-3 text-xs text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                className="h-9 w-full rounded-xl border border-slate-700 bg-[#141923] px-3 text-xs text-white placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
               />
             </div>
           </div>

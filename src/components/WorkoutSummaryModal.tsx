@@ -112,7 +112,7 @@ export function WorkoutSummaryModal({
             <div className="text-[11px] text-slate-400">Working Sets</div>
             <div className="mt-0.5 text-xl font-bold text-white tabular-nums">
               {stats.completedSets}{' '}
-              <span className="text-xs font-normal text-slate-500">
+              <span className="text-xs font-normal text-slate-400">
                 / {stats.totalPlannedSets}
               </span>
             </div>

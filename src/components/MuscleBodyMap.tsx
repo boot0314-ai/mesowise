@@ -101,12 +101,12 @@ export function MuscleBodyMap({
   return (
     <div className="space-y-2.5 rounded-2xl border border-slate-800 bg-[#0B0E14] p-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-        <div className="flex rounded-lg border border-slate-800 bg-[#141923] p-0.5 text-[10px] font-bold">
+        <div className="flex rounded-xl border border-slate-700 bg-[#141923] p-0.5 text-[11px] font-bold">
           <button
             type="button"
             onClick={() => setMapLayer('volume')}
-            className={`rounded-md px-2 py-0.5 transition ${
-              mapLayer === 'volume' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
+            className={`h-9 rounded-lg px-3 transition ${
+              mapLayer === 'volume' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'
             }`}
           >
             Volume
@@ -114,8 +114,8 @@ export function MuscleBodyMap({
           <button
             type="button"
             onClick={() => setMapLayer('recovery')}
-            className={`rounded-md px-2 py-0.5 transition ${
-              mapLayer === 'recovery' ? 'bg-sky-500 text-slate-950' : 'text-slate-400'
+            className={`h-9 rounded-lg px-3 transition ${
+              mapLayer === 'recovery' ? 'bg-sky-500 text-slate-950' : 'text-slate-300'
             }`}
           >
             Recovery
@@ -308,7 +308,7 @@ export function MuscleBodyMap({
               </div>
             </div>
           ) : (
-            <span className="text-[11px] text-slate-500">0 sets this week</span>
+            <span className="text-[11px] text-slate-400">0 sets this week</span>
           )}
         </div>
       )}

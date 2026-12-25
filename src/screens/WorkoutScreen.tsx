@@ -21,6 +21,7 @@ import {
   Link2,
   Maximize2,
   Mic,
+  MoreHorizontal,
   NotebookPen,
   Plus,
   RotateCcw,
@@ -205,6 +206,11 @@ interface WorkoutScreenProps {
   onRecordVelocityLog?: (log: VelocityLogEntry) => void;
   onRecordPainEvent: (event: PainEvent) => void;
   onStartRestTimer: (seconds: number, label?: string) => void;
+  restRemaining?: number | null;
+  overRestSec?: number | null;
+  restPaused?: boolean;
+  onAdjustRest?: (deltaSec: number) => void;
+  onSkipRest?: () => void;
   onAdvanceWeek: (forceDeload?: boolean) => void;
   onOpenMesoBuilder: () => void;
 }
@@ -230,6 +236,11 @@ export function WorkoutScreen({
   onRecordVelocityLog,
   onRecordPainEvent,
   onStartRestTimer,
+  restRemaining = null,
+  overRestSec = null,
+  restPaused = false,
+  onAdjustRest,
+  onSkipRest,
   onAdvanceWeek,
   onOpenMesoBuilder,
 }: WorkoutScreenProps) {
@@ -288,6 +299,8 @@ export function WorkoutScreen({
   const [voiceBarOpen, setVoiceBarOpen] = useState<boolean>(false);
   const [expressPickerOpen, setExpressPickerOpen] = useState<boolean>(false);
   const [whyTargetExId, setWhyTargetExId] = useState<string | null>(null);
+  const [headerToolsOpen, setHeaderToolsOpen] = useState<boolean>(false);
+  const [openExToolsId, setOpenExToolsId] = useState<string | null>(null);
   const [gymModeOpen, setGymModeOpen] = useState<boolean>(false);
   const [gymModeToast, setGymModeToast] = useState<string | null>(null);
   const [restPickerOpen, setRestPickerOpen] = useState<boolean>(false);
@@ -915,13 +928,13 @@ export function WorkoutScreen({
             <button
               type="button"
               onClick={onToggleWakeLock}
-              className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[10px] font-semibold ${
+              className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold ${
                 wakeLockEnabled
-                  ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-300'
-                  : 'border-white/[0.08] bg-white/[0.04] text-slate-400 hover:text-slate-200'
+                  ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
+                  : 'border-white/[0.1] bg-white/[0.04] text-slate-300 hover:text-white'
               }`}
             >
-              <Sun className="h-3 w-3" />
+              <Sun className="h-3.5 w-3.5" />
               {wakeLockEnabled ? 'Awake On' : 'Keep Awake'}
             </button>
           </div>
@@ -939,136 +952,154 @@ export function WorkoutScreen({
             )}
           </div>
 
-          {/* Unified Utility Action Bar — wraps cleanly so every tool is discoverable */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {!activeSession.isDeload &&
-              !activeSession.isRecoverySession &&
-              activeSession.status !== 'completed' && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setReadinessOpen((o) => !o)}
-                    className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold transition ${
-                      activeSession.readiness
-                        ? activeSession.readiness.score <= 2 ||
-                          activeSession.readiness.joints === 'low'
-                          ? 'border-amber-400/35 bg-amber-500/12 text-amber-200'
-                          : activeSession.readiness.score >= 5
-                            ? 'border-emerald-400/30 bg-emerald-500/12 text-emerald-300'
-                            : 'border-sky-400/30 bg-sky-500/12 text-sky-200'
-                        : 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:border-white/[0.15]'
-                    }`}
-                  >
-                    <HeartPulse className="h-3.5 w-3.5" />
-                    {activeSession.readiness
-                      ? `Ready ${activeSession.readiness.score}/6`
-                      : 'Readiness'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={toggleStiffToday}
-                    className={`inline-flex h-8 shrink-0 items-center rounded-xl border px-2.5 text-[11px] font-semibold transition ${
-                      activeSession.stiffToday
-                        ? 'border-sky-400/40 bg-sky-500/15 text-sky-200'
-                        : 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:border-white/[0.15]'
-                    }`}
-                  >
-                    {activeSession.stiffToday ? '+1 RIR On' : 'Stiff +1 RIR'}
-                  </button>
-                </>
-              )}
+          {/* Clean 3-Button One-Handed Gym Bar (44px targets) + Expandable Tools Drawer */}
+          <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
               onClick={() => setFocusModeOpen(true)}
               aria-label="Open distraction-free Focus Mode"
-              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-2.5 text-[11px] font-bold text-emerald-300 hover:border-emerald-400/60"
+              className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 text-xs font-extrabold text-slate-950 active:scale-[0.98]"
             >
-              <Maximize2 className="h-3.5 w-3.5" />
+              <Maximize2 className="h-4 w-4" />
               Focus
             </button>
             <button
               type="button"
               onClick={() => setVoiceBarOpen((v) => !v)}
               aria-label="Toggle Voice Logging"
-              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold ${
+              className={`flex h-11 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold transition ${
                 voiceBarOpen
-                  ? 'border-emerald-400/45 bg-emerald-500/20 text-emerald-200'
-                  : 'border-white/[0.08] bg-white/[0.04] text-slate-200 hover:border-emerald-400/35'
+                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                  : 'border-white/[0.12] bg-white/[0.05] text-slate-200 hover:border-emerald-400/40'
               }`}
             >
-              <Mic className="h-3.5 w-3.5 text-emerald-400" />
+              <Mic className="h-4 w-4 text-emerald-400" />
               Voice
             </button>
             <button
               type="button"
-              onClick={() =>
-                setPlateCalcTarget({ weight: profile.unit === 'lb' ? 135 : 60 })
-              }
-              aria-label="Open plate calculator"
-              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-white/[0.08] bg-white/[0.04] px-2.5 text-[11px] font-semibold text-slate-200 hover:border-white/[0.15]"
-            >
-              <Calculator className="h-3.5 w-3.5 text-emerald-400" />
-              Plates
-            </button>
-            <button
-              type="button"
-              onClick={() => setRestPickerOpen((o) => !o)}
-              aria-label="Open quick rest timer presets"
-              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold ${
-                restPickerOpen
-                  ? 'border-sky-400/35 bg-sky-500/15 text-sky-200'
-                  : 'border-white/[0.08] bg-white/[0.04] text-slate-200 hover:border-white/[0.15]'
+              onClick={() => setHeaderToolsOpen((o) => !o)}
+              aria-label="Toggle session tools"
+              className={`flex h-11 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold transition ${
+                headerToolsOpen
+                  ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                  : 'border-white/[0.12] bg-white/[0.05] text-slate-200 hover:border-white/[0.2]'
               }`}
             >
-              <Timer className="h-3.5 w-3.5 text-sky-400" />
-              Rest
+              <MoreHorizontal className="h-4 w-4 text-sky-400" />
+              Tools
             </button>
-            {!activeSession.isDeload && activeSession.status !== 'completed' && (
-              <button
-                type="button"
-                onClick={() => setGymModeOpen((o) => !o)}
-                aria-label="Switch gym equipment preset for today"
-                className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold ${
-                  gymModeOpen
-                    ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
-                    : 'border-white/[0.08] bg-white/[0.04] text-slate-200 hover:border-white/[0.15]'
-                }`}
-              >
-                <Dumbbell className="h-3.5 w-3.5 text-emerald-400" />
-                Gym
-              </button>
-            )}
-            {!activeSession.isDeload &&
-              !activeSession.isRecoverySession &&
-              activeSession.status !== 'completed' && (
-                <>
-                  {!activeSession.isExpressSession && (
+          </div>
+
+          {headerToolsOpen && (
+            <div className="grid grid-cols-2 gap-2 rounded-2xl border border-white/[0.08] bg-[#0B0E14] p-2.5">
+              {!activeSession.isDeload &&
+                !activeSession.isRecoverySession &&
+                activeSession.status !== 'completed' && (
+                  <>
                     <button
                       type="button"
-                      onClick={() => setExpressPickerOpen((o) => !o)}
-                      className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold ${
-                        expressPickerOpen
-                          ? 'border-violet-400 bg-violet-500/20 text-violet-100'
-                          : 'border-violet-400/25 bg-violet-500/10 text-violet-200 hover:border-violet-400/45'
+                      onClick={() => {
+                        setReadinessOpen((o) => !o);
+                        setHeaderToolsOpen(false);
+                      }}
+                      className={`flex h-11 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
+                        activeSession.readiness
+                          ? 'border-emerald-400/35 bg-emerald-500/12 text-emerald-300'
+                          : 'border-white/[0.1] bg-[#141923] text-slate-200'
                       }`}
                     >
-                      <Zap className="h-3.5 w-3.5 text-violet-300" />
-                      30m Shortener
+                      <HeartPulse className="h-4 w-4 text-emerald-400" />
+                      {activeSession.readiness
+                        ? `Ready ${activeSession.readiness.score}/6`
+                        : 'Readiness'}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateSession(buildRecoverySession(activeSession, allExercises))
-                    }
-                    className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-white/[0.08] bg-white/[0.04] px-2.5 text-[11px] font-semibold text-slate-300 hover:border-amber-400/35"
-                  >
-                    <BatteryCharging className="h-3.5 w-3.5 text-amber-400" />
-                    Recovery
-                  </button>
-                </>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleStiffToday();
+                        setHeaderToolsOpen(false);
+                      }}
+                      className={`flex h-11 items-center justify-center rounded-xl border px-3 text-xs font-semibold transition ${
+                        activeSession.stiffToday
+                          ? 'border-sky-400/45 bg-sky-500/15 text-sky-200'
+                          : 'border-white/[0.1] bg-[#141923] text-slate-200'
+                      }`}
+                    >
+                      {activeSession.stiffToday ? '+1 RIR On' : 'Stiff +1 RIR'}
+                    </button>
+                  </>
+                )}
+              <button
+                type="button"
+                onClick={() => {
+                  setPlateCalcTarget({ weight: profile.unit === 'lb' ? 135 : 60 });
+                  setHeaderToolsOpen(false);
+                }}
+                aria-label="Open plate calculator"
+                className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#141923] px-3 text-xs font-semibold text-slate-200"
+              >
+                <Calculator className="h-4 w-4 text-emerald-400" />
+                Plates
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRestPickerOpen((o) => !o);
+                  setHeaderToolsOpen(false);
+                }}
+                aria-label="Open quick rest timer presets"
+                className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#141923] px-3 text-xs font-semibold text-slate-200"
+              >
+                <Timer className="h-4 w-4 text-sky-400" />
+                Rest Timer
+              </button>
+              {!activeSession.isDeload && activeSession.status !== 'completed' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGymModeOpen((o) => !o);
+                    setHeaderToolsOpen(false);
+                  }}
+                  aria-label="Switch gym equipment preset for today"
+                  className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#141923] px-3 text-xs font-semibold text-slate-200"
+                >
+                  <Dumbbell className="h-4 w-4 text-emerald-400" />
+                  Gym Mode
+                </button>
               )}
-          </div>
+              {!activeSession.isDeload &&
+                !activeSession.isRecoverySession &&
+                activeSession.status !== 'completed' && (
+                  <>
+                    {!activeSession.isExpressSession && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExpressPickerOpen((o) => !o);
+                          setHeaderToolsOpen(false);
+                        }}
+                        className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-violet-400/35 bg-violet-500/12 px-3 text-xs font-bold text-violet-200"
+                      >
+                        <Zap className="h-4 w-4 text-violet-300" />
+                        30m Shortener
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateSession(buildRecoverySession(activeSession, allExercises));
+                        setHeaderToolsOpen(false);
+                      }}
+                      className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#141923] px-3 text-xs font-semibold text-slate-200"
+                    >
+                      <BatteryCharging className="h-4 w-4 text-amber-400" />
+                      Recovery Day
+                    </button>
+                  </>
+                )}
+            </div>
+          )}
         </div>
 
         {/* 1-Tap Quick Rest Timer Presets */}
@@ -1510,7 +1541,7 @@ export function WorkoutScreen({
                     : done
                       ? 'border-emerald-500/25 bg-[#0B0E14] text-emerald-400/80'
                       : skipped
-                        ? 'border-slate-700 bg-[#0B0E14] text-slate-500 line-through'
+                        ? 'border-slate-700 bg-[#0B0E14] text-slate-400 line-through'
                         : 'border-slate-800 bg-[#0B0E14] text-slate-400'
                 }`}
               >
@@ -1754,7 +1785,7 @@ export function WorkoutScreen({
                                             {drill.prescription}
                                           </span>
                                         </div>
-                                        <div className="text-[10px] text-slate-500">
+                                        <div className="text-[10px] text-slate-400">
                                           {drill.mechanism}
                                         </div>
                                       </div>
@@ -1976,63 +2007,9 @@ export function WorkoutScreen({
                     </h2>
                   </div>
 
+                  {/* Clean 3-Button Exercise Action Row (44px targets) */}
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isCollapsed) {
-                            setCollapsedExIds((prev) => ({ ...prev, [ex.id]: false }));
-                            setSettingsForExId(ex.id);
-                          } else {
-                            setSettingsForExId((prev) => (prev === ex.id ? null : ex.id));
-                          }
-                        }}
-                        aria-label={`Progression settings for ${def.name}`}
-                        className={`flex h-8 w-8 items-center justify-center rounded-xl border ${
-                          settingsForExId === ex.id
-                            ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
-                            : 'border-white/[0.08] bg-[#0B0E14] text-slate-300 hover:border-emerald-400/35'
-                        }`}
-                      >
-                        <Settings2 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setGuideExercise(def)}
-                        aria-label={`Guide for ${def.name}`}
-                        className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0B0E14] text-slate-300 hover:border-emerald-400/35"
-                      >
-                        <BookOpen className="h-3.5 w-3.5 text-emerald-400" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setHistoryExercise(def)}
-                        aria-label={`History for ${def.name}`}
-                        className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0B0E14] text-slate-300 hover:border-emerald-400/35"
-                      >
-                        <History className="h-3.5 w-3.5 text-sky-400" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={exIndex === 0}
-                        onClick={() => moveExercise(exIndex, -1)}
-                        aria-label={`Move ${def.name} up`}
-                        className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0B0E14] text-slate-400 disabled:opacity-30"
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={exIndex === activeSession.exercises.length - 1}
-                        onClick={() => moveExercise(exIndex, 1)}
-                        aria-label={`Move ${def.name} down`}
-                        className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0B0E14] text-slate-400 disabled:opacity-30"
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() =>
@@ -2042,30 +2019,145 @@ export function WorkoutScreen({
                             painJoint: safety.affectedJoints[0] ?? maxPainSet?.painJoint,
                           })
                         }
-                        className="flex h-8 shrink-0 items-center gap-1 rounded-xl border border-white/[0.11] bg-white/[0.05] px-2.5 text-[11px] font-semibold text-slate-200 hover:border-emerald-400/40 active:scale-95"
+                        className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.05] px-3.5 text-xs font-bold text-slate-200 hover:border-emerald-400/45 active:scale-95"
                       >
-                        <ArrowRightLeft className="h-3.5 w-3.5 text-emerald-400" />
+                        <ArrowRightLeft className="h-4 w-4 text-emerald-400" />
                         Swap
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          setCollapsedExIds((prev) => ({
-                            ...prev,
-                            [ex.id]: !prev[ex.id],
-                          }))
-                        }
-                        aria-label={isCollapsed ? `Expand ${def.name}` : `Collapse ${def.name}`}
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0B0E14] text-slate-300 hover:border-emerald-400/35"
+                        onClick={() => {
+                          if (isCollapsed) {
+                            setCollapsedExIds((prev) => ({ ...prev, [ex.id]: false }));
+                            setOpenExToolsId(ex.id);
+                          } else {
+                            setOpenExToolsId((cur) => (cur === ex.id ? null : ex.id));
+                          }
+                        }}
+                        aria-label={`More tools for ${def.name}`}
+                        className={`flex h-11 shrink-0 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition ${
+                          openExToolsId === ex.id
+                            ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                            : 'border-white/[0.12] bg-[#0B0E14] text-slate-200 hover:border-sky-400/45'
+                        }`}
                       >
-                        {isCollapsed ? (
-                          <ChevronDown className="h-4 w-4" />
-                        ) : (
-                          <ChevronUp className="h-4 w-4" />
-                        )}
+                        <MoreHorizontal className="h-4 w-4 text-sky-400" />
+                        Tools
                       </button>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCollapsedExIds((prev) => ({
+                          ...prev,
+                          [ex.id]: !prev[ex.id],
+                        }))
+                      }
+                      aria-label={isCollapsed ? `Expand ${def.name}` : `Collapse ${def.name}`}
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/[0.12] bg-[#0B0E14] text-slate-200 hover:border-emerald-400/40"
+                    >
+                      {isCollapsed ? (
+                        <ChevronDown className="h-5 w-5" />
+                      ) : (
+                        <ChevronUp className="h-5 w-5" />
+                      )}
+                    </button>
                   </div>
+
+                  {/* Expandable Exercise Tools Drawer (44px buttons) */}
+                  {openExToolsId === ex.id && !isCollapsed && (
+                    <div className="grid grid-cols-2 gap-2 rounded-2xl border border-white/[0.08] bg-[#0B0E14] p-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVelocityTarget({ sessionExerciseId: ex.id, exercise: def });
+                          setOpenExToolsId(null);
+                        }}
+                        className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-sky-500/35 bg-sky-500/12 px-2 text-xs font-bold text-sky-200"
+                      >
+                        <Gauge className="h-4 w-4 text-sky-400" />
+                        Velocity RIR
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFormCheckExercise(def);
+                          setOpenExToolsId(null);
+                        }}
+                        className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-violet-500/35 bg-violet-500/12 px-2 text-xs font-bold text-violet-200"
+                      >
+                        <Video className="h-4 w-4 text-violet-400" />
+                        Form Check
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPacerExId((cur) => (cur === ex.id ? null : ex.id));
+                          setOpenExToolsId(null);
+                        }}
+                        className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/12 px-2 text-xs font-bold text-amber-200"
+                      >
+                        <Activity className="h-4 w-4 text-amber-400" />
+                        Tempo Pacer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSettingsForExId((prev) => (prev === ex.id ? null : ex.id));
+                          setOpenExToolsId(null);
+                        }}
+                        aria-label={`Progression settings for ${def.name}`}
+                        className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#141923] px-2 text-xs font-semibold text-slate-200"
+                      >
+                        <Settings2 className="h-4 w-4 text-emerald-400" />
+                        Settings
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGuideExercise(def);
+                          setOpenExToolsId(null);
+                        }}
+                        aria-label={`Guide for ${def.name}`}
+                        className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#141923] px-2 text-xs font-semibold text-slate-200"
+                      >
+                        <BookOpen className="h-4 w-4 text-emerald-400" />
+                        Form Guide
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHistoryExercise(def);
+                          setOpenExToolsId(null);
+                        }}
+                        aria-label={`History for ${def.name}`}
+                        className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#141923] px-2 text-xs font-semibold text-slate-200"
+                      >
+                        <History className="h-4 w-4 text-sky-400" />
+                        History
+                      </button>
+                      <button
+                        type="button"
+                        disabled={exIndex === 0}
+                        onClick={() => moveExercise(exIndex, -1)}
+                        aria-label={`Move ${def.name} up`}
+                        className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#141923] px-2 text-xs font-semibold text-slate-200 disabled:opacity-35"
+                      >
+                        <ArrowUp className="h-4 w-4" />
+                        Move Up
+                      </button>
+                      <button
+                        type="button"
+                        disabled={exIndex === activeSession.exercises.length - 1}
+                        onClick={() => moveExercise(exIndex, 1)}
+                        aria-label={`Move ${def.name} down`}
+                        className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#141923] px-2 text-xs font-semibold text-slate-200 disabled:opacity-35"
+                      >
+                        <ArrowDown className="h-4 w-4" />
+                        Move Down
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {isCollapsed ? (
@@ -2142,13 +2234,13 @@ export function WorkoutScreen({
                         onClick={() =>
                           setWhyTargetExId((cur) => (cur === ex.id ? null : ex.id))
                         }
-                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                        className={`inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-bold ${
                           whyTargetExId === ex.id
                             ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                            : 'border-sky-500/30 bg-sky-500/10 text-sky-300'
+                            : 'border-sky-500/35 bg-sky-500/12 text-sky-200'
                         }`}
                       >
-                        <HelpCircle className="h-3 w-3" />
+                        <HelpCircle className="h-3.5 w-3.5" />
                         Why this target?
                       </button>
                     </div>
@@ -2423,46 +2515,10 @@ export function WorkoutScreen({
                   )}
                 </div>
 
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
-                  <p className="text-xs text-slate-400">
-                    <span className="font-semibold text-slate-300">Tempo:</span>{' '}
-                    {ex.eccentricOverride ?? def.eccentricCue}
-                  </p>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPacerExId((cur) => (cur === ex.id ? null : ex.id))
-                      }
-                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-semibold ${
-                        pacerExId === ex.id
-                          ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
-                          : 'border-slate-700 bg-[#0B0E14] text-slate-300 hover:border-amber-400/40'
-                      }`}
-                    >
-                      <Activity className="h-3 w-3 text-amber-400" />
-                      Tempo Pacer
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setVelocityTarget({ sessionExerciseId: ex.id, exercise: def })
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:border-sky-400/60"
-                    >
-                      <Gauge className="h-3 w-3 text-sky-400" />
-                      Velocity RIR
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFormCheckExercise(def)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-violet-500/35 bg-violet-500/10 px-2 py-0.5 text-[10px] font-semibold text-violet-200 hover:border-violet-400/60"
-                    >
-                      <Video className="h-3 w-3 text-violet-400" />
-                      Form Check
-                    </button>
-                  </div>
-                </div>
+                <p className="mt-2 text-xs text-slate-300">
+                  <span className="font-semibold text-white">Tempo:</span>{' '}
+                  {ex.eccentricOverride ?? def.eccentricCue}
+                </p>
 
                 {pacerExId === ex.id && (
                   <TempoPacer
@@ -2570,7 +2626,7 @@ export function WorkoutScreen({
                     : null;
                   return (
                 <div className="mt-3 space-y-2">
-                  <div className="grid grid-cols-[34px_1fr_62px_52px_44px_44px] items-center gap-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                  <div className="grid grid-cols-[34px_1fr_62px_52px_44px_44px] items-center gap-1.5 px-1 text-[11px] font-bold uppercase tracking-wider text-slate-300">
                     <span>Set</span>
                     <span>
                       {profile.unit}
@@ -2664,7 +2720,7 @@ export function WorkoutScreen({
                             : 'border-[#1E2635] bg-[#0B0E14]'
                         }`}
                       >
-                        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1 px-1 text-[11px] text-slate-400 tabular-nums">
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 px-1 text-xs text-slate-300 tabular-nums">
                           <span>
                             {set.isDownSet ? 'Drop:' : 'Target:'}{' '}
                             {set.targetWeight > 0
@@ -2673,7 +2729,7 @@ export function WorkoutScreen({
                             × {set.targetRepsMin}–{set.targetRepsMax} @{' '}
                             {formatEffortLabel(set.targetRir, profile.effortDisplay)}
                           </span>
-                          <div className="flex items-center gap-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             {(() => {
                               const activeTech: SetTechnique =
                                 set.technique ?? (set.isDownSet ? 'drop_set' : 'straight');
@@ -2684,7 +2740,7 @@ export function WorkoutScreen({
                                 ];
                               const techTone =
                                 activeTech === 'straight'
-                                  ? 'border-slate-800 bg-slate-900 text-slate-400'
+                                  ? 'border-slate-700 bg-slate-900 text-slate-300'
                                   : activeTech === 'drop_set'
                                     ? 'border-sky-500/45 bg-sky-500/15 text-sky-200'
                                     : 'border-violet-500/45 bg-violet-500/15 text-violet-200';
@@ -2696,7 +2752,7 @@ export function WorkoutScreen({
                                       updateSet(ex.id, set.id, { technique: nextTech })
                                     }
                                     aria-label={`Set ${idx + 1} technique: ${TECHNIQUE_LABELS[activeTech]}`}
-                                    className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${techTone}`}
+                                    className={`h-9 rounded-lg border px-2.5 text-xs font-semibold ${techTone}`}
                                   >
                                     {TECHNIQUE_LABELS[activeTech]}
                                   </button>
@@ -2708,7 +2764,7 @@ export function WorkoutScreen({
                                           cur === set.id ? null : set.id
                                         )
                                       }
-                                      className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
+                                      className={`h-9 rounded-lg border px-2.5 text-xs font-bold ${
                                         activeMyoSetId === set.id
                                           ? 'border-violet-400 bg-violet-500/30 text-white'
                                           : 'border-violet-500/45 bg-violet-500/12 text-violet-200'
@@ -2730,10 +2786,10 @@ export function WorkoutScreen({
                                   }))
                                 }
                                 aria-label={`Toggle split left right reps for set ${idx + 1}`}
-                                className={`rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                className={`h-9 rounded-lg border px-2.5 text-xs font-bold uppercase ${
                                   isSplitLR
                                     ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
-                                    : 'border-slate-700 bg-slate-800 text-slate-300'
+                                    : 'border-slate-700 bg-slate-800 text-slate-200'
                                 }`}
                               >
                                 {isSplitLR ? 'Split L/R' : 'L+R'}
@@ -2755,7 +2811,7 @@ export function WorkoutScreen({
                                 )
                               }
                               aria-label={`Decrease set ${idx + 1} weight`}
-                              className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-slate-300"
+                              className="h-9 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-bold text-slate-200"
                             >
                               -{stepInc}
                             </button>
@@ -2775,7 +2831,7 @@ export function WorkoutScreen({
                                 )
                               }
                               aria-label={`Increase set ${idx + 1} weight`}
-                              className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-slate-300"
+                              className="h-9 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-bold text-slate-200"
                             >
                               +{stepInc}
                             </button>
@@ -2793,7 +2849,7 @@ export function WorkoutScreen({
                                     });
                                   }}
                                   aria-label={`Copy weight and reps from set ${idx}`}
-                                  className="rounded-md border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300"
+                                  className="h-9 rounded-lg border border-sky-500/40 bg-sky-500/12 px-2.5 text-xs font-semibold text-sky-200"
                                 >
                                   =Set {idx}
                                 </button>
@@ -2810,7 +2866,7 @@ export function WorkoutScreen({
                                   })
                                 }
                                 aria-label="Calculate plates for weight"
-                                className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 tabular-nums"
+                                className="h-9 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-semibold text-emerald-300 tabular-nums"
                               >
                                 {inlinePlateLabel}
                               </button>
@@ -2821,9 +2877,9 @@ export function WorkoutScreen({
                                 type="button"
                                 onClick={() => removeWorkingSet(ex.id, set.id)}
                                 aria-label={`Remove set ${idx + 1}`}
-                                className="rounded-md p-0.5 text-slate-500 hover:text-rose-400"
+                                className="ml-auto flex h-9 w-9 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-400 hover:text-rose-400"
                               >
-                                <X className="h-3.5 w-3.5" />
+                                <X className="h-4 w-4" />
                               </button>
                             )}
                           </div>
@@ -2831,7 +2887,7 @@ export function WorkoutScreen({
 
                         {/* Inline Last Week Ghost Row + 1-Tap Beat (+1r) */}
                         {ghostSet && ghostSet.weight !== null && ghostSet.reps !== null && (
-                          <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-[10px] text-slate-500 tabular-nums">
+                          <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-[11px] text-slate-400 tabular-nums">
                             <span>
                               Last wk:{' '}
                               <span className="font-semibold text-slate-300">
@@ -3152,7 +3208,7 @@ export function WorkoutScreen({
                       className={`flex h-9 items-center gap-1 rounded-xl border px-2.5 text-xs font-medium ${
                         confirmRemoveExId === ex.id
                           ? 'border-rose-500 bg-rose-500/20 text-rose-200'
-                          : 'border-slate-800 bg-[#0B0E14] text-slate-500 hover:text-rose-400'
+                          : 'border-slate-800 bg-[#0B0E14] text-slate-400 hover:text-rose-400'
                       }`}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -3161,57 +3217,61 @@ export function WorkoutScreen({
                   )}
                 </div>
 
-                {/* Personal SFR 1-Tap Micro-Check (Pump vs Joint Wear) */}
+                {/* Personal SFR 1-Tap Micro-Check (40px Thumb Targets) */}
                 {completedStraightCount >= 1 && (
-                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#0B0E14] px-2.5 py-2 text-[10px]">
-                    <div className="flex items-center gap-1">
-                      <span className="font-semibold text-slate-400">Pump</span>
-                      {([1, 2, 3, 4, 5] as const).map((val) => (
-                        <button
-                          key={val}
-                          type="button"
-                          aria-label={`Set pump rating ${val} for ${def.name}`}
-                          onClick={() =>
-                            updateExercise(ex.id, (cur) => ({
-                              ...cur,
-                              pumpRating: cur.pumpRating === val ? undefined : val,
-                            }))
-                          }
-                          className={`h-6 w-6 rounded-md border font-bold tabular-nums ${
-                            ex.pumpRating === val
-                              ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
-                              : 'border-slate-800 bg-[#141923] text-slate-400'
-                          }`}
-                        >
-                          {val}
-                        </button>
-                      ))}
+                  <div className="mt-3 space-y-2 rounded-2xl border border-white/[0.08] bg-[#0B0E14] p-3 text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="w-11 shrink-0 font-bold text-slate-300">Pump</span>
+                      <div className="grid flex-1 grid-cols-5 gap-1.5">
+                        {([1, 2, 3, 4, 5] as const).map((val) => (
+                          <button
+                            key={val}
+                            type="button"
+                            aria-label={`Set pump rating ${val} for ${def.name}`}
+                            onClick={() =>
+                              updateExercise(ex.id, (cur) => ({
+                                ...cur,
+                                pumpRating: cur.pumpRating === val ? undefined : val,
+                              }))
+                            }
+                            className={`h-10 rounded-xl border text-xs font-bold tabular-nums ${
+                              ex.pumpRating === val
+                                ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
+                                : 'border-slate-700 bg-[#141923] text-slate-300'
+                            }`}
+                          >
+                            {val}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1">
-                      <span className="font-semibold text-slate-400">Wear</span>
-                      {([1, 2, 3, 4, 5] as const).map((val) => (
-                        <button
-                          key={val}
-                          type="button"
-                          aria-label={`Set joint wear rating ${val} for ${def.name}`}
-                          onClick={() =>
-                            updateExercise(ex.id, (cur) => ({
-                              ...cur,
-                              jointFatigueRating:
-                                cur.jointFatigueRating === val ? undefined : val,
-                            }))
-                          }
-                          className={`h-6 w-6 rounded-md border font-bold tabular-nums ${
-                            ex.jointFatigueRating === val
-                              ? val >= 4
-                                ? 'border-rose-400 bg-rose-500/25 text-rose-200'
-                                : 'border-amber-400 bg-amber-500/25 text-amber-200'
-                              : 'border-slate-800 bg-[#141923] text-slate-400'
-                          }`}
-                        >
-                          {val}
-                        </button>
-                      ))}
+                    <div className="flex items-center gap-2">
+                      <span className="w-11 shrink-0 font-bold text-slate-300">Wear</span>
+                      <div className="grid flex-1 grid-cols-5 gap-1.5">
+                        {([1, 2, 3, 4, 5] as const).map((val) => (
+                          <button
+                            key={val}
+                            type="button"
+                            aria-label={`Set joint wear rating ${val} for ${def.name}`}
+                            onClick={() =>
+                              updateExercise(ex.id, (cur) => ({
+                                ...cur,
+                                jointFatigueRating:
+                                  cur.jointFatigueRating === val ? undefined : val,
+                              }))
+                            }
+                            className={`h-10 rounded-xl border text-xs font-bold tabular-nums ${
+                              ex.jointFatigueRating === val
+                                ? val >= 4
+                                  ? 'border-rose-400 bg-rose-500/25 text-rose-200'
+                                  : 'border-amber-400 bg-amber-500/25 text-amber-200'
+                                : 'border-slate-700 bg-[#141923] text-slate-300'
+                            }`}
+                          >
+                            {val}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -3665,6 +3725,11 @@ export function WorkoutScreen({
               setSwapTarget({ sessionExerciseId, exercise: def })
             }
             onStartRestTimer={onStartRestTimer}
+            restRemaining={restRemaining}
+            overRestSec={overRestSec}
+            restPaused={restPaused}
+            onAdjustRest={onAdjustRest}
+            onSkipRest={onSkipRest}
             onFinishWorkout={handleFinishWorkout}
             onClose={() => setFocusModeOpen(false)}
           />

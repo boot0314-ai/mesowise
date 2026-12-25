@@ -1210,7 +1210,7 @@ export function App() {
             <span className="text-[15px] font-bold tracking-[-0.025em] text-white">
               MesoWise
             </span>
-            <span className="hidden text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500 min-[360px]:inline">
+            <span className="hidden text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400 min-[360px]:inline">
               Masters Pro
             </span>
           </div>
@@ -1307,6 +1307,11 @@ export function App() {
             )
           }
           onStartRestTimer={startRestTimer}
+          restRemaining={restRemaining}
+          overRestSec={overRestSec}
+          restPaused={restPaused}
+          onAdjustRest={adjustRestTimer}
+          onSkipRest={skipRestTimer}
           onAdvanceWeek={handleAdvanceWeek}
           onOpenMesoBuilder={() => setShowMesoBuilder(true)}
         />
@@ -1538,15 +1543,15 @@ export function App() {
                   if (id === 'library') setLibraryPresetFilter(null);
                   setActiveTab(id);
                 }}
-                className={`relative flex h-[54px] flex-col items-center justify-center gap-0.5 rounded-xl transition ${
-                  active ? 'text-emerald-400' : 'text-slate-500 hover:text-slate-200'
+                className={`relative flex h-[56px] flex-col items-center justify-center gap-0.5 rounded-xl transition ${
+                  active ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
                 {active && (
                   <span className="absolute top-0 h-[2.5px] w-7 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.6)]" />
                 )}
-                <Icon className={`h-[19px] w-[19px] ${active ? 'stroke-[2.3]' : 'stroke-[1.8]'}`} />
-                <span className={`text-[10px] tracking-[0.01em] ${active ? 'font-semibold' : 'font-medium'}`}>
+                <Icon className={`h-[20px] w-[20px] ${active ? 'stroke-[2.3]' : 'stroke-[1.9]'}`} />
+                <span className={`text-[11px] tracking-[0.01em] ${active ? 'font-bold' : 'font-semibold'}`}>
                   {label}
                 </span>
               </button>

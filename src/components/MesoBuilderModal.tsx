@@ -446,7 +446,7 @@ export function MesoBuilderModal({
                         type="button"
                         onClick={() => onDeleteSavedTemplate(tpl.id)}
                         aria-label={`Delete saved template ${tpl.name}`}
-                        className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-800 bg-[#141923] text-slate-500 hover:text-rose-400"
+                        className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-800 bg-[#141923] text-slate-400 hover:text-rose-400"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -503,7 +503,7 @@ export function MesoBuilderModal({
                 <span className="text-xs font-semibold text-slate-300">
                   Muscle Priorities (tap to cycle)
                 </span>
-                <span className="text-[11px] text-slate-500">
+                <span className="text-[11px] text-slate-400">
                   Low priority skipped on Deload
                 </span>
               </div>
@@ -515,7 +515,7 @@ export function MesoBuilderModal({
                       ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
                       : prio === 'maintain'
                         ? 'border-slate-700 bg-[#0B0E14] text-slate-300'
-                        : 'border-slate-800 bg-slate-900/50 text-slate-500';
+                        : 'border-slate-800 bg-slate-900/50 text-slate-400';
                   return (
                     <button
                       key={m}

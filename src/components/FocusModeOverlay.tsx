@@ -8,6 +8,7 @@ import {
   Minus,
   Plus,
   ShieldAlert,
+  Timer,
   X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -45,8 +46,20 @@ interface FocusModeOverlayProps {
   onOpenPainPicker: (sessionExerciseId: string, setObj: SetLog, def: ExerciseDefinition) => void;
   onOpenSwap: (sessionExerciseId: string, def: ExerciseDefinition) => void;
   onStartRestTimer: (seconds: number, label?: string) => void;
+  restRemaining?: number | null;
+  overRestSec?: number | null;
+  restPaused?: boolean;
+  onAdjustRest?: (deltaSec: number) => void;
+  onSkipRest?: () => void;
   onFinishWorkout: () => void;
   onClose: () => void;
+}
+
+function formatRestClock(sec: number): string {
+  const safe = Math.max(0, Math.floor(sec));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
 export function FocusModeOverlay({
@@ -61,6 +74,11 @@ export function FocusModeOverlay({
   onOpenPainPicker,
   onOpenSwap,
   onStartRestTimer,
+  restRemaining = null,
+  overRestSec = null,
+  restPaused = false,
+  onAdjustRest,
+  onSkipRest,
   onFinishWorkout,
   onClose,
 }: FocusModeOverlayProps) {
@@ -191,8 +209,8 @@ export function FocusModeOverlay({
       aria-label="Focus Mode"
       className="fixed inset-0 z-50 mx-auto flex w-full max-w-[460px] flex-col bg-[#080B10] px-4 pb-6 pt-4"
     >
-      {/* Top Bar */}
-      <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
+      {/* Top Bar — 44px One-Handed Targets */}
+      <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.1]">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -202,11 +220,11 @@ export function FocusModeOverlay({
               setShowWhy(false);
             }}
             aria-label="Previous exercise"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-[#141923] text-slate-200 disabled:opacity-35"
+            className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-[#141923] text-slate-200 disabled:opacity-35"
           >
-            <ChevronLeft className="h-4 w-4" />
+            <ChevronLeft className="h-5 w-5" />
           </button>
-          <span className="rounded-full border border-emerald-500/35 bg-emerald-500/12 px-3 py-1 text-[11px] font-bold text-emerald-300 tabular-nums">
+          <span className="rounded-full border border-emerald-500/35 bg-emerald-500/12 px-3 py-1.5 text-xs font-bold text-emerald-300 tabular-nums">
             Focus • {safeIdx + 1} / {session.exercises.length}
           </span>
           <button
@@ -217,15 +235,15 @@ export function FocusModeOverlay({
               setShowWhy(false);
             }}
             aria-label="Next exercise"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-[#141923] text-slate-200 disabled:opacity-35"
+            className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-[#141923] text-slate-200 disabled:opacity-35"
           >
-            <ChevronRight className="h-4 w-4" />
+            <ChevronRight className="h-5 w-5" />
           </button>
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-700 bg-[#141923] px-3 text-xs font-bold text-slate-200"
+          className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-slate-700 bg-[#141923] px-3.5 text-xs font-bold text-slate-200"
         >
           <X className="h-4 w-4" />
           Exit Focus
@@ -248,9 +266,9 @@ export function FocusModeOverlay({
             <button
               type="button"
               onClick={() => setShowWhy((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/12 px-2.5 py-0.5 text-[11px] font-bold text-sky-200"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/12 px-3 text-xs font-bold text-sky-200"
             >
-              <HelpCircle className="h-3 w-3" />
+              <HelpCircle className="h-3.5 w-3.5" />
               Why this target?
             </button>
           </div>
@@ -352,10 +370,10 @@ export function FocusModeOverlay({
                   key={val}
                   type="button"
                   onClick={() => onUpdateSet(ex.id, activeSet.id, { rir: val })}
-                  className={`h-10 rounded-xl border text-xs font-bold tabular-nums ${
+                  className={`h-11 rounded-xl border text-xs font-bold tabular-nums ${
                     active
                       ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                      : 'border-slate-700 bg-[#0B0E14] text-slate-400'
+                      : 'border-slate-700 bg-[#0B0E14] text-slate-300'
                   }`}
                 >
                   {effortMode === 'rpe' ? `RPE ${10 - val}` : `${val} RIR`}
@@ -365,38 +383,38 @@ export function FocusModeOverlay({
           </div>
         </div>
 
-        {/* Quick Tools Row */}
+        {/* Quick Tools Row — 44px Targets */}
         <div className="grid grid-cols-3 gap-2">
           <button
             type="button"
             onClick={() => setShowVoice((v) => !v)}
-            className={`flex h-10 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold ${
+            className={`flex h-11 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold ${
               showVoice
                 ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
                 : 'border-slate-700 bg-[#141923] text-slate-200'
             }`}
           >
-            <Mic className="h-3.5 w-3.5 text-emerald-400" />
+            <Mic className="h-4 w-4 text-emerald-400" />
             Voice Log
           </button>
           <button
             type="button"
             onClick={() => onOpenPainPicker(ex.id, activeSet, def)}
-            className={`flex h-10 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold ${
+            className={`flex h-11 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold ${
               activeSet.painScore >= 3
                 ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
                 : 'border-slate-700 bg-[#141923] text-slate-200'
             }`}
           >
-            <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
+            <ShieldAlert className="h-4 w-4 text-amber-400" />
             Pain {activeSet.painScore}/10
           </button>
           <button
             type="button"
             onClick={() => onOpenSwap(ex.id, def)}
-            className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-[#141923] text-xs font-bold text-slate-200"
+            className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-[#141923] text-xs font-bold text-slate-200"
           >
-            <ArrowRightLeft className="h-3.5 w-3.5 text-sky-400" />
+            <ArrowRightLeft className="h-4 w-4 text-sky-400" />
             Swap
           </button>
         </div>
@@ -411,6 +429,63 @@ export function FocusModeOverlay({
           />
         )}
       </div>
+
+      {/* Live Rest Timer Strip (Always Visible Inside Focus Mode) */}
+      {(restRemaining !== null || overRestSec !== null) && (
+        <div
+          className={`mb-2.5 flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 ${
+            overRestSec !== null
+              ? 'border-emerald-400/60 bg-emerald-500/15'
+              : 'border-sky-400/40 bg-[#141923]'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Timer
+              className={`h-5 w-5 shrink-0 ${
+                overRestSec !== null ? 'text-emerald-300' : 'text-sky-400'
+              }`}
+            />
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                {overRestSec !== null
+                  ? 'Ready to Lift!'
+                  : restPaused
+                    ? 'Rest Paused'
+                    : 'Rest Countdown'}
+              </div>
+              <div className="text-xl font-extrabold leading-tight text-white tabular-nums">
+                {overRestSec !== null
+                  ? `+${formatRestClock(overRestSec)}`
+                  : formatRestClock(restRemaining ?? 0)}
+              </div>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onAdjustRest && (
+              <button
+                type="button"
+                onClick={() => onAdjustRest(30)}
+                className="flex h-11 items-center rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs font-bold text-slate-200"
+              >
+                +30s
+              </button>
+            )}
+            {onSkipRest && (
+              <button
+                type="button"
+                onClick={onSkipRest}
+                className={`flex h-11 items-center rounded-xl px-3.5 text-xs font-bold ${
+                  overRestSec !== null
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'border border-slate-700 bg-[#0B0E14] text-slate-200'
+                }`}
+              >
+                {overRestSec !== null ? 'Lift' : 'Skip'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* ONE GIANT BUTTON */}
       <div className="pt-3 border-t border-white/[0.08]">

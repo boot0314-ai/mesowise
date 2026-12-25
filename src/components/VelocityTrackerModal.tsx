@@ -453,14 +453,14 @@ export function VelocityTrackerModal({
                             : 'bg-emerald-500'
                       }`}
                     />
-                    <span className="text-[9px] text-slate-500 tabular-nums">
+                    <span className="text-[9px] text-slate-400 tabular-nums">
                       R{idx + 1}
                     </span>
                   </div>
                 ))}
               </div>
             ) : (
-              <div className="py-3 text-center text-[11px] text-slate-500">
+              <div className="py-3 text-center text-[11px] text-slate-400">
                 Log at least 2 reps to compute concentric slowdown &amp; Objective RIR.
               </div>
             )}

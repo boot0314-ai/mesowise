@@ -361,7 +361,7 @@ export function OnboardingScreen({
                         },
                       }))
                     }
-                    className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs text-white placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+                    className="h-10 w-full rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs text-white placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
                   />
                 </div>
               ))}

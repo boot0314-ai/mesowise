@@ -287,13 +287,13 @@ export function LibraryScreen({
         </div>
 
         <div className="relative">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
             placeholder="Search exercise, muscle, stretch, long head..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            className="h-11 w-full rounded-xl border border-slate-700 bg-[#0B0E14] pl-9 pr-3 text-sm text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+            className="h-11 w-full rounded-xl border border-slate-700 bg-[#0B0E14] pl-9 pr-3 text-sm text-white placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
           />
         </div>
 
@@ -302,7 +302,7 @@ export function LibraryScreen({
             value={muscleFilter}
             onChange={(e) => setMuscleFilter(e.target.value as MuscleGroup | 'all')}
             aria-label="Filter by muscle group"
-            className="h-9 rounded-xl border border-slate-700 bg-[#0B0E14] px-2.5 text-xs font-medium text-slate-200"
+            className="h-11 rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs font-semibold text-slate-200"
           >
             <option value="all">All Muscles</option>
             {ALL_MUSCLES.map((m) => (
@@ -316,7 +316,7 @@ export function LibraryScreen({
             value={equipFilter}
             onChange={(e) => setEquipFilter(e.target.value as EquipmentType | 'all')}
             aria-label="Filter by equipment"
-            className="h-9 rounded-xl border border-slate-700 bg-[#0B0E14] px-2.5 text-xs font-medium text-slate-200"
+            className="h-11 rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs font-semibold text-slate-200"
           >
             <option value="all">All Gear</option>
             {ALL_EQUIPMENT.map((eq) => (
@@ -330,7 +330,7 @@ export function LibraryScreen({
             value={profileFilter}
             onChange={(e) => setProfileFilter(e.target.value as ResistanceProfile | 'all')}
             aria-label="Filter by resistance profile"
-            className="h-9 rounded-xl border border-slate-700 bg-[#0B0E14] px-2.5 text-xs font-medium text-slate-200"
+            className="h-11 rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs font-semibold text-slate-200"
           >
             <option value="all">All Profiles</option>
             <option value="lengthened">Stretch-Biased</option>
@@ -341,13 +341,13 @@ export function LibraryScreen({
           <button
             type="button"
             onClick={() => setSafeOnly((s) => !s)}
-            className={`flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold ${
+            className={`flex h-11 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold ${
               safeOnly
                 ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
-                : 'border-slate-700 bg-[#0B0E14] text-slate-300'
+                : 'border-slate-700 bg-[#0B0E14] text-slate-200'
             }`}
           >
-            <ShieldCheck className="h-3.5 w-3.5" />
+            <ShieldCheck className="h-4 w-4" />
             Safe for My Joints
           </button>
         </div>
@@ -381,7 +381,7 @@ export function LibraryScreen({
                 </div>
                 <div className="flex items-center gap-1">
                   <SfrBadge score={ex.sfrScore} />
-                  <ChevronRight className="h-4 w-4 text-slate-500" />
+                  <ChevronRight className="h-4 w-4 text-slate-400" />
                 </div>
               </div>
 
