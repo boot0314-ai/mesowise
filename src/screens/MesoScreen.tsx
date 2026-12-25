@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Eye,
   FastForward,
   Layers,
   Link2,
@@ -19,18 +20,28 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { MUSCLE_LABELS } from '../data/constants';
 import {
+  calculateStimulusQuality,
+  getTrainingConsistencyCalendar,
+  summarizeMesoProgress,
+} from '../engine/analytics';
+import {
   analyzeMacrocycleSeason,
   buildResensitizationTemplate,
   detectStaleOrPainfulExercises,
 } from '../engine/proCoach';
 import { getWeekTargetRir, isDeloadWeek } from '../engine/rirAndMeso';
-import { exportMesoToShareCode, parseTemplateFromShareCode } from '../storage/db';
+import {
+  exportMesoToShareCode,
+  exportPartnerSnapshotCode,
+  parseTemplateFromShareCode,
+} from '../storage/db';
 import {
   AthleteProfile,
   ExerciseDefinition,
   Mesocycle,
   MesoTemplate,
   PainEvent,
+  PartnerSnapshot,
 } from '../types/models';
 
 interface MesoScreenProps {
@@ -41,6 +52,7 @@ interface MesoScreenProps {
   painHistory: PainEvent[];
   onAdvanceWeek: (forceDeload?: boolean) => void;
   onStartNextMeso: (completedMeso: Mesocycle, rotateExerciseIds?: string[]) => void;
+  onAutoRescheduleWeek?: (mode: 'compress' | 'shift') => string;
   onOpenMesoBuilder: () => void;
   onOpenSpecializationBuilder: () => void;
   onLaunchResensitization: (template: MesoTemplate) => void;
@@ -59,6 +71,7 @@ export function MesoScreen({
   painHistory,
   onAdvanceWeek,
   onStartNextMeso,
+  onAutoRescheduleWeek,
   onOpenMesoBuilder,
   onOpenSpecializationBuilder,
   onLaunchResensitization,
@@ -78,6 +91,11 @@ export function MesoScreen({
   const [showImportModal, setShowImportModal] = useState<boolean>(false);
   const [importCode, setImportCode] = useState<string>('');
   const [importError, setImportError] = useState<string | null>(null);
+  const [showReschedule, setShowReschedule] = useState<boolean>(false);
+  const [rescheduleToast, setRescheduleToast] = useState<string | null>(null);
+  const [showTrainerModal, setShowTrainerModal] = useState<boolean>(false);
+  const [trainerName, setTrainerName] = useState<string>('Athlete');
+  const [copiedPartnerCode, setCopiedPartnerCode] = useState<boolean>(false);
 
   useEffect(() => {
     if (meso) {
@@ -317,8 +335,8 @@ export function MesoScreen({
           </button>
         </div>
 
-        {/* Share / Import / Specialization Bar */}
-        <div className="mt-3 grid grid-cols-3 gap-1.5">
+        {/* Share / Import / Specialization / Trainer View Bar */}
+        <div className="mt-3 grid grid-cols-2 gap-1.5">
           <button
             type="button"
             onClick={onOpenSpecializationBuilder}
@@ -326,6 +344,17 @@ export function MesoScreen({
           >
             <Sparkles className="h-3.5 w-3.5" />
             Specialize
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCopiedPartnerCode(false);
+              setShowTrainerModal(true);
+            }}
+            className="flex h-9 items-center justify-center gap-1 rounded-xl border border-violet-500/35 bg-violet-500/12 text-[11px] font-bold text-violet-200"
+          >
+            <Eye className="h-3.5 w-3.5 text-violet-300" />
+            Trainer View
           </button>
           <button
             type="button"
@@ -415,6 +444,69 @@ export function MesoScreen({
               <FastForward className="h-3.5 w-3.5" />
               Early Deload
             </button>
+          )}
+
+          {/* Auto-Reschedule After Missed Days */}
+          {onAutoRescheduleWeek && completedCount < currentSessions.length && (
+            <div className="w-full space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowReschedule((v) => !v)}
+                className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-sky-500/35 bg-sky-500/10 text-[11px] font-bold text-sky-200"
+              >
+                <Calendar className="h-3.5 w-3.5 text-sky-400" />
+                {showReschedule
+                  ? 'Hide Auto-Reschedule Options'
+                  : 'Missed a Day? Auto-Reschedule Week'}
+              </button>
+              {showReschedule && (
+                <div className="rounded-2xl border border-sky-500/30 bg-[#0B0E14] p-3 text-xs space-y-2">
+                  <p className="text-[11px] text-slate-300">
+                    Life happens — adapt Week {meso.currentWeek} without losing momentum or
+                    breaking your guilt-free streak:
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const msg = onAutoRescheduleWeek('compress');
+                        setRescheduleToast(msg);
+                        setShowReschedule(false);
+                      }}
+                      className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 p-2.5 text-left"
+                    >
+                      <div className="text-[11px] font-bold text-emerald-300">
+                        Compress Week
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-slate-400">
+                        Merge priority lifts into remaining days
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const msg = onAutoRescheduleWeek('shift');
+                        setRescheduleToast(msg);
+                        setShowReschedule(false);
+                      }}
+                      className="rounded-xl border border-sky-500/40 bg-sky-500/15 p-2.5 text-left"
+                    >
+                      <div className="text-[11px] font-bold text-sky-200">
+                        Shift Forward
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-slate-400">
+                        Move missed day to end of week (no guilt)
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              )}
+              {rescheduleToast && (
+                <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-[11px] font-semibold text-emerald-200">
+                  {rescheduleToast}
+                </div>
+              )}
+            </div>
           )}
 
           {isFinalWeek && (
@@ -887,6 +979,136 @@ export function MesoScreen({
           </div>
         </div>
       )}
+
+      {/* Read-Only Trainer & Accountability Partner View Modal */}
+      {showTrainerModal && (() => {
+        const progress = summarizeMesoProgress(meso, allExercises);
+        const consistency = getTrainingConsistencyCalendar(allMesocycles, 8);
+        const stim = calculateStimulusQuality(
+          meso.sessions.filter((s) => s.status === 'completed')
+        );
+        const adherencePct =
+          progress.totalGeneratedSessions > 0
+            ? Math.round(
+                (progress.completedSessions / progress.totalGeneratedSessions) * 100
+              )
+            : 0;
+        const topGain = progress.topGains[0];
+        const snap: PartnerSnapshot = {
+          id: `partner-${meso.id}`,
+          displayName: trainerName.trim() || 'Athlete',
+          exportedAt: new Date().toISOString(),
+          guiltFreeStreakDays: consistency.guiltFreeDaysStreak,
+          adherencePct,
+          workoutsLast30d: consistency.workoutsLast30Days,
+          avgStimulusPct: stim.efficiencyPct,
+          topGainLabel: topGain
+            ? `${topGain.exerciseName} ${topGain.deltaPct >= 0 ? '+' : ''}${topGain.deltaPct}%`
+            : 'Building baseline',
+          activeMesoName: meso.name,
+        };
+        const partnerCode = exportPartnerSnapshotCode(snap);
+
+        return (
+          <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowTrainerModal(false);
+            }}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center"
+          >
+            <div className="w-full max-w-[460px] rounded-t-3xl border border-[#1E2635] bg-[#141923] p-5 shadow-2xl sm:rounded-3xl space-y-3.5">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-violet-400">
+                    Read-Only Trainer &amp; Partner Snapshot
+                  </div>
+                  <h3 className="text-base font-bold text-white">{meso.name}</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowTrainerModal(false)}
+                  aria-label="Close trainer view"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-slate-300"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2.5">
+                  <div className="text-[10px] text-slate-400">Adherence</div>
+                  <div className="mt-0.5 text-sm font-bold text-emerald-300 tabular-nums">
+                    {adherencePct}%
+                  </div>
+                </div>
+                <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2.5">
+                  <div className="text-[10px] text-slate-400">Guilt-Free</div>
+                  <div className="mt-0.5 text-sm font-bold text-sky-300 tabular-nums">
+                    {consistency.guiltFreeDaysStreak}d
+                  </div>
+                </div>
+                <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2.5">
+                  <div className="text-[10px] text-slate-400">Avg Pain</div>
+                  <div className="mt-0.5 text-sm font-bold text-white tabular-nums">
+                    {progress.avgPainScore}/10
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-3 text-xs space-y-1">
+                <div className="font-bold text-white">Coach / Partner Highlights</div>
+                <p className="text-[11px] text-slate-300">
+                  • Block Progress: {progress.completedSessions}/{progress.totalGeneratedSessions} sessions • {progress.completedWorkingSets} working sets
+                </p>
+                <p className="text-[11px] text-slate-300">
+                  • Top e1RM Trend: {snap.topGainLabel}
+                </p>
+                <p className="text-[11px] text-slate-300">
+                  • Stimulus Efficiency: {stim.efficiencyPct}% • {consistency.workoutsLast30Days} sessions in last 30d
+                </p>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">
+                  Display Name on Shared Card
+                </label>
+                <input
+                  type="text"
+                  value={trainerName}
+                  onChange={(e) => setTrainerName(e.target.value)}
+                  className="h-9 w-full rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs text-white"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(partnerCode);
+                    setCopiedPartnerCode(true);
+                    setTimeout(() => setCopiedPartnerCode(false), 2000);
+                  } catch {
+                    setCopiedPartnerCode(false);
+                  }
+                }}
+                className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-violet-500 text-xs font-bold text-slate-950"
+              >
+                {copiedPartnerCode ? (
+                  <>
+                    <Check className="h-4 w-4" />
+                    Copied Partner Snapshot Code!
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-4 w-4" />
+                    Copy Partner / Trainer Snapshot Code
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

@@ -141,7 +141,7 @@ export interface BodyweightTrendReport {
 
 export interface ConsistencyDayCell {
   date: string;
-  status: 'empty' | 'completed' | 'deload' | 'pr';
+  status: 'empty' | 'rest_earned' | 'completed' | 'deload' | 'pr';
   sessionCount: number;
 }
 
@@ -150,6 +150,9 @@ export interface ConsistencyCalendarReport {
   totalWorkouts: number;
   activeWeeksStreak: number;
   workoutsLast30Days: number;
+  guiltFreeDaysStreak: number;
+  earnedRestDays30d: number;
+  guiltFreeSummary: string;
 }
 
 export interface ReadinessEvaluation {
@@ -1074,15 +1077,18 @@ export function analyzeBodyweightTrend(
 }
 
 /**
- * Builds an 8-week (56-day) training consistency heatmap calendar & active weekly streak.
+ * Builds an 8-week (56-day) training consistency heatmap calendar with guilt-free
+ * recovery-aware streaks (planned rest days up to 3 days between workouts count!).
  */
 export function getTrainingConsistencyCalendar(
   mesocycles: Mesocycle[],
   weeksBack = 8,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  dailyRecoveryDates: string[] = []
 ): ConsistencyCalendarReport {
   const totalDays = Math.max(14, weeksBack * 7);
   const byDate = new Map<string, { completed: number; deload: number; pr: boolean }>();
+  const recoverySet = new Set(dailyRecoveryDates);
 
   const completedSessions = mesocycles
     .flatMap((m) => m.sessions)
@@ -1132,6 +1138,8 @@ export function getTrainingConsistencyCalendar(
   endDay.setUTCHours(12, 0, 0, 0);
   const days: ConsistencyDayCell[] = [];
   let workoutsLast30Days = 0;
+  let earnedRestDays30d = 0;
+  let daysSinceLastWorkout = 999;
 
   for (let i = totalDays - 1; i >= 0; i--) {
     const d = new Date(endDay.getTime() - i * 24 * 3600000);
@@ -1145,6 +1153,14 @@ export function getTrainingConsistencyCalendar(
       if (info.pr) status = 'pr';
       else if (info.completed > 0) status = 'completed';
       else if (info.deload > 0) status = 'deload';
+      daysSinceLastWorkout = 0;
+    } else {
+      daysSinceLastWorkout += 1;
+      // Planned recovery days (up to 3 days post-workout) or logged recovery pillar days earn rest credit
+      if (daysSinceLastWorkout <= 3 || recoverySet.has(dateStr)) {
+        status = 'rest_earned';
+        if (i < 30) earnedRestDays30d += 1;
+      }
     }
     days.push({ date: dateStr, status, sessionCount: count });
   }
@@ -1162,11 +1178,34 @@ export function getTrainingConsistencyCalendar(
     }
   }
 
+  // Guilt-free streak: consecutive days on schedule where workouts AND earned rest days count
+  let guiltFreeDaysStreak = 0;
+  let startIdx = days.length - 1;
+  // Allow today to still be empty before today's session if yesterday was active/rest_earned
+  if (startIdx > 0 && days[startIdx].status === 'empty' && days[startIdx - 1].status !== 'empty') {
+    startIdx -= 1;
+  }
+  for (let idx = startIdx; idx >= 0; idx--) {
+    if (days[idx].status !== 'empty') {
+      guiltFreeDaysStreak += 1;
+    } else {
+      break;
+    }
+  }
+
+  const guiltFreeSummary =
+    guiltFreeDaysStreak > 0
+      ? `${guiltFreeDaysStreak}-day guilt-free streak (${earnedRestDays30d} earned rest days in 30d) — rest days count because muscle grows while you recover.`
+      : 'Complete your first workout to start a guilt-free streak — planned rest & recovery days never break it.';
+
   return {
     days,
     totalWorkouts: completedSessions.length,
     activeWeeksStreak,
     workoutsLast30Days,
+    guiltFreeDaysStreak,
+    earnedRestDays30d,
+    guiltFreeSummary,
   };
 }
 

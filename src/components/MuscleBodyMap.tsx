@@ -1,12 +1,29 @@
 import { useState } from 'react';
 import { MUSCLE_LABELS } from '../data/constants';
 import { EffectiveVolumeRow } from '../engine/analytics';
+import { MuscleRecoveryCurve } from '../engine/biomechanicsLab';
 import { MuscleGroup } from '../types/models';
 
 interface MuscleBodyMapProps {
   rows: EffectiveVolumeRow[];
   mode: 'effective' | 'direct';
+  todaySorenessRatings?: Partial<Record<MuscleGroup, 0 | 1 | 2 | 3>>;
+  recoveryCurves?: MuscleRecoveryCurve[];
 }
+
+const RECOVERY_FILL: Record<0 | 1 | 2 | 3, string> = {
+  0: '#10B981', // Fresh / Ready
+  1: '#38BDF8', // Mild
+  2: '#F59E0B', // Sore
+  3: '#F43F5E', // Wrecked
+};
+
+const RECOVERY_TEXT: Record<0 | 1 | 2 | 3, string> = {
+  0: 'Fresh & Ready to Train',
+  1: 'Mildly Worked — Ready',
+  2: 'Sore — Consider +1 RIR or Extra Rest',
+  3: 'Fatigued / Wrecked — Prioritize Recovery',
+};
 
 const STATUS_FILL: Record<EffectiveVolumeRow['status'] | 'untrained', string> = {
   untrained: '#1E2635',
@@ -24,10 +41,19 @@ const STATUS_TEXT: Record<EffectiveVolumeRow['status'] | 'untrained', string> = 
   over_mrv: 'Over Adapted MRV — Watch Recovery & Tendons',
 };
 
-export function MuscleBodyMap({ rows, mode }: MuscleBodyMapProps) {
+export function MuscleBodyMap({
+  rows,
+  mode,
+  todaySorenessRatings = {},
+  recoveryCurves = [],
+}: MuscleBodyMapProps) {
   const byMuscle = new Map<MuscleGroup, EffectiveVolumeRow>(
     rows.map((r) => [r.muscle, r])
   );
+  const curveByMuscle = new Map<MuscleGroup, MuscleRecoveryCurve>(
+    recoveryCurves.map((c) => [c.muscle, c])
+  );
+  const [mapLayer, setMapLayer] = useState<'volume' | 'recovery'>('volume');
   const [selected, setSelected] = useState<MuscleGroup | null>(
     rows[0]?.muscle ?? 'chest'
   );
@@ -44,8 +70,19 @@ export function MuscleBodyMap({ rows, mode }: MuscleBodyMapProps) {
   };
 
   const regionProps = (m: MuscleGroup) => {
-    const status = getMuscleStatus(m);
     const isSel = selected === m;
+    if (mapLayer === 'recovery') {
+      const rating = (todaySorenessRatings[m] ?? 0) as 0 | 1 | 2 | 3;
+      return {
+        fill: RECOVERY_FILL[rating],
+        fillOpacity: isSel ? 1 : 0.8,
+        stroke: isSel ? '#FFFFFF' : '#0B0E14',
+        strokeWidth: isSel ? 1.8 : 1,
+        className: 'cursor-pointer transition-opacity hover:opacity-100',
+        onClick: () => setSelected(m),
+      };
+    }
+    const status = getMuscleStatus(m);
     return {
       fill: STATUS_FILL[status],
       fillOpacity: status === 'untrained' ? 0.55 : isSel ? 1 : 0.82,
@@ -58,24 +95,64 @@ export function MuscleBodyMap({ rows, mode }: MuscleBodyMapProps) {
 
   const activeRow = selected ? byMuscle.get(selected) : undefined;
   const activeStatus = selected ? getMuscleStatus(selected) : 'untrained';
+  const activeSoreness = selected ? ((todaySorenessRatings[selected] ?? 0) as 0 | 1 | 2 | 3) : 0;
+  const activeCurve = selected ? curveByMuscle.get(selected) : undefined;
 
   return (
     <div className="space-y-2.5 rounded-2xl border border-slate-800 bg-[#0B0E14] p-3">
-      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-        <span>Tap muscle to inspect</span>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+        <div className="flex rounded-lg border border-slate-800 bg-[#141923] p-0.5 text-[10px] font-bold">
+          <button
+            type="button"
+            onClick={() => setMapLayer('volume')}
+            className={`rounded-md px-2 py-0.5 transition ${
+              mapLayer === 'volume' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
+            }`}
+          >
+            Volume
+          </button>
+          <button
+            type="button"
+            onClick={() => setMapLayer('recovery')}
+            className={`rounded-md px-2 py-0.5 transition ${
+              mapLayer === 'recovery' ? 'bg-sky-500 text-slate-950' : 'text-slate-400'
+            }`}
+          >
+            Recovery
+          </button>
+        </div>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1 whitespace-nowrap">
-            <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" /> &lt;MEV
-          </span>
-          <span className="inline-flex items-center gap-1 whitespace-nowrap">
-            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" /> Optimal
-          </span>
-          <span className="inline-flex items-center gap-1 whitespace-nowrap">
-            <span className="h-2 w-2 shrink-0 rounded-full bg-sky-400" /> Near MRV
-          </span>
-          <span className="inline-flex items-center gap-1 whitespace-nowrap">
-            <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500" /> &gt;MRV
-          </span>
+          {mapLayer === 'volume' ? (
+            <>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" /> &lt;MEV
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" /> Optimal
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-sky-400" /> Near MRV
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500" /> &gt;MRV
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" /> Fresh
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-sky-400" /> Mild
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" /> Sore
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500" /> Wrecked
+              </span>
+            </>
+          )}
         </div>
       </div>
 
@@ -205,9 +282,22 @@ export function MuscleBodyMap({ rows, mode }: MuscleBodyMapProps) {
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1E2635] bg-[#141923] px-3 py-2 text-xs">
           <div>
             <div className="font-bold text-white">{MUSCLE_LABELS[selected]}</div>
-            <div className="text-[11px] text-slate-400">{STATUS_TEXT[activeStatus]}</div>
+            <div className="text-[11px] text-slate-400">
+              {mapLayer === 'recovery'
+                ? RECOVERY_TEXT[activeSoreness]
+                : STATUS_TEXT[activeStatus]}
+            </div>
           </div>
-          {activeRow ? (
+          {mapLayer === 'recovery' ? (
+            <div className="text-right text-[11px] tabular-nums">
+              <div className="font-bold text-sky-300">
+                {activeCurve ? `~${activeCurve.estimatedHours}h recovery` : '~48h baseline'}
+              </div>
+              <div className="text-slate-400">
+                {activeCurve ? `${activeCurve.recommendedFrequency} optimal` : '2×/wk'}
+              </div>
+            </div>
+          ) : activeRow ? (
             <div className="text-right text-[11px] tabular-nums">
               <div className="font-bold text-emerald-300">
                 {mode === 'effective' ? activeRow.effectiveSets : activeRow.directSets} sets

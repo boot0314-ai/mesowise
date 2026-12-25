@@ -19,6 +19,17 @@
     -webkit-text-size-adjust: 100%;
   }
 
+  html[data-text-scale="large"] {
+    font-size: 114%;
+  }
+
+  html[data-contrast="high"] {
+    --mw-hairline: rgba(255, 255, 255, 0.22);
+    --mw-hairline-strong: rgba(255, 255, 255, 0.36);
+    --mw-surface: #121824;
+    --mw-surface-top: #182132;
+  }
+
   body {
     background-color: var(--mw-canvas);
     background-image:

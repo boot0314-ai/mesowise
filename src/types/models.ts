@@ -212,6 +212,16 @@ export interface AthleteProfile {
   availablePlatesKg?: number[];
   /** Individual skeletal leverage ratios for personalized moment-arm exercise scoring. */
   anthropometry?: AnthropometryProfile;
+  /** Training experience tier used by the Smart Plan Generator. */
+  experienceLevel?: ExperienceLevel;
+  /** Preferred target workout duration in minutes for Smart Plan Generator. */
+  targetSessionMinutes?: 30 | 45 | 60 | 75;
+  /** Preferred effort readout scale: RIR, RPE, or both. */
+  effortDisplay?: EffortDisplayMode;
+  /** Accessibility: scales UI typography cleanly for easier gym-floor reading. */
+  largeTextMode?: boolean;
+  /** Accessibility: boosts card border & secondary text contrast. */
+  highContrastMode?: boolean;
   deloadConfig: DeloadConfig;
   onboardingComplete: boolean;
 }
@@ -333,6 +343,39 @@ export interface PainEvent {
   actionTaken?: string;
 }
 
+export type ExperienceLevel = 'beginner' | 'intermediate' | 'advanced';
+
+export type EffortDisplayMode = 'rir' | 'rpe' | 'both';
+
+export interface DailyNutritionEntry {
+  date: string;
+  proteinG: number;
+  calories: number;
+  carbsG?: number;
+  fatG?: number;
+}
+
+export interface ProgressPhotoEntry {
+  id: string;
+  date: string;
+  pose: 'front' | 'side' | 'back';
+  dataUrl: string;
+  bodyweight?: number;
+  note?: string;
+}
+
+export interface PartnerSnapshot {
+  id: string;
+  displayName: string;
+  exportedAt: string;
+  guiltFreeStreakDays: number;
+  adherencePct: number;
+  workoutsLast30d: number;
+  avgStimulusPct: number;
+  topGainLabel: string;
+  activeMesoName: string;
+}
+
 export interface AppState {
   profile: AthleteProfile;
   customExercises: ExerciseDefinition[];
@@ -345,6 +388,9 @@ export interface AppState {
   dailyRecoveryLog?: DailyRecoveryEntry[];
   dailySorenessLog?: DailySorenessEntry[];
   velocityLogs?: VelocityLogEntry[];
+  dailyNutritionLog?: DailyNutritionEntry[];
+  progressPhotos?: ProgressPhotoEntry[];
+  partnerSnapshots?: PartnerSnapshot[];
   savedTemplates?: MesoTemplate[];
   customGymPresets?: GymProfilePreset[];
   lastExportedAt?: string;

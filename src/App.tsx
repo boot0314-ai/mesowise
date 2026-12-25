@@ -12,6 +12,7 @@ import { RestTimerBar } from './components/RestTimerBar';
 import { BUILTIN_EXERCISES } from './data/exercises';
 import { MESO_TEMPLATES } from './data/templates';
 import { getLocalIsoDate, getSeedWeightFromHistory } from './engine/analytics';
+import { autoRescheduleWeek } from './engine/coachingSuite';
 import { applyJointFlareUpToWeek, generateNextMesocycle } from './engine/deload';
 import type { ResistanceProfile } from './engine/hypertrophyScience';
 import { assessExerciseSafety } from './engine/injuryAdvisor';
@@ -28,11 +29,13 @@ import {
   createInitialAppState,
   loadAppState,
   saveAppState,
+  wipeAllLocalData,
 } from './storage/db';
 import {
   AppState,
   AthleteProfile,
   BodyweightEntry,
+  DailyNutritionEntry,
   DailyRecoveryEntry,
   DailySorenessEntry,
   ExerciseDefinition,
@@ -44,7 +47,9 @@ import {
   MuscleGroup,
   MusclePriority,
   PainEvent,
+  PartnerSnapshot,
   PhysiqueEntry,
+  ProgressPhotoEntry,
   SessionExercise,
   VelocityLogEntry,
   WorkoutSession,
@@ -122,6 +127,7 @@ export function App() {
   const [showMesoBuilder, setShowMesoBuilder] = useState(false);
   const [showSpecBuilder, setShowSpecBuilder] = useState(false);
   const [backupNudgeDismissed, setBackupNudgeDismissed] = useState(false);
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
   // Wake Lock state (auto-reacquires on Android Chrome visibilitychange)
   const [wakeLockEnabled, setWakeLockEnabled] = useState(false);
@@ -154,10 +160,18 @@ export function App() {
     }
   }, []);
 
-  // Auto-save on state changes
+  // Auto-save on state changes & sync Accessibility display preferences
   useEffect(() => {
     if (!appState) return;
     void saveAppState(appState);
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.textScale = appState.profile.largeTextMode
+        ? 'large'
+        : 'normal';
+      document.documentElement.dataset.contrast = appState.profile.highContrastMode
+        ? 'high'
+        : 'normal';
+    }
   }, [appState]);
 
   // High-precision wall-clock timer tick
@@ -776,6 +790,134 @@ export function App() {
     );
   };
 
+  const handleLogDailyNutrition = (delta: {
+    proteinG?: number;
+    calories?: number;
+    reset?: boolean;
+  }) => {
+    const today = getLocalIsoDate();
+    setAppState((prev) => {
+      if (!prev) return prev;
+      const existing = prev.dailyNutritionLog ?? [];
+      const filtered = existing.filter((e) => e.date !== today);
+      if (delta.reset) {
+        return { ...prev, dailyNutritionLog: filtered };
+      }
+      const cur = existing.find((e) => e.date === today) ?? {
+        date: today,
+        proteinG: 0,
+        calories: 0,
+      };
+      const next: DailyNutritionEntry = {
+        ...cur,
+        proteinG: Math.max(0, Math.round(cur.proteinG + (delta.proteinG ?? 0))),
+        calories: Math.max(0, Math.round(cur.calories + (delta.calories ?? 0))),
+      };
+      return {
+        ...prev,
+        dailyNutritionLog: [...filtered, next].slice(-90),
+      };
+    });
+  };
+
+  const handleAddProgressPhoto = (photo: ProgressPhotoEntry) => {
+    setAppState((prev) =>
+      prev
+        ? {
+            ...prev,
+            progressPhotos: [...(prev.progressPhotos ?? []), photo].slice(-24),
+          }
+        : prev
+    );
+  };
+
+  const handleDeleteProgressPhoto = (photoId: string) => {
+    setAppState((prev) =>
+      prev
+        ? {
+            ...prev,
+            progressPhotos: (prev.progressPhotos ?? []).filter((p) => p.id !== photoId),
+          }
+        : prev
+    );
+  };
+
+  const handleImportPartnerSnapshot = (snap: PartnerSnapshot) => {
+    setAppState((prev) => {
+      if (!prev) return prev;
+      const existing = (prev.partnerSnapshots ?? []).filter((p) => p.id !== snap.id);
+      return {
+        ...prev,
+        partnerSnapshots: [snap, ...existing].slice(0, 20),
+      };
+    });
+  };
+
+  const handleRemovePartnerSnapshot = (partnerId: string) => {
+    setAppState((prev) =>
+      prev
+        ? {
+            ...prev,
+            partnerSnapshots: (prev.partnerSnapshots ?? []).filter((p) => p.id !== partnerId),
+          }
+        : prev
+    );
+  };
+
+  const handleAutoRescheduleWeek = (mode: 'compress' | 'shift'): string => {
+    if (!activeMeso) return 'No active mesocycle.';
+    const res = autoRescheduleWeek(activeMeso, mode, allExercises);
+    handleUpdateActiveMeso(() => res.meso);
+    setLiveAnnouncement(res.summary);
+    return res.summary;
+  };
+
+  const handleImportHealthData = (
+    bwEntries: BodyweightEntry[],
+    recoveryUpdates: DailyRecoveryEntry[]
+  ) => {
+    setAppState((prev) => {
+      if (!prev) return prev;
+      const bwMap = new Map((prev.bodyweightLog ?? []).map((e) => [e.date, e]));
+      for (const b of bwEntries) bwMap.set(b.date, b);
+      const nextBw = Array.from(bwMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+
+      const recMap = new Map((prev.dailyRecoveryLog ?? []).map((e) => [e.date, e]));
+      for (const r of recoveryUpdates) {
+        const existing = recMap.get(r.date);
+        recMap.set(
+          r.date,
+          existing
+            ? {
+                ...existing,
+                sleep7h: existing.sleep7h || r.sleep7h,
+                steps7k: existing.steps7k || r.steps7k,
+              }
+            : r
+        );
+      }
+      const nextRec = Array.from(recMap.values())
+        .sort((a, b) => a.date.localeCompare(b.date))
+        .slice(-90);
+      const latestBw = nextBw[nextBw.length - 1]?.weight;
+      return {
+        ...prev,
+        profile: latestBw ? { ...prev.profile, bodyweight: latestBw } : prev.profile,
+        bodyweightLog: nextBw,
+        dailyRecoveryLog: nextRec,
+      };
+    });
+  };
+
+  const handlePermanentWipeAll = async () => {
+    void releaseWakeLock();
+    skipRestTimer();
+    setSelectedWorkoutSessionId(null);
+    await wipeAllLocalData();
+    setAppState(createInitialAppState());
+    setLiveAnnouncement('All local MesoWise data permanently deleted.');
+  };
+
   const handleTriggerJointFlareUp = (
     joint: JointRegion,
     status: JointStatus,
@@ -1049,6 +1191,15 @@ export function App() {
 
   return (
     <div className="relative mx-auto min-h-screen w-full max-w-[460px] bg-[#080B10]/60 sm:border-x sm:border-white/[0.06] sm:shadow-[0_0_90px_rgba(0,0,0,0.75)]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:rounded-xl focus:bg-emerald-500 focus:px-3 focus:py-2 focus:text-xs focus:font-bold focus:text-slate-950"
+      >
+        Skip to main content
+      </a>
+      <div role="status" aria-live="polite" className="sr-only">
+        {liveAnnouncement}
+      </div>
       {/* Studio Brand Header Bar */}
       <header className="safe-top sticky top-0 z-30 flex items-center justify-between border-b border-white/[0.065] bg-[#080B10]/85 px-4 pb-2.5 backdrop-blur-xl">
         <div className="flex items-center gap-2">
@@ -1084,7 +1235,7 @@ export function App() {
         </div>
       </header>
 
-      <div className="px-3.5 pt-3.5">
+      <main id="main-content" className="px-3.5 pt-3.5">
       {(!isOnline || updateReady || showBackupNudge) && (
         <div className="mb-3 space-y-2">
           {!isOnline && (
@@ -1171,6 +1322,7 @@ export function App() {
             painHistory={appState.painHistory}
             onAdvanceWeek={handleAdvanceWeek}
             onStartNextMeso={handleStartNextMeso}
+            onAutoRescheduleWeek={handleAutoRescheduleWeek}
             onOpenMesoBuilder={() => setShowMesoBuilder(true)}
             onOpenSpecializationBuilder={() => setShowSpecBuilder(true)}
             onLaunchResensitization={(tpl) =>
@@ -1208,6 +1360,14 @@ export function App() {
             dailySorenessLog={appState.dailySorenessLog ?? []}
             velocityLogs={appState.velocityLogs ?? []}
             onToggleDailySoreness={handleToggleDailySoreness}
+            dailyNutritionLog={appState.dailyNutritionLog ?? []}
+            onLogDailyNutrition={handleLogDailyNutrition}
+            progressPhotos={appState.progressPhotos ?? []}
+            onAddProgressPhoto={handleAddProgressPhoto}
+            onDeleteProgressPhoto={handleDeleteProgressPhoto}
+            partnerSnapshots={appState.partnerSnapshots ?? []}
+            onImportPartnerSnapshot={handleImportPartnerSnapshot}
+            onRemovePartnerSnapshot={handleRemovePartnerSnapshot}
             onUpdateProfile={handleUpdateProfile}
             onTriggerJointFlareUp={handleTriggerJointFlareUp}
             onApplyGlobalSwap={handleApplyGlobalSwap}
@@ -1294,12 +1454,8 @@ export function App() {
               setAppState(imported);
               setSelectedWorkoutSessionId(null);
             }}
-            onResetAll={() => {
-              void releaseWakeLock();
-              skipRestTimer();
-              setSelectedWorkoutSessionId(null);
-              setAppState(createInitialAppState());
-            }}
+            onImportHealthData={handleImportHealthData}
+            onResetAll={() => void handlePermanentWipeAll()}
           />
         )}
 
@@ -1398,7 +1554,7 @@ export function App() {
           })}
         </div>
       </nav>
-      </div>
+      </main>
     </div>
   );
 }

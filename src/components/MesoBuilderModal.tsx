@@ -16,10 +16,12 @@ import {
 import { useMemo, useState } from 'react';
 import { ALL_MUSCLES, MUSCLE_LABELS } from '../data/constants';
 import { MESO_TEMPLATES } from '../data/templates';
+import { generateSmartPlan } from '../engine/coachingSuite';
 import { assessExerciseSafety } from '../engine/injuryAdvisor';
 import {
   AthleteProfile,
   ExerciseDefinition,
+  ExperienceLevel,
   MesoTemplate,
   MuscleGroup,
   MusclePriority,
@@ -78,6 +80,13 @@ export function MesoBuilderModal({
   );
 
   const [step, setStep] = useState<1 | 2>(1);
+  const [smartExp, setSmartExp] = useState<ExperienceLevel>(
+    profile.experienceLevel ?? 'intermediate'
+  );
+  const [smartDays, setSmartDays] = useState<2 | 3 | 4 | 5 | 6>(4);
+  const [smartMins, setSmartMins] = useState<30 | 45 | 60 | 75>(
+    profile.targetSessionMinutes ?? 45
+  );
   const [templateId, setTemplateId] = useState<string>(
     (savedTemplates[0] ?? MESO_TEMPLATES[0]).id
   );
@@ -309,6 +318,95 @@ export function MesoBuilderModal({
 
         {step === 1 ? (
           <div className="flex-1 space-y-4 overflow-y-auto p-4">
+            {/* Smart Plan Generator */}
+            <div className="rounded-2xl border border-emerald-500/35 bg-[#0B0E14] p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Smart Plan Generator
+                </div>
+                <span className="text-[10px] text-slate-400">Auto-fits joints &amp; gear</span>
+              </div>
+
+              <div className="space-y-2 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-300">Experience</span>
+                  <div className="flex rounded-lg border border-slate-700 bg-[#141923] p-0.5">
+                    {(['beginner', 'intermediate', 'advanced'] as ExperienceLevel[]).map((lvl) => (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => setSmartExp(lvl)}
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold capitalize ${
+                          smartExp === lvl ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
+                        }`}
+                      >
+                        {lvl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-300">Days / Week</span>
+                  <div className="flex rounded-lg border border-slate-700 bg-[#141923] p-0.5">
+                    {([2, 3, 4, 5, 6] as const).map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setSmartDays(d)}
+                        className={`min-w-[28px] rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                          smartDays === d ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
+                        }`}
+                      >
+                        {d}d
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-300">Session Length</span>
+                  <div className="flex rounded-lg border border-slate-700 bg-[#141923] p-0.5">
+                    {([30, 45, 60, 75] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setSmartMins(m)}
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                          smartMins === m ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
+                        }`}
+                      >
+                        {m}m
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const smart = generateSmartPlan({
+                    experienceLevel: smartExp,
+                    daysPerWeek: smartDays,
+                    sessionMinutes: smartMins,
+                    profile,
+                    allExercises,
+                    painHistory,
+                  });
+                  setName(smart.name);
+                  setTotalWeeks(smart.recommendedWeeks);
+                  setPriorities({ ...smart.defaultPriorities });
+                  setCustomDays(cloneDays(smart.days));
+                  setActiveDayIdx(0);
+                  setStep(2);
+                }}
+                className="h-9 w-full rounded-xl bg-emerald-500 text-xs font-bold text-slate-950"
+              >
+                Generate Personalized Split →
+              </button>
+            </div>
             <div className="space-y-2">
               <label className="text-xs font-semibold text-slate-300">Select Template</label>
               {combinedTemplates.map((tpl) => {

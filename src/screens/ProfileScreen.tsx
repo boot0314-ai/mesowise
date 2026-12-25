@@ -1,7 +1,9 @@
 import {
+  Activity,
   Bell,
   Download,
   Dumbbell,
+  Eye,
   FileSpreadsheet,
   HardDrive,
   Plus,
@@ -24,14 +26,19 @@ import {
 } from '../data/constants';
 import { exportWorkoutsToCsv, getLocalIsoDate } from '../engine/analytics';
 import { deriveAnthropometryFromMeasurements } from '../engine/biomechanicsLab';
+import { exportHealthWorkoutsCsv, parseHealthSyncImport } from '../engine/coachingSuite';
 import { exportStateJson, importStateJson } from '../storage/db';
 import {
   AgeTier,
   AnthropometryProfile,
   AppState,
   AthleteProfile,
+  BodyweightEntry,
+  DailyRecoveryEntry,
+  EffortDisplayMode,
   EquipmentType,
   ExerciseDefinition,
+  ExperienceLevel,
   GymProfilePreset,
   JointRegion,
   JointStatus,
@@ -54,6 +61,10 @@ interface ProfileScreenProps {
   onUpdateProfile: (profile: AthleteProfile) => void;
   onMarkBackupExported: () => void;
   onImportState: (imported: AppState) => void;
+  onImportHealthData?: (
+    bwEntries: BodyweightEntry[],
+    recoveryUpdates: DailyRecoveryEntry[]
+  ) => void;
   onResetAll: () => void;
 }
 
@@ -135,12 +146,14 @@ export function ProfileScreen({
   onUpdateProfile,
   onMarkBackupExported,
   onImportState,
+  onImportHealthData,
   onResetAll,
 }: ProfileScreenProps) {
   const { profile } = appState;
   const { canInstall, isInstalled, promptInstall } = usePwaInstall();
   const { persisted, usageKb, ensurePersisted } = usePersistentStorageStatus();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const healthFileInputRef = useRef<HTMLInputElement | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [newGymName, setNewGymName] = useState('');
@@ -239,6 +252,34 @@ export function ProfileScreen({
       setStatusMsg(err instanceof Error ? err.message : 'Failed to import backup.');
     }
     e.target.value = '';
+  };
+
+  const handleHealthImportChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const res = parseHealthSyncImport(text, profile.unit);
+      onImportHealthData?.(res.bodyweightEntries, res.recoveryUpdates);
+      setStatusMsg(
+        `Synced ${res.bodyweightEntries.length} weigh-ins & ${res.recoveryUpdates.length} sleep/step logs.`
+      );
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Failed to parse health file.');
+    }
+    e.target.value = '';
+  };
+
+  const handleDownloadHealthCsv = () => {
+    const csv = exportHealthWorkoutsCsv(appState.mesocycles, profile.unit);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `mesowise-health-sync-${getLocalIsoDate()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatusMsg('Health Connect / Apple Health workouts CSV exported.');
   };
 
   const flaggedJoints = ALL_JOINTS.filter((j) => profile.joints[j].status !== 'healthy');
@@ -902,6 +943,121 @@ export function ProfileScreen({
         </label>
       </div>
 
+      {/* Display, Effort Scale & Accessibility */}
+      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3.5">
+        <div className="flex items-center gap-2 text-sm font-bold text-white">
+          <Eye className="h-4 w-4 text-sky-400" />
+          Display, Effort Scale &amp; Accessibility
+        </div>
+
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-xs font-semibold text-slate-200">Effort Scale</div>
+            <div className="text-[10px] text-slate-500">Show RIR, RPE (10−RIR), or both</div>
+          </div>
+          <div className="flex rounded-xl border border-slate-700 bg-[#0B0E14] p-1">
+            {(['rir', 'rpe', 'both'] as EffortDisplayMode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => onUpdateProfile({ ...profile, effortDisplay: m })}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold uppercase ${
+                  (profile.effortDisplay ?? 'rir') === m
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'text-slate-400'
+                }`}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-xs font-semibold text-slate-200">Experience Tier</div>
+            <div className="text-[10px] text-slate-500">Used by Smart Plan Generator</div>
+          </div>
+          <div className="flex rounded-xl border border-slate-700 bg-[#0B0E14] p-1">
+            {(['beginner', 'intermediate', 'advanced'] as ExperienceLevel[]).map((lvl) => (
+              <button
+                key={lvl}
+                type="button"
+                onClick={() => onUpdateProfile({ ...profile, experienceLevel: lvl })}
+                className={`rounded-lg px-2 py-1 text-[10px] font-bold capitalize ${
+                  (profile.experienceLevel ?? 'intermediate') === lvl
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'text-slate-400'
+                }`}
+              >
+                {lvl.slice(0, 5)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <label className="flex items-center justify-between gap-2 text-xs text-slate-200">
+          <span>Large Text Mode (114% gym-floor readability)</span>
+          <input
+            type="checkbox"
+            checked={profile.largeTextMode === true}
+            onChange={(e) =>
+              onUpdateProfile({ ...profile, largeTextMode: e.target.checked })
+            }
+            className="h-5 w-5 accent-emerald-500"
+          />
+        </label>
+
+        <label className="flex items-center justify-between gap-2 text-xs text-slate-200">
+          <span>High Contrast Borders &amp; Labels</span>
+          <input
+            type="checkbox"
+            checked={profile.highContrastMode === true}
+            onChange={(e) =>
+              onUpdateProfile({ ...profile, highContrastMode: e.target.checked })
+            }
+            className="h-5 w-5 accent-emerald-500"
+          />
+        </label>
+      </div>
+
+      {/* Health Connect & Apple Health Sync Bridge */}
+      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+        <div className="flex items-center gap-2 text-sm font-bold text-white">
+          <Activity className="h-4 w-4 text-emerald-400" />
+          Health Connect &amp; Apple Health Sync
+        </div>
+        <p className="text-[11px] text-slate-400">
+          Import bodyweight, sleep hours, and daily steps from Health Connect / Apple Health
+          CSV or JSON exports, or export strength workouts for your health dashboard.
+        </p>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => healthFileInputRef.current?.click()}
+            className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/12 text-xs font-semibold text-emerald-300"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            Import Health CSV
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadHealthCsv}
+            className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/12 text-xs font-semibold text-sky-300"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export Health CSV
+          </button>
+          <input
+            ref={healthFileInputRef}
+            type="file"
+            accept=".csv,.json,text/csv,application/json"
+            className="hidden"
+            onChange={(e) => void handleHealthImportChange(e)}
+          />
+        </div>
+      </div>
+
       {/* Offline Data Backup & Spreadsheet Export */}
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -982,8 +1138,8 @@ export function ProfileScreen({
         >
           <RotateCcw className="h-3.5 w-3.5" />
           {confirmReset
-            ? 'Tap Again to Permanently Reset All Data'
-            : 'Reset Profile & Re-run Onboarding'}
+            ? 'Tap Again to Permanently Delete All Local Data'
+            : 'Delete All Local Data & Reset Account'}
         </button>
         {statusMsg && (
           <p className="text-center text-xs font-medium text-emerald-300">{statusMsg}</p>

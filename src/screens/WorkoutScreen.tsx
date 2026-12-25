@@ -16,8 +16,11 @@ import {
   Flame,
   Gauge,
   HeartPulse,
+  HelpCircle,
   History,
   Link2,
+  Maximize2,
+  Mic,
   NotebookPen,
   Plus,
   RotateCcw,
@@ -32,6 +35,7 @@ import {
   Trash2,
   Trophy,
   Unlink2,
+  Video,
   X,
   Zap,
 } from 'lucide-react';
@@ -46,6 +50,7 @@ import { PlateCalculatorModal } from '../components/PlateCalculatorModal';
 import { SafetyBadge, SfrBadge } from '../components/SafetyBadge';
 import { SwapDrawer, SwapScope } from '../components/SwapDrawer';
 import { TempoPacer } from '../components/TempoPacer';
+import { VoiceLogBar } from '../components/VoiceLogBar';
 import { WorkoutSummaryModal } from '../components/WorkoutSummaryModal';
 import {
   BUILTIN_GYM_PRESETS,
@@ -71,8 +76,14 @@ import {
   scoreReadiness,
 } from '../engine/analytics';
 import {
+  buildTimedExpressSession,
+  estimateSessionMinutes,
+  explainExerciseTarget,
+  formatEffortLabel,
+  ParsedVoiceCommand,
+} from '../engine/coachingSuite';
+import {
   adaptSessionForEquipment,
-  buildExpressSession,
   buildRecoverySession,
   restoreOriginalSession,
 } from '../engine/deload';
@@ -119,6 +130,16 @@ import {
 const VelocityTrackerModal = lazy(() =>
   import('../components/VelocityTrackerModal').then((m) => ({
     default: m.VelocityTrackerModal,
+  }))
+);
+const FocusModeOverlay = lazy(() =>
+  import('../components/FocusModeOverlay').then((m) => ({
+    default: m.FocusModeOverlay,
+  }))
+);
+const FormCheckModal = lazy(() =>
+  import('../components/FormCheckModal').then((m) => ({
+    default: m.FormCheckModal,
   }))
 );
 
@@ -261,6 +282,11 @@ export function WorkoutScreen({
     sessionExerciseId: string;
     exercise: ExerciseDefinition;
   } | null>(null);
+  const [formCheckExercise, setFormCheckExercise] = useState<ExerciseDefinition | null>(null);
+  const [focusModeOpen, setFocusModeOpen] = useState<boolean>(false);
+  const [voiceBarOpen, setVoiceBarOpen] = useState<boolean>(false);
+  const [expressPickerOpen, setExpressPickerOpen] = useState<boolean>(false);
+  const [whyTargetExId, setWhyTargetExId] = useState<string | null>(null);
   const [gymModeOpen, setGymModeOpen] = useState<boolean>(false);
   const [gymModeToast, setGymModeToast] = useState<string | null>(null);
   const [restPickerOpen, setRestPickerOpen] = useState<boolean>(false);
@@ -852,10 +878,15 @@ export function WorkoutScreen({
               </span>
               <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-semibold tracking-[0.02em] text-slate-200 tabular-nums">
                 Target{' '}
-                {activeSession.stiffToday
-                  ? Math.min(4, activeSession.targetRir + 1)
-                  : activeSession.targetRir}{' '}
-                RIR
+                {formatEffortLabel(
+                  activeSession.stiffToday
+                    ? Math.min(4, activeSession.targetRir + 1)
+                    : activeSession.targetRir,
+                  profile.effortDisplay
+                )}
+              </span>
+              <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold text-slate-300 tabular-nums">
+                ~{estimateSessionMinutes(activeSession, profile)}m
               </span>
               {activeSession.isDeload && (
                 <span className="rounded-full border border-sky-400/25 bg-sky-500/12 px-2.5 py-0.5 text-[10px] font-semibold text-sky-300">
@@ -941,6 +972,28 @@ export function WorkoutScreen({
               )}
             <button
               type="button"
+              onClick={() => setFocusModeOpen(true)}
+              aria-label="Open distraction-free Focus Mode"
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-2.5 text-[11px] font-bold text-emerald-300 hover:border-emerald-400/60"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+              Focus
+            </button>
+            <button
+              type="button"
+              onClick={() => setVoiceBarOpen((v) => !v)}
+              aria-label="Toggle Voice Logging"
+              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold ${
+                voiceBarOpen
+                  ? 'border-emerald-400/45 bg-emerald-500/20 text-emerald-200'
+                  : 'border-white/[0.08] bg-white/[0.04] text-slate-200 hover:border-emerald-400/35'
+              }`}
+            >
+              <Mic className="h-3.5 w-3.5 text-emerald-400" />
+              Voice
+            </button>
+            <button
+              type="button"
               onClick={() =>
                 setPlateCalcTarget({ weight: profile.unit === 'lb' ? 135 : 60 })
               }
@@ -985,13 +1038,15 @@ export function WorkoutScreen({
                   {!activeSession.isExpressSession && (
                     <button
                       type="button"
-                      onClick={() =>
-                        onUpdateSession(buildExpressSession(activeSession, allExercises))
-                      }
-                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-violet-400/25 bg-violet-500/10 px-2.5 text-[11px] font-semibold text-violet-200 hover:border-violet-400/45"
+                      onClick={() => setExpressPickerOpen((o) => !o)}
+                      className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold ${
+                        expressPickerOpen
+                          ? 'border-violet-400 bg-violet-500/20 text-violet-100'
+                          : 'border-violet-400/25 bg-violet-500/10 text-violet-200 hover:border-violet-400/45'
+                      }`}
                     >
                       <Zap className="h-3.5 w-3.5 text-violet-300" />
-                      Express
+                      30m Shortener
                     </button>
                   )}
                   <button
@@ -1010,6 +1065,98 @@ export function WorkoutScreen({
         </div>
 
         {/* 1-Tap Quick Rest Timer Presets */}
+        {expressPickerOpen &&
+          !activeSession.isDeload &&
+          !activeSession.isRecoverySession &&
+          activeSession.status !== 'completed' && (
+            <div className="mt-3 rounded-2xl border border-violet-500/35 bg-[#0B0E14] p-3 text-xs space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-violet-200">
+                  &ldquo;I Only Have 30 Minutes&rdquo; Workout Shortener
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setExpressPickerOpen(false)}
+                  aria-label="Close express time picker"
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Auto-pairs antagonist supersets, trims non-priority sets, and adds Myo-Rep finishers
+                (1-tap Undo anytime):
+              </p>
+              <div className="grid grid-cols-3 gap-1.5">
+                {([20, 30, 45] as const).map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    onClick={() => {
+                      onUpdateSession(
+                        buildTimedExpressSession(activeSession, mins, allExercises)
+                      );
+                      setExpressPickerOpen(false);
+                    }}
+                    className="rounded-xl border border-violet-500/40 bg-violet-500/15 py-2 text-center font-bold text-violet-100 hover:bg-violet-500/25"
+                  >
+                    <div className="text-xs tabular-nums">{mins} min</div>
+                    <div className="text-[9.5px] font-normal text-violet-300">
+                      {mins === 20 ? 'Emergency' : mins === 30 ? 'Sweet Spot' : 'Supersets'}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+        {voiceBarOpen && (() => {
+          const activeSlot =
+            activeSession.exercises.find((e) =>
+              e.sets.some((s) => !s.isWarmup && !s.completed)
+            ) ?? activeSession.exercises[0];
+          const activeDef = activeSlot ? byId.get(activeSlot.exerciseId) : undefined;
+          const activeSet = activeSlot?.sets.find((s) => !s.isWarmup && !s.completed) ??
+            activeSlot?.sets.filter((s) => !s.isWarmup).slice(-1)[0];
+          if (!activeSlot || !activeDef || !activeSet) return null;
+          return (
+            <div className="mt-3">
+              <VoiceLogBar
+                activeExerciseName={activeDef.name}
+                unit={profile.unit}
+                fallbackWeight={activeSet.weight ?? activeSet.targetWeight ?? null}
+                onApplyCommand={(cmd: ParsedVoiceCommand) => {
+                  if (cmd.action === 'start_rest' && cmd.restSeconds) {
+                    onStartRestTimer(cmd.restSeconds, 'Voice Rest Timer');
+                    return;
+                  }
+                  if (cmd.action === 'log_pain' && cmd.painScore !== undefined) {
+                    updateSet(activeSlot.id, activeSet.id, {
+                      painScore: cmd.painScore,
+                      painJoint: cmd.painJoint ?? activeSet.painJoint,
+                    });
+                    return;
+                  }
+                  if (cmd.action === 'log_set') {
+                    updateSet(activeSlot.id, activeSet.id, {
+                      weight:
+                        cmd.weight !== undefined
+                          ? cmd.weight
+                          : activeSet.weight ?? activeSet.targetWeight,
+                      reps: cmd.reps ?? activeSet.reps ?? activeSet.targetRepsMin,
+                      rir: cmd.rir !== undefined ? cmd.rir : activeSet.rir ?? activeSet.targetRir,
+                    });
+                    if (!activeSet.completed) {
+                      toggleSetComplete(activeSlot, activeSet, activeDef);
+                    }
+                  }
+                }}
+                onClose={() => setVoiceBarOpen(false)}
+              />
+            </div>
+          );
+        })()}
+
         {restPickerOpen && (
           <div className="mt-3 rounded-2xl border border-sky-500/35 bg-[#0B0E14] p-2.5 text-xs">
             <div className="mb-1.5 flex items-center justify-between">
@@ -1959,6 +2106,53 @@ export function WorkoutScreen({
                           : ex.increment}{' '}
                         {profile.unit}
                       </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setWhyTargetExId((cur) => (cur === ex.id ? null : ex.id))
+                        }
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                          whyTargetExId === ex.id
+                            ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                            : 'border-sky-500/30 bg-sky-500/10 text-sky-300'
+                        }`}
+                      >
+                        <HelpCircle className="h-3 w-3" />
+                        Why this target?
+                      </button>
+                    </div>
+                  );
+                })()}
+
+                {/* "Why This Target?" Transparent Coaching Breakdown */}
+                {whyTargetExId === ex.id && (() => {
+                  const exp = explainExerciseTarget(
+                    ex,
+                    def,
+                    activeSession,
+                    meso,
+                    profile,
+                    painHistory,
+                    allMesocycles
+                  );
+                  return (
+                    <div className="mt-2 rounded-2xl border border-sky-500/35 bg-[#0B0E14] p-3 text-xs space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-sky-200">{exp.headline}</span>
+                        <button
+                          type="button"
+                          onClick={() => setWhyTargetExId(null)}
+                          aria-label="Close target explanation"
+                          className="text-slate-400 hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      {exp.reasons.map((r) => (
+                        <p key={r.category} className="text-[11px] leading-relaxed text-slate-300">
+                          <strong className="text-white">{r.category}:</strong> {r.detail}
+                        </p>
+                      ))}
                     </div>
                   );
                 })()}
@@ -2138,25 +2332,45 @@ export function WorkoutScreen({
                 {/* Machine Setup / Pin Note */}
                 <div className="mt-2">
                   {editingNoteForId === ex.id ? (
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        key={`${ex.id}-${def.id}`}
-                        type="text"
-                        autoFocus
-                        defaultValue={savedSetupNote}
-                        placeholder="Seat pin, pad position, handle..."
-                        onBlur={(e) => {
-                          onUpdateExerciseNote(def.id, e.target.value);
-                          setEditingNoteForId(null);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            onUpdateExerciseNote(def.id, e.currentTarget.value);
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          key={`${ex.id}-${def.id}`}
+                          type="text"
+                          autoFocus
+                          defaultValue={savedSetupNote}
+                          placeholder="Seat pin, pad position, handle..."
+                          onBlur={(e) => {
+                            onUpdateExerciseNote(def.id, e.target.value);
                             setEditingNoteForId(null);
-                          }
-                        }}
-                        className="h-9 flex-1 rounded-xl border border-emerald-500/60 bg-[#0B0E14] px-2.5 text-xs text-white focus:outline-none"
-                      />
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              onUpdateExerciseNote(def.id, e.currentTarget.value);
+                              setEditingNoteForId(null);
+                            }
+                          }}
+                          className="h-9 flex-1 rounded-xl border border-emerald-500/60 bg-[#0B0E14] px-2.5 text-xs text-white focus:outline-none"
+                        />
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {['Seat #', 'Pad #', 'Pin #', 'Grip:', 'Bench 30°'].map((tag) => (
+                          <button
+                            key={tag}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              const nextVal = savedSetupNote
+                                ? `${savedSetupNote}, ${tag} `
+                                : `${tag} `;
+                              onUpdateExerciseNote(def.id, nextVal);
+                            }}
+                            className="rounded-lg border border-slate-700 bg-[#0B0E14] px-2 py-0.5 text-[10px] font-semibold text-slate-300"
+                          >
+                            + {tag}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   ) : (
                     <button
@@ -2203,6 +2417,14 @@ export function WorkoutScreen({
                     >
                       <Gauge className="h-3 w-3 text-sky-400" />
                       Velocity RIR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFormCheckExercise(def)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-violet-500/35 bg-violet-500/10 px-2 py-0.5 text-[10px] font-semibold text-violet-200 hover:border-violet-400/60"
+                    >
+                      <Video className="h-3 w-3 text-violet-400" />
+                      Form Check
                     </button>
                   </div>
                 </div>
@@ -3357,6 +3579,54 @@ export function WorkoutScreen({
               onRecordVelocityLog?.(log);
             }}
             onClose={() => setVelocityTarget(null)}
+          />
+        </Suspense>
+      )}
+
+      {formCheckExercise && (
+        <Suspense fallback={null}>
+          <FormCheckModal
+            exercise={formCheckExercise}
+            safety={assessExerciseSafety(formCheckExercise, profile, painHistory)}
+            anthropometry={profile.anthropometry}
+            onClose={() => setFormCheckExercise(null)}
+          />
+        </Suspense>
+      )}
+
+      {focusModeOpen && (
+        <Suspense fallback={null}>
+          <FocusModeOverlay
+            session={activeSession}
+            meso={meso}
+            allMesocycles={allMesocycles}
+            profile={profile}
+            allExercises={allExercises}
+            painHistory={painHistory}
+            onUpdateSet={updateSet}
+            onToggleSetComplete={(sessionExerciseId, setId) => {
+              const slot = activeSession.exercises.find((e) => e.id === sessionExerciseId);
+              const def = slot ? byId.get(slot.exerciseId) : undefined;
+              const setObj = slot?.sets.find((s) => s.id === setId);
+              if (slot && def && setObj) {
+                toggleSetComplete(slot, setObj, def);
+              }
+            }}
+            onOpenPainPicker={(sessionExerciseId, setObj, def) =>
+              setPainTarget({
+                sessionExerciseId,
+                setId: setObj.id,
+                initialScore: setObj.painScore,
+                initialJoint: setObj.painJoint,
+                suggestedJoints: Object.keys(def.jointStress) as JointRegion[],
+              })
+            }
+            onOpenSwap={(sessionExerciseId, def) =>
+              setSwapTarget({ sessionExerciseId, exercise: def })
+            }
+            onStartRestTimer={onStartRestTimer}
+            onFinishWorkout={handleFinishWorkout}
+            onClose={() => setFocusModeOpen(false)}
           />
         </Suspense>
       )}

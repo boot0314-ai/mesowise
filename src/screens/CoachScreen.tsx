@@ -5,25 +5,32 @@ import {
   Award,
   BookOpen,
   CalendarDays,
+  Camera,
+  Check,
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
+  Copy,
   Download,
   FileText,
   Gauge,
+  MessageSquare,
   Plus,
   RefreshCw,
   Ruler,
   Scale,
+  Send,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Target,
+  Trash2,
   TrendingUp,
+  Users,
   Utensils,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { MuscleBodyMap } from '../components/MuscleBodyMap';
 import { SimpleBarChart, SimpleLineChart } from '../components/SimpleCharts';
 import { ALL_JOINTS, JOINT_LABELS, JOINT_STATUS_LABELS, MUSCLE_LABELS } from '../data/constants';
@@ -49,6 +56,11 @@ import {
   fitMuscleRecoveryCurves,
   forecastAutoDeload,
 } from '../engine/biomechanicsLab';
+import { answerCoachQuestion, CoachAnswer } from '../engine/coachingSuite';
+import {
+  exportPartnerSnapshotCode,
+  parsePartnerSnapshotCode,
+} from '../storage/db';
 import {
   analyzeFrequencyAndDiminishingReturns,
   analyzeRegionalCoverage,
@@ -73,6 +85,7 @@ import {
 import {
   AthleteProfile,
   BodyweightEntry,
+  DailyNutritionEntry,
   DailyRecoveryEntry,
   DailySorenessEntry,
   ExerciseDefinition,
@@ -83,7 +96,9 @@ import {
   MuscleGroup,
   NutritionGoal,
   PainEvent,
+  PartnerSnapshot,
   PhysiqueEntry,
+  ProgressPhotoEntry,
   VelocityLogEntry,
 } from '../types/models';
 
@@ -104,6 +119,14 @@ interface CoachScreenProps {
   dailySorenessLog?: DailySorenessEntry[];
   velocityLogs?: VelocityLogEntry[];
   onToggleDailySoreness?: (muscle: MuscleGroup) => void;
+  dailyNutritionLog?: DailyNutritionEntry[];
+  onLogDailyNutrition?: (delta: { proteinG?: number; calories?: number; reset?: boolean }) => void;
+  progressPhotos?: ProgressPhotoEntry[];
+  onAddProgressPhoto?: (photo: ProgressPhotoEntry) => void;
+  onDeleteProgressPhoto?: (photoId: string) => void;
+  partnerSnapshots?: PartnerSnapshot[];
+  onImportPartnerSnapshot?: (snap: PartnerSnapshot) => void;
+  onRemovePartnerSnapshot?: (partnerId: string) => void;
   onUpdateProfile: (profile: AthleteProfile) => void;
   onTriggerJointFlareUp: (joint: JointRegion, status: JointStatus, note: string) => void;
   onApplyGlobalSwap: (oldExerciseId: string, replacement: ExerciseDefinition, reason: string) => void;
@@ -207,6 +230,14 @@ export function CoachScreen({
   dailySorenessLog = [],
   velocityLogs = [],
   onToggleDailySoreness,
+  dailyNutritionLog = [],
+  onLogDailyNutrition,
+  progressPhotos = [],
+  onAddProgressPhoto,
+  onDeleteProgressPhoto,
+  partnerSnapshots = [],
+  onImportPartnerSnapshot,
+  onRemovePartnerSnapshot,
   onUpdateProfile,
   onTriggerJointFlareUp,
   onApplyGlobalSwap,
@@ -276,6 +307,14 @@ export function CoachScreen({
   const [tapeThighR, setTapeThighR] = useState<string>('');
   const [tapeCalfL, setTapeCalfL] = useState<string>('');
   const [tapeCalfR, setTapeCalfR] = useState<string>('');
+  const [coachQuery, setCoachQuery] = useState<string>('');
+  const [coachAnswer, setCoachAnswer] = useState<CoachAnswer | null>(null);
+  const [photoPose, setPhotoPose] = useState<'front' | 'side' | 'back'>('front');
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const [partnerCodeDraft, setPartnerCodeDraft] = useState<string>('');
+  const [partnerErr, setPartnerErr] = useState<string | null>(null);
+  const [copiedOwnPartner, setCopiedOwnPartner] = useState<boolean>(false);
 
   const lengthUnit: LengthUnit = profile.unit === 'lb' ? 'in' : 'cm';
   const physiqueReport = useMemo(
@@ -414,9 +453,81 @@ export function CoachScreen({
   );
 
   const consistency = useMemo(
-    () => getTrainingConsistencyCalendar(allMesocycles, 8),
-    [allMesocycles]
+    () =>
+      getTrainingConsistencyCalendar(
+        allMesocycles,
+        8,
+        Date.now(),
+        dailyRecoveryLog.map((d) => d.date)
+      ),
+    [allMesocycles, dailyRecoveryLog]
   );
+
+  const todayNutrition = useMemo(() => {
+    const today = getLocalIsoDate();
+    return (
+      dailyNutritionLog.find((n) => n.date === today) ?? {
+        date: today,
+        proteinG: 0,
+        calories: 0,
+      }
+    );
+  }, [dailyNutritionLog]);
+
+  const handleAskCoach = (q: string) => {
+    const trimmed = q.trim();
+    if (!trimmed) return;
+    setCoachQuery(trimmed);
+    setCoachAnswer(
+      answerCoachQuestion(trimmed, {
+        meso,
+        allMesocycles,
+        profile,
+        allExercises,
+        painHistory,
+        bodyweightLog,
+        physiqueLog,
+        dailyRecoveryLog,
+        dailySorenessLog,
+        velocityLogs,
+        dailyNutritionLog,
+      })
+    );
+  };
+
+  const handlePhotoUpload = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !onAddProgressPhoto) return;
+    setPhotoError(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 640;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+        onAddProgressPhoto({
+          id: `photo-${Date.now()}`,
+          date: getLocalIsoDate(),
+          pose: photoPose,
+          dataUrl,
+          bodyweight: profile.bodyweight,
+        });
+      };
+      img.onerror = () => setPhotoError('Could not read selected image.');
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
 
   const mesoProgress = useMemo(
     () => (meso ? summarizeMesoProgress(meso, allExercises) : null),
@@ -853,6 +964,87 @@ export function CoachScreen({
       )}
 
       {/* Auto-Deload Prophet (Proactive 1-2 Week Fatigue Forecast) */}
+      {/* Interactive Log-Aware AI Coach */}
+      <div className="rounded-3xl border border-emerald-500/35 bg-[#141923] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <MessageSquare className="h-4 w-4 text-emerald-400" />
+            Ask MesoWise AI Coach
+          </div>
+          <span className="rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+            100% Local Logs
+          </span>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            'Should I deload early?',
+            'Any stalled lifts?',
+            'Am I recovered today?',
+            'What should I eat today?',
+            'How are my joints?',
+            'Any dormant muscle fibers?',
+          ].map((prompt) => (
+            <button
+              key={prompt}
+              type="button"
+              onClick={() => handleAskCoach(prompt)}
+              className="rounded-full border border-slate-700 bg-[#0B0E14] px-2.5 py-1 text-[10.5px] font-semibold text-slate-200 hover:border-emerald-500/50"
+            >
+              {prompt}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            value={coachQuery}
+            onChange={(e) => setCoachQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') handleAskCoach(coachQuery);
+            }}
+            aria-label="Ask your AI coach a question"
+            placeholder="Ask about stalls, pain, macros, recovery..."
+            className="h-9 min-w-0 flex-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-3 text-xs text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => handleAskCoach(coachQuery)}
+            aria-label="Send question to AI coach"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500 text-slate-950"
+          >
+            <Send className="h-4 w-4" />
+          </button>
+        </div>
+
+        {coachAnswer && (
+          <div className="rounded-2xl border border-emerald-500/35 bg-[#0B0E14] p-3 text-xs space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-emerald-300">{coachAnswer.title}</span>
+              {coachAnswer.suggestedTab && coachAnswer.suggestedTab !== coachTab && (
+                <button
+                  type="button"
+                  onClick={() => setCoachTab(coachAnswer.suggestedTab!)}
+                  className="shrink-0 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200 capitalize"
+                >
+                  Open {coachAnswer.suggestedTab} →
+                </button>
+              )}
+            </div>
+            <p className="text-[11px] leading-relaxed text-slate-200">{coachAnswer.answer}</p>
+            {coachAnswer.bullets.length > 0 && (
+              <ul className="space-y-1 pt-0.5 text-[11px] text-slate-400">
+                {coachAnswer.bullets.map((b, i) => (
+                  <li key={i}>• {b}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Auto-Deload Prophet (Proactive 1-2 Week Fatigue Forecast) */}
       <div
         className={`rounded-3xl border bg-[#141923] p-4 space-y-3 ${
           autoDeloadForecast.status === 'red'
@@ -1063,17 +1255,21 @@ export function CoachScreen({
         </div>
       )}
 
-      {/* 8-Week Training Consistency Calendar & Streaks */}
+      {/* 8-Week Training Consistency Calendar & Guilt-Free Streaks */}
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-bold text-white">
             <CalendarDays className="h-4 w-4 text-emerald-400" />
-            8-Week Consistency Calendar
+            8-Week Guilt-Free Consistency
           </div>
           <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300 tabular-nums">
-            {consistency.activeWeeksStreak}w streak
+            {consistency.guiltFreeDaysStreak}d guilt-free
           </span>
         </div>
+
+        <p className="rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2 text-[11px] text-emerald-100">
+          {consistency.guiltFreeSummary}
+        </p>
 
         <div className="grid grid-cols-3 gap-2 text-center">
           <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2">
@@ -1089,9 +1285,9 @@ export function CoachScreen({
             </div>
           </div>
           <div className="rounded-2xl border border-slate-800 bg-[#0B0E14] p-2">
-            <div className="text-[10px] text-slate-400">Active Streak</div>
+            <div className="text-[10px] text-slate-400">Earned Rest</div>
             <div className="mt-0.5 text-sm font-bold text-sky-300 tabular-nums">
-              {consistency.activeWeeksStreak} wk{consistency.activeWeeksStreak === 1 ? '' : 's'}
+              {consistency.earnedRestDays30d}d (30d)
             </div>
           </div>
         </div>
@@ -1105,18 +1301,22 @@ export function CoachScreen({
                   ? 'bg-emerald-500/80'
                   : day.status === 'deload'
                     ? 'bg-sky-500/75'
-                    : 'bg-slate-800/80';
+                    : day.status === 'rest_earned'
+                      ? 'bg-emerald-500/22 ring-1 ring-emerald-500/30'
+                      : 'bg-slate-800/80';
             return (
               <div
                 key={day.date}
                 title={`${day.date}: ${
                   day.status === 'empty'
-                    ? 'Rest'
-                    : day.status === 'pr'
-                      ? 'Workout + PR!'
-                      : day.status === 'deload'
-                        ? 'Deload / Recovery'
-                        : 'Completed Workout'
+                    ? 'Inactive'
+                    : day.status === 'rest_earned'
+                      ? 'Earned Rest / Recovery Day (Streak Preserved!)'
+                      : day.status === 'pr'
+                        ? 'Workout + PR!'
+                        : day.status === 'deload'
+                          ? 'Deload / Recovery'
+                          : 'Completed Workout'
                 }`}
                 className={`aspect-square w-full rounded-[4px] ${cellTone}`}
               />
@@ -1126,9 +1326,12 @@ export function CoachScreen({
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
           <span>Oldest (8w ago) → Today</span>
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-[3px] bg-emerald-500/80" /> Workout
+              <span className="h-2.5 w-2.5 rounded-[3px] bg-emerald-500/80" /> Lift
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2.5 w-2.5 rounded-[3px] bg-emerald-500/22 ring-1 ring-emerald-500/30" /> Earned Rest
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="h-2.5 w-2.5 rounded-[3px] bg-emerald-400 ring-1 ring-amber-400" /> PR
@@ -1138,6 +1341,139 @@ export function CoachScreen({
             </span>
           </div>
         </div>
+      </div>
+
+      {/* Accountability Circle & Friendly Consistency Leaderboard */}
+      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <Users className="h-4 w-4 text-violet-400" />
+            Accountability Circle &amp; Leaderboard
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              const adherence =
+                mesoProgress && mesoProgress.totalGeneratedSessions > 0
+                  ? Math.round(
+                      (mesoProgress.completedSessions / mesoProgress.totalGeneratedSessions) *
+                        100
+                    )
+                  : 100;
+              const ownSnap: PartnerSnapshot = {
+                id: 'self',
+                displayName: 'You',
+                exportedAt: new Date().toISOString(),
+                guiltFreeStreakDays: consistency.guiltFreeDaysStreak,
+                adherencePct: adherence,
+                workoutsLast30d: consistency.workoutsLast30Days,
+                avgStimulusPct: weeklyStimulus.efficiencyPct,
+                topGainLabel: mesoProgress?.topGains[0]
+                  ? `${mesoProgress.topGains[0].exerciseName} +${mesoProgress.topGains[0].deltaPct}%`
+                  : 'Building momentum',
+                activeMesoName: meso?.name ?? 'Hypertrophy Block',
+              };
+              try {
+                await navigator.clipboard.writeText(exportPartnerSnapshotCode(ownSnap));
+                setCopiedOwnPartner(true);
+                setTimeout(() => setCopiedOwnPartner(false), 2000);
+              } catch {
+                setCopiedOwnPartner(false);
+              }
+            }}
+            className="inline-flex h-8 items-center gap-1 rounded-xl border border-violet-500/40 bg-violet-500/15 px-2.5 text-[10.5px] font-bold text-violet-200"
+          >
+            {copiedOwnPartner ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            {copiedOwnPartner ? 'Copied!' : 'Share My Card'}
+          </button>
+        </div>
+
+        <p className="text-[11px] text-slate-400">
+          Ranked by guilt-free consistency (never ego-lifting). Paste a training partner&apos;s{' '}
+          <code className="text-slate-300">MESOWISE_PARTNER:</code> code below:
+        </p>
+
+        {onImportPartnerSnapshot && (
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={partnerCodeDraft}
+              onChange={(e) => {
+                setPartnerCodeDraft(e.target.value);
+                setPartnerErr(null);
+              }}
+              aria-label="Paste friend or client snapshot code"
+              placeholder="Paste MESOWISE_PARTNER:... code"
+              className="h-9 min-w-0 flex-1 rounded-xl border border-slate-700 bg-[#0B0E14] px-2.5 text-xs text-white placeholder:text-slate-500"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  const snap = parsePartnerSnapshotCode(partnerCodeDraft);
+                  onImportPartnerSnapshot(snap);
+                  setPartnerCodeDraft('');
+                  setPartnerErr(null);
+                } catch (err) {
+                  setPartnerErr(err instanceof Error ? err.message : 'Invalid code.');
+                }
+              }}
+              className="h-9 shrink-0 rounded-xl bg-violet-500 px-3 text-xs font-bold text-slate-950"
+            >
+              Add
+            </button>
+          </div>
+        )}
+        {partnerErr && <p className="text-[11px] text-rose-400">{partnerErr}</p>}
+
+        {(() => {
+          const selfAdherence =
+            mesoProgress && mesoProgress.totalGeneratedSessions > 0
+              ? Math.round(
+                  (mesoProgress.completedSessions / mesoProgress.totalGeneratedSessions) * 100
+                )
+              : 100;
+          const board = [
+            {
+              id: 'self',
+              displayName: 'You',
+              guiltFreeStreakDays: consistency.guiltFreeDaysStreak,
+              adherencePct: selfAdherence,
+              workoutsLast30d: consistency.workoutsLast30Days,
+            },
+            ...partnerSnapshots,
+          ].sort((a, b) => b.guiltFreeStreakDays - a.guiltFreeStreakDays);
+
+          return (
+            <div className="space-y-1.5">
+              {board.map((row, idx) => (
+                <div
+                  key={row.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#0B0E14] px-3 py-2 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-bold text-emerald-400 tabular-nums">#{idx + 1}</span>
+                    <span className="truncate font-bold text-white">{row.displayName}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2 text-[11px] tabular-nums">
+                    <span className="font-bold text-emerald-300">{row.guiltFreeStreakDays}d</span>
+                    <span className="text-slate-400">{row.workoutsLast30d} lifts/30d</span>
+                    {row.id !== 'self' && onRemovePartnerSnapshot && (
+                      <button
+                        type="button"
+                        onClick={() => onRemovePartnerSnapshot(row.id)}
+                        aria-label={`Remove ${row.displayName}`}
+                        className="text-slate-500 hover:text-rose-400"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Strength & e1RM Progression Chart */}
@@ -1957,6 +2293,90 @@ export function CoachScreen({
           </div>
         </div>
 
+        {/* Today's Protein & Calorie Intake Tracker */}
+        {onLogDailyNutrition && (() => {
+          const pTarget = periodizedMacros.trainingDay.proteinG;
+          const cTarget = periodizedMacros.trainingDay.calories;
+          const pPct = Math.min(100, Math.round((todayNutrition.proteinG / Math.max(1, pTarget)) * 100));
+          const cPct = Math.min(100, Math.round((todayNutrition.calories / Math.max(1, cTarget)) * 100));
+          return (
+            <div className="rounded-2xl border border-emerald-500/30 bg-[#0B0E14] p-3 space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-white">Today&apos;s Protein &amp; Calories</span>
+                {(todayNutrition.proteinG > 0 || todayNutrition.calories > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => onLogDailyNutrition({ reset: true })}
+                    className="text-[10px] font-semibold text-slate-400 hover:text-rose-300"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+              <div className="space-y-1.5 text-[11px] tabular-nums">
+                <div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-300">Protein</span>
+                    <span className="font-bold text-emerald-300">
+                      {todayNutrition.proteinG}g / {pTarget}g ({pPct}%)
+                    </span>
+                  </div>
+                  <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className="h-full rounded-full bg-emerald-500 transition-all"
+                      style={{ width: `${pPct}%` }}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-300">Calories</span>
+                    <span className="font-bold text-sky-300">
+                      {todayNutrition.calories} / {cTarget} kcal ({cPct}%)
+                    </span>
+                  </div>
+                  <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className="h-full rounded-full bg-sky-500 transition-all"
+                      style={{ width: `${cPct}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onLogDailyNutrition({ proteinG: 30, calories: 160 })}
+                  className="h-8 rounded-lg border border-emerald-500/35 bg-emerald-500/15 text-[10.5px] font-bold text-emerald-200 tabular-nums"
+                >
+                  +30g P
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onLogDailyNutrition({ proteinG: 45, calories: 260 })}
+                  className="h-8 rounded-lg border border-emerald-500/35 bg-emerald-500/15 text-[10.5px] font-bold text-emerald-200 tabular-nums"
+                >
+                  +45g P
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onLogDailyNutrition({ calories: 300 })}
+                  className="h-8 rounded-lg border border-sky-500/35 bg-sky-500/15 text-[10.5px] font-bold text-sky-200 tabular-nums"
+                >
+                  +300 cal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onLogDailyNutrition({ calories: 500 })}
+                  className="h-8 rounded-lg border border-sky-500/35 bg-sky-500/15 text-[10.5px] font-bold text-sky-200 tabular-nums"
+                >
+                  +500 cal
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
         <p className="rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2 text-[11px] text-emerald-100">
           {periodizedMacros.adaptiveCoachNote}
         </p>
@@ -2009,6 +2429,118 @@ export function CoachScreen({
             </div>
           )}
         </div>
+      </div>
+
+      {/* Private On-Device Progress Photos Vault */}
+      <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <Camera className="h-4 w-4 text-violet-400" />
+            Private Progress Photos
+          </div>
+          <span className="rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+            100% On-Device
+          </span>
+        </div>
+        <p className="text-[11px] text-slate-400">
+          Stored strictly locally in IndexedDB — never uploaded to any cloud. Compare your earliest
+          vs. latest check-in side by side.
+        </p>
+
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex rounded-xl border border-slate-700 bg-[#0B0E14] p-0.5">
+            {(['front', 'side', 'back'] as const).map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => setPhotoPose(p)}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold capitalize ${
+                  photoPose === p ? 'bg-violet-500 text-slate-950' : 'text-slate-400'
+                }`}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => photoInputRef.current?.click()}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-violet-500 px-3 text-xs font-bold text-slate-950"
+          >
+            <Camera className="h-3.5 w-3.5" />
+            Add Photo
+          </button>
+          <input
+            ref={photoInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={handlePhotoUpload}
+          />
+        </div>
+
+        {photoError && <p className="text-[11px] text-rose-400">{photoError}</p>}
+
+        {progressPhotos.length >= 2 && (
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-semibold text-violet-200">
+              Before / After Comparison
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {[progressPhotos[0], progressPhotos[progressPhotos.length - 1]].map((ph, idx) => (
+                <div
+                  key={`cmp-${ph.id}-${idx}`}
+                  className="overflow-hidden rounded-2xl border border-slate-800 bg-[#0B0E14]"
+                >
+                  <img
+                    src={ph.dataUrl}
+                    alt={`${idx === 0 ? 'Before' : 'Latest'} ${ph.pose} progress photo`}
+                    className="h-40 w-full object-cover"
+                  />
+                  <div className="px-2 py-1 text-[10px] text-slate-300 tabular-nums">
+                    <strong>{idx === 0 ? 'Start' : 'Latest'}</strong> • {ph.date.slice(5)} ({ph.pose})
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {progressPhotos.length > 0 ? (
+          <div className="grid grid-cols-3 gap-2">
+            {progressPhotos.slice(-6).reverse().map((ph) => (
+              <div
+                key={ph.id}
+                className="relative overflow-hidden rounded-xl border border-slate-800 bg-[#0B0E14]"
+              >
+                <img
+                  src={ph.dataUrl}
+                  alt={`${ph.pose} check-in on ${ph.date}`}
+                  className="h-24 w-full object-cover"
+                />
+                <div className="px-1.5 py-1 text-[9.5px] text-slate-300 tabular-nums">
+                  {ph.date.slice(5)} • {ph.pose}
+                </div>
+                {onDeleteProgressPhoto && (
+                  <button
+                    type="button"
+                    onClick={() => onDeleteProgressPhoto(ph.id)}
+                    aria-label={`Delete photo from ${ph.date}`}
+                    className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-md bg-black/70 text-slate-200 hover:text-rose-400"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-dashed border-slate-800 bg-[#0B0E14] px-3 py-2.5 text-[11px] text-slate-400">
+            Tap <strong>Add Photo</strong> to capture a private Front, Side, or Back check-in directly
+            on your Pixel 8 Pro.
+          </div>
+        )}
       </div>
         </>
       )}
@@ -2379,7 +2911,12 @@ export function CoachScreen({
             </div>
           </div>
 
-          <MuscleBodyMap rows={calibratedEffectiveVolumeRows} mode={volumeMode} />
+          <MuscleBodyMap
+            rows={calibratedEffectiveVolumeRows}
+            mode={volumeMode}
+            todaySorenessRatings={todaySorenessRatings}
+            recoveryCurves={recoveryCurves}
+          />
 
           <div className="space-y-3">
             {effectiveVolumeRows

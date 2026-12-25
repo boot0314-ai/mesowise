@@ -1,5 +1,12 @@
 import { ALL_JOINTS, ALL_MUSCLES, createDefaultProfile } from '../data/constants';
-import { AppState, Mesocycle, MesoTemplate, MuscleGroup, TemplateDay } from '../types/models';
+import {
+  AppState,
+  Mesocycle,
+  MesoTemplate,
+  MuscleGroup,
+  PartnerSnapshot,
+  TemplateDay,
+} from '../types/models';
 
 const DB_NAME = 'mesowise-db';
 const DB_VERSION = 1;
@@ -20,6 +27,9 @@ export function createInitialAppState(): AppState {
     dailyRecoveryLog: [],
     dailySorenessLog: [],
     velocityLogs: [],
+    dailyNutritionLog: [],
+    progressPhotos: [],
+    partnerSnapshots: [],
     savedTemplates: [],
     customGymPresets: [],
   };
@@ -115,6 +125,9 @@ function normalizeAppState(state: AppState): AppState {
     dailyRecoveryLog: Array.isArray(state.dailyRecoveryLog) ? state.dailyRecoveryLog : [],
     dailySorenessLog: Array.isArray(state.dailySorenessLog) ? state.dailySorenessLog : [],
     velocityLogs: Array.isArray(state.velocityLogs) ? state.velocityLogs : [],
+    dailyNutritionLog: Array.isArray(state.dailyNutritionLog) ? state.dailyNutritionLog : [],
+    progressPhotos: Array.isArray(state.progressPhotos) ? state.progressPhotos : [],
+    partnerSnapshots: Array.isArray(state.partnerSnapshots) ? state.partnerSnapshots : [],
     savedTemplates: Array.isArray(state.savedTemplates) ? state.savedTemplates : [],
     customGymPresets: Array.isArray(state.customGymPresets) ? state.customGymPresets : [],
   };
@@ -369,4 +382,100 @@ export function parseTemplateFromShareCode(rawInput: string): MesoTemplate {
     defaultPriorities: tpl.defaultPriorities ?? {},
     days: validDays,
   };
+}
+
+const PARTNER_PREFIX = 'MESOWISE_PARTNER:';
+
+/**
+ * Encodes a privacy-safe accountability partner / trainer snapshot code.
+ */
+export function exportPartnerSnapshotCode(snapshot: PartnerSnapshot): string {
+  const payload = JSON.stringify({
+    app: 'MesoWisePartner',
+    version: 1,
+    snapshot,
+  });
+  return `${PARTNER_PREFIX}${utf8ToBase64(payload)}`;
+}
+
+/**
+ * Parses a `MESOWISE_PARTNER:<base64>` snapshot code for the Accountability Circle leaderboard.
+ */
+export function parsePartnerSnapshotCode(rawInput: string): PartnerSnapshot {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    throw new Error('Paste a MESOWISE_PARTNER code first.');
+  }
+  let jsonText = trimmed;
+  if (trimmed.startsWith(PARTNER_PREFIX)) {
+    const encoded = trimmed.slice(PARTNER_PREFIX.length).replace(/\s+/g, '');
+    try {
+      jsonText = base64ToUtf8(encoded);
+    } catch {
+      throw new Error('Could not decode partner snapshot code.');
+    }
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    throw new Error('Invalid partner snapshot format.');
+  }
+  const candidate =
+    parsed && typeof parsed === 'object' && 'snapshot' in parsed
+      ? (parsed as { snapshot: unknown }).snapshot
+      : parsed;
+  if (!candidate || typeof candidate !== 'object') {
+    throw new Error('Missing partner snapshot payload.');
+  }
+  const s = candidate as Partial<PartnerSnapshot>;
+  if (typeof s.displayName !== 'string' || !s.displayName.trim()) {
+    throw new Error('Partner snapshot must include a display name.');
+  }
+  return {
+    id: typeof s.id === 'string' && s.id ? s.id : `partner-${Date.now()}`,
+    displayName: s.displayName.trim().slice(0, 40),
+    exportedAt: typeof s.exportedAt === 'string' ? s.exportedAt : new Date().toISOString(),
+    guiltFreeStreakDays: Math.max(0, Math.round(Number(s.guiltFreeStreakDays) || 0)),
+    adherencePct: Math.max(0, Math.min(100, Math.round(Number(s.adherencePct) || 0))),
+    workoutsLast30d: Math.max(0, Math.round(Number(s.workoutsLast30d) || 0)),
+    avgStimulusPct: Math.max(0, Math.min(100, Math.round(Number(s.avgStimulusPct) || 0))),
+    topGainLabel: typeof s.topGainLabel === 'string' ? s.topGainLabel : 'Steady progression',
+    activeMesoName: typeof s.activeMesoName === 'string' ? s.activeMesoName : 'Hypertrophy Block',
+  };
+}
+
+/**
+ * Permanently deletes all local MesoWise data (IndexedDB, localStorage, and SW caches).
+ */
+export async function wipeAllLocalData(): Promise<void> {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(LS_FALLBACK_KEY);
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    if (hasIndexedDb()) {
+      await new Promise<void>((resolve) => {
+        const req = indexedDB.deleteDatabase(DB_NAME);
+        req.onsuccess = () => resolve();
+        req.onerror = () => resolve();
+        req.onblocked = () => resolve();
+      });
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    if (typeof caches !== 'undefined') {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys.filter((k) => k.startsWith('mesowise-')).map((k) => caches.delete(k))
+      );
+    }
+  } catch {
+    // ignore
+  }
 }
