@@ -687,4 +687,23 @@ describe('Analytics, Plate Calculator, Structural Balance & CSV Export', () => {
     skipMeso.sessions[0].exercises[0].sets[0].rir = 1;
     expect(calculateStimulusQuality([skipMeso.sessions[0]]).totalCompletedSets).toBe(0);
   });
+
+  it('includes Masters Minimalist 2-Day (with supersets) and Torso/Limbs 4-Day templates while preserving default index 0', () => {
+    const profile = createDefaultProfile();
+    expect(MESO_TEMPLATES[0].id).toBe('masters-upper-lower-4');
+
+    const min2 = MESO_TEMPLATES.find((t) => t.id === 'masters-minimalist-2');
+    const torsoLimbs = MESO_TEMPLATES.find((t) => t.id === 'masters-torso-limbs-4');
+    expect(min2).toBeDefined();
+    expect(torsoLimbs).toBeDefined();
+
+    const min2Meso = createMesocycleFromTemplate(min2!, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    expect(min2Meso.sessions).toHaveLength(2);
+    expect(min2Meso.sessions[0].exercises[0].supersetGroup).toBe('A');
+    expect(min2Meso.sessions[0].exercises[1].supersetGroup).toBe('A');
+
+    const tlMeso = createMesocycleFromTemplate(torsoLimbs!, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    expect(tlMeso.sessions).toHaveLength(4);
+    expect(tlMeso.sessions.every((s) => s.exercises.length >= 5)).toBe(true);
+  });
 });

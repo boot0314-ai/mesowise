@@ -216,6 +216,7 @@ export function WorkoutScreen({
   const [pacerExId, setPacerExId] = useState<string | null>(null);
   const [activeMyoSetId, setActiveMyoSetId] = useState<string | null>(null);
   const [checkedPrehab, setCheckedPrehab] = useState<Record<string, boolean>>({});
+  const [collapsedExIds, setCollapsedExIds] = useState<Record<string, boolean>>({});
   const [expandedWarmups, setExpandedWarmups] = useState<Record<string, boolean>>({});
   const [editingNoteForId, setEditingNoteForId] = useState<string | null>(null);
   const [settingsForExId, setSettingsForExId] = useState<string | null>(null);
@@ -267,6 +268,7 @@ export function WorkoutScreen({
     setEditingNoteForId(null);
     setConfirmRemoveExId(null);
     setGymModeToast(null);
+    setCollapsedExIds({});
   }, [activeSession?.id]);
 
   useEffect(() => {
@@ -1230,6 +1232,35 @@ export function WorkoutScreen({
                 <span>
                   {sessionStats.totalVolume.toLocaleString()} {profile.unit}
                 </span>
+                {(() => {
+                  const completedExIds = activeSession.exercises
+                    .filter((e) => {
+                      const straight = e.sets.filter((s) => !s.isWarmup && !s.isDownSet);
+                      return straight.length > 0 && straight.every((s) => s.completed);
+                    })
+                    .map((e) => e.id);
+                  const anyCollapsed = Object.values(collapsedExIds).some(Boolean);
+                  if (completedExIds.length === 0 && !anyCollapsed) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (anyCollapsed) {
+                          setCollapsedExIds({});
+                        } else {
+                          const next: Record<string, boolean> = {};
+                          completedExIds.forEach((id) => {
+                            next[id] = true;
+                          });
+                          setCollapsedExIds(next);
+                        }
+                      }}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-slate-200 hover:border-emerald-400/40"
+                    >
+                      {anyCollapsed ? 'Expand All' : 'Fold Done'}
+                    </button>
+                  );
+                })()}
                 {sessionStats.completedSets < sessionStats.totalPlannedSets && (
                   <button
                     type="button"
@@ -1480,47 +1511,65 @@ export function WorkoutScreen({
                               {proto.drills.map((drill, dIdx) => {
                                 const key = `${proto.joint}-${dIdx}`;
                                 const done = Boolean(checkedPrehab[key]);
+                                const secMatch = drill.prescription.match(/(\d+)\s*s\b/i);
+                                const timerSec = secMatch ? Number(secMatch[1]) : 0;
                                 return (
-                                  <button
+                                  <div
                                     key={key}
-                                    type="button"
-                                    onClick={() =>
-                                      setCheckedPrehab((prev) => ({
-                                        ...prev,
-                                        [key]: !prev[key],
-                                      }))
-                                    }
-                                    className={`flex w-full items-start gap-2 rounded-lg border px-2 py-1.5 text-left transition ${
+                                    className={`flex w-full items-start justify-between gap-2 rounded-lg border px-2 py-1.5 text-left transition ${
                                       done
                                         ? 'border-emerald-500/40 bg-emerald-500/10'
                                         : 'border-slate-800 bg-[#141923]'
                                     }`}
                                   >
-                                    <span
-                                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                                        done
-                                          ? 'border-emerald-400 bg-emerald-500 text-slate-950'
-                                          : 'border-slate-600 bg-[#0B0E14]'
-                                      }`}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setCheckedPrehab((prev) => ({
+                                          ...prev,
+                                          [key]: !prev[key],
+                                        }))
+                                      }
+                                      className="flex min-w-0 flex-1 items-start gap-2 text-left"
                                     >
-                                      {done && <Check className="h-3 w-3" />}
-                                    </span>
-                                    <div className="min-w-0">
-                                      <div
-                                        className={`text-[11px] font-semibold ${
-                                          done ? 'text-slate-400 line-through' : 'text-slate-200'
+                                      <span
+                                        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                          done
+                                            ? 'border-emerald-400 bg-emerald-500 text-slate-950'
+                                            : 'border-slate-600 bg-[#0B0E14]'
                                         }`}
                                       >
-                                        {drill.name} —{' '}
-                                        <span className="text-emerald-300">
-                                          {drill.prescription}
-                                        </span>
+                                        {done && <Check className="h-3 w-3" />}
+                                      </span>
+                                      <div className="min-w-0">
+                                        <div
+                                          className={`text-[11px] font-semibold ${
+                                            done ? 'text-slate-400 line-through' : 'text-slate-200'
+                                          }`}
+                                        >
+                                          {drill.name} —{' '}
+                                          <span className="text-emerald-300">
+                                            {drill.prescription}
+                                          </span>
+                                        </div>
+                                        <div className="text-[10px] text-slate-500">
+                                          {drill.mechanism}
+                                        </div>
                                       </div>
-                                      <div className="text-[10px] text-slate-500">
-                                        {drill.mechanism}
-                                      </div>
-                                    </div>
-                                  </button>
+                                    </button>
+                                    {timerSec >= 10 && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onStartRestTimer(timerSec, `Pre-Hab: ${drill.name}`)
+                                        }
+                                        className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2 py-1 text-[10px] font-bold text-sky-200 hover:bg-sky-500/25 tabular-nums"
+                                      >
+                                        <Timer className="h-3 w-3 text-sky-300" />
+                                        {timerSec}s
+                                      </button>
+                                    )}
+                                  </div>
                                 );
                               })}
                             </div>
@@ -1625,6 +1674,21 @@ export function WorkoutScreen({
           const savedSetupNote = exerciseNotes[def.id] ?? ex.setupNotes ?? '';
           const warmups = ex.sets.filter((s) => s.isWarmup);
           const workingSets = ex.sets.filter((s) => !s.isWarmup);
+          const workingStraightSets = workingSets.filter((s) => !s.isDownSet);
+          const completedStraightCount = workingStraightSets.filter((s) => s.completed).length;
+          const allWorkingDone =
+            workingStraightSets.length > 0 &&
+            completedStraightCount === workingStraightSets.length;
+          const isCollapsed = Boolean(collapsedExIds[ex.id]);
+          const topDoneSet = workingSets
+            .filter((s) => s.completed && s.reps !== null)
+            .reduce<SetLog | null>(
+              (best, cur) =>
+                !best || (cur.weight ?? 0) * (cur.reps ?? 0) > (best.weight ?? 0) * (best.reps ?? 0)
+                  ? cur
+                  : best,
+              null
+            );
           const intraHint = evaluateIntraSessionSet(
             ex,
             workingSets,
@@ -1756,23 +1820,67 @@ export function WorkoutScreen({
                         <ArrowDown className="h-3.5 w-3.5" />
                       </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSwapTarget({
-                          sessionExerciseId: ex.id,
-                          exercise: def,
-                          painJoint: safety.affectedJoints[0] ?? maxPainSet?.painJoint,
-                        })
-                      }
-                      className="flex h-8 shrink-0 items-center gap-1 rounded-xl border border-white/[0.11] bg-white/[0.05] px-2.5 text-[11px] font-semibold text-slate-200 hover:border-emerald-400/40 active:scale-95"
-                    >
-                      <ArrowRightLeft className="h-3.5 w-3.5 text-emerald-400" />
-                      Swap
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSwapTarget({
+                            sessionExerciseId: ex.id,
+                            exercise: def,
+                            painJoint: safety.affectedJoints[0] ?? maxPainSet?.painJoint,
+                          })
+                        }
+                        className="flex h-8 shrink-0 items-center gap-1 rounded-xl border border-white/[0.11] bg-white/[0.05] px-2.5 text-[11px] font-semibold text-slate-200 hover:border-emerald-400/40 active:scale-95"
+                      >
+                        <ArrowRightLeft className="h-3.5 w-3.5 text-emerald-400" />
+                        Swap
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollapsedExIds((prev) => ({
+                            ...prev,
+                            [ex.id]: !prev[ex.id],
+                          }))
+                        }
+                        aria-label={isCollapsed ? `Expand ${def.name}` : `Collapse ${def.name}`}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0B0E14] text-slate-300 hover:border-emerald-400/35"
+                      >
+                        {isCollapsed ? (
+                          <ChevronDown className="h-4 w-4" />
+                        ) : (
+                          <ChevronUp className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </div>
 
+                {isCollapsed ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedExIds((prev) => ({ ...prev, [ex.id]: false }))
+                    }
+                    className={`mt-2.5 flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs tabular-nums ${
+                      allWorkingDone
+                        ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                        : 'border-slate-800 bg-[#0B0E14] text-slate-300'
+                    }`}
+                  >
+                    <span className="truncate font-semibold">
+                      {allWorkingDone ? '✓ ' : ''}
+                      {completedStraightCount}/{workingStraightSets.length} sets
+                      {topDoneSet
+                        ? ` • Top ${topDoneSet.weight ?? 0} ${profile.unit} × ${topDoneSet.reps ?? 0}`
+                        : ' logged'}
+                    </span>
+                    <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Expand
+                    </span>
+                  </button>
+                ) : (
+                  <>
                 {/* Badges */}
                 {(() => {
                   const bio = classifyExerciseBiomechanics(def);
@@ -2818,6 +2926,8 @@ export function WorkoutScreen({
                     </div>
                   </div>
                 )}
+                  </>
+                )}
               </div>
 
               {supersetCheck && (
@@ -2841,14 +2951,26 @@ export function WorkoutScreen({
               )}
 
               {/* Post-Muscle-Group Feedback Button */}
-              {isLastOfMuscle && (
+              {isLastOfMuscle && (() => {
+                const muscleExercises = activeSession.exercises.filter(
+                  (item) => item.muscle === ex.muscle
+                );
+                const muscleReadyToRate =
+                  muscleExercises.length > 0 &&
+                  muscleExercises.every((item) => {
+                    const straight = item.sets.filter((s) => !s.isWarmup && !s.isDownSet);
+                    return straight.length > 0 && straight.every((s) => s.completed);
+                  });
+                return (
                 <button
                   type="button"
                   onClick={() => setFeedbackMuscle(ex.muscle)}
                   className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-left transition ${
                     existingFeedback
                       ? 'border-emerald-500/35 bg-emerald-500/10'
-                      : 'border-[#1E2635] bg-[#141923] hover:border-emerald-500/40'
+                      : muscleReadyToRate
+                        ? 'border-emerald-400/45 bg-emerald-500/10 ring-1 ring-emerald-400/20'
+                        : 'border-[#1E2635] bg-[#141923] hover:border-emerald-500/40'
                   }`}
                 >
                   <div>
@@ -2858,22 +2980,29 @@ export function WorkoutScreen({
                     <div className="text-[11px] text-slate-400">
                       {existingFeedback
                         ? existingFeedback.rationale
-                        : 'Rate soreness, pump & workload to autoregulate next week sets'}
+                        : muscleReadyToRate
+                          ? 'All sets logged — tap to lock in next week’s volume'
+                          : 'Rate soreness, pump & workload to autoregulate next week sets'}
                     </div>
                   </div>
                   <span
                     className={`ml-2 shrink-0 rounded-full px-2.5 py-1 text-xs font-bold tabular-nums ${
                       existingFeedback
                         ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-slate-800 text-slate-200'
+                        : muscleReadyToRate
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'bg-slate-800 text-slate-200'
                     }`}
                   >
                     {existingFeedback
                       ? `v4.1 ${existingFeedback.v4Rating > 0 ? `+${existingFeedback.v4Rating}` : existingFeedback.v4Rating}`
-                      : 'Rate →'}
+                      : muscleReadyToRate
+                        ? 'Rate Now →'
+                        : 'Rate →'}
                   </span>
                 </button>
-              )}
+                );
+              })()}
             </div>
           );
         })}

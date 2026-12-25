@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, Clock, Flame, Share2, Sparkles, Trophy, X } from 'lucide-react';
+import { ArrowRight, Check, CheckCircle2, Clock, Copy, Flame, Share2, Sparkles, Trophy, X } from 'lucide-react';
 import { useState } from 'react';
 import { MUSCLE_LABELS } from '../data/constants';
 import { formatElapsedMinutes, SessionSummaryStats, StimulusQualityReport } from '../engine/analytics';
@@ -35,6 +35,33 @@ export function WorkoutSummaryModal({
   onClose,
 }: WorkoutSummaryModalProps) {
   const [cardStatus, setCardStatus] = useState<'idle' | 'working' | 'shared' | 'downloaded'>('idle');
+  const [textCopied, setTextCopied] = useState(false);
+
+  const handleCopyTextSummary = async () => {
+    const durationStr = formatElapsedMinutes(stats.durationMinutes) ?? '>12h';
+    const lines = [
+      `MesoWise · Week ${weekNumber} · ${dayName}${isExpress ? ' (Express 35m)' : ''}`,
+      `${mesoName}`,
+      `Working Sets: ${stats.completedSets}/${stats.totalPlannedSets} | Tonnage: ${stats.totalVolume.toLocaleString()} ${unit}`,
+      `Duration: ${durationStr} | Avg SFR: ${stats.avgSfr.toFixed(1)}/10${
+        stimulus && stimulus.totalCompletedSets > 0
+          ? ` | Stimulus Quality: ${stimulus.efficiencyPct}%`
+          : ''
+      }`,
+    ];
+    if (stats.prsHit.length > 0) {
+      lines.push(
+        `PRs Hit: ${stats.prsHit.map((p) => `${p.exerciseName} (${p.detail})`).join('; ')}`
+      );
+    }
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setTextCopied(true);
+      window.setTimeout(() => setTextCopied(false), 2200);
+    } catch {
+      setTextCopied(false);
+    }
+  };
 
   const handleShareRecapCard = async () => {
     setCardStatus('working');
@@ -190,21 +217,37 @@ export function WorkoutSummaryModal({
           </div>
         )}
 
-        <button
-          type="button"
-          disabled={cardStatus === 'working'}
-          onClick={() => void handleShareRecapCard()}
-          className="mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/12 text-xs font-bold text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-60"
-        >
-          <Share2 className="h-4 w-4 text-emerald-400" />
-          {cardStatus === 'working'
-            ? 'Generating Recap Card...'
-            : cardStatus === 'shared'
-              ? 'Shared Recap Card ✓'
-              : cardStatus === 'downloaded'
-                ? 'Saved Recap PNG ✓'
-                : 'Share / Save Recap Card (PNG)'}
-        </button>
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={cardStatus === 'working'}
+            onClick={() => void handleShareRecapCard()}
+            className="flex h-11 items-center justify-center gap-1.5 rounded-2xl border border-emerald-500/40 bg-emerald-500/12 px-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-60"
+          >
+            <Share2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            <span className="truncate">
+              {cardStatus === 'working'
+                ? 'Rendering...'
+                : cardStatus === 'shared'
+                  ? 'Shared PNG ✓'
+                  : cardStatus === 'downloaded'
+                    ? 'Saved PNG ✓'
+                    : 'Share PNG Card'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleCopyTextSummary()}
+            className="flex h-11 items-center justify-center gap-1.5 rounded-2xl border border-slate-700 bg-[#0B0E14] px-2 text-xs font-bold text-slate-200 hover:border-sky-400/45"
+          >
+            {textCopied ? (
+              <Check className="h-4 w-4 shrink-0 text-emerald-400" />
+            ) : (
+              <Copy className="h-4 w-4 shrink-0 text-sky-400" />
+            )}
+            <span className="truncate">{textCopied ? 'Copied ✓' : 'Copy Text'}</span>
+          </button>
+        </div>
 
         <div className="mt-3 flex gap-2">
           {canAdvanceWeek && (

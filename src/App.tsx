@@ -13,6 +13,7 @@ import { BUILTIN_EXERCISES } from './data/exercises';
 import { MESO_TEMPLATES } from './data/templates';
 import { getLocalIsoDate, getSeedWeightFromHistory } from './engine/analytics';
 import { applyJointFlareUpToWeek, generateNextMesocycle } from './engine/deload';
+import type { ResistanceProfile } from './engine/hypertrophyScience';
 import { assessExerciseSafety } from './engine/injuryAdvisor';
 import { advanceToNextWeek, createMesocycleFromTemplate } from './engine/mesoGenerator';
 import {
@@ -91,9 +92,29 @@ function TabLoadingFallback() {
   );
 }
 
+const VALID_TABS: TabId[] = ['workout', 'meso', 'coach', 'library', 'profile'];
+
+function getInitialTabFromUrl(): TabId {
+  try {
+    if (typeof window === 'undefined') return 'workout';
+    const param = new URLSearchParams(window.location.search).get('tab');
+    if (param && VALID_TABS.includes(param as TabId)) {
+      return param as TabId;
+    }
+  } catch {
+    // Ignore URL parsing errors
+  }
+  return 'workout';
+}
+
 export function App() {
   const [appState, setAppState] = useState<AppState | null>(null);
-  const [activeTab, setActiveTab] = useState<TabId>('workout');
+  const [activeTab, setActiveTab] = useState<TabId>(getInitialTabFromUrl);
+  const [libraryPresetFilter, setLibraryPresetFilter] = useState<{
+    muscle?: MuscleGroup | 'all';
+    profile?: ResistanceProfile | 'all';
+    nonce: number;
+  } | null>(null);
   const [selectedWorkoutSessionId, setSelectedWorkoutSessionId] = useState<string | null>(null);
   const [showMesoBuilder, setShowMesoBuilder] = useState(false);
   const [showSpecBuilder, setShowSpecBuilder] = useState(false);
@@ -1145,6 +1166,10 @@ export function App() {
             onTriggerJointFlareUp={handleTriggerJointFlareUp}
             onApplyGlobalSwap={handleApplyGlobalSwap}
             onOpenSpecializationBuilder={() => setShowSpecBuilder(true)}
+            onBrowseLibraryForGap={(muscle, bioProfile) => {
+              setLibraryPresetFilter({ muscle, profile: bioProfile, nonce: Date.now() });
+              setActiveTab('library');
+            }}
             onTriggerEarlyDeload={() => {
               handleAdvanceWeek(true);
               setActiveTab('workout');
@@ -1170,6 +1195,7 @@ export function App() {
             profile={appState.profile}
             painHistory={appState.painHistory}
             exerciseNotes={appState.exerciseNotes ?? {}}
+            presetFilter={libraryPresetFilter}
             onUpdateExerciseNote={handleUpdateExerciseNote}
             onAddCustomExercise={(ex) =>
               setAppState((prev) =>

@@ -47,6 +47,7 @@ import {
   analyzeRepZoneDistribution,
   buildPeriWorkoutProtocol,
   evaluateDailyRecoveryCompliance,
+  type ResistanceProfile,
 } from '../engine/hypertrophyScience';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from '../engine/injuryAdvisor';
 import { getMaxSessionSetsPerMuscle } from '../engine/landmarks';
@@ -94,6 +95,7 @@ interface CoachScreenProps {
   onTriggerJointFlareUp: (joint: JointRegion, status: JointStatus, note: string) => void;
   onApplyGlobalSwap: (oldExerciseId: string, replacement: ExerciseDefinition, reason: string) => void;
   onOpenSpecializationBuilder: () => void;
+  onBrowseLibraryForGap?: (muscle: MuscleGroup, profile: ResistanceProfile) => void;
   onTriggerEarlyDeload: () => void;
   onRemovePainEvent: (painId: string) => void;
 }
@@ -189,6 +191,7 @@ export function CoachScreen({
   onTriggerJointFlareUp,
   onApplyGlobalSwap,
   onOpenSpecializationBuilder,
+  onBrowseLibraryForGap,
   onTriggerEarlyDeload,
   onRemovePainEvent,
 }: CoachScreenProps) {
@@ -227,6 +230,7 @@ export function CoachScreen({
   }, [allMesocycles, meso, currentWeekSessions, byId]);
 
   const [selectedChartExId, setSelectedChartExId] = useState<string>('');
+  const [coachTab, setCoachTab] = useState<'overview' | 'volume' | 'fuel' | 'joints'>('overview');
   const [volumeMode, setVolumeMode] = useState<'effective' | 'direct'>('effective');
   const [openPlaybookId, setOpenPlaybookId] = useState<string | null>(null);
   const [showPeriProtocol, setShowPeriProtocol] = useState<boolean>(false);
@@ -572,6 +576,54 @@ export function CoachScreen({
         </div>
       </div>
 
+      {/* Segmented Coach Sub-Navigation */}
+      <div
+        role="tablist"
+        aria-label="Coach sections"
+        className="grid grid-cols-4 gap-1 rounded-2xl border border-[#1E2635] bg-[#0B0E14] p-1"
+      >
+        {(
+          [
+            { id: 'overview', label: 'Overview', dot: false },
+            { id: 'volume', label: 'Volume', dot: regionalCoverage.gaps.length > 0 },
+            { id: 'fuel', label: 'Fuel', dot: false },
+            {
+              id: 'joints',
+              label: 'Joints',
+              dot: activeJoints.length > 0 || painHistory.length > 0,
+            },
+          ] as const
+        ).map((tab) => {
+          const active = coachTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setCoachTab(tab.id)}
+              className={`relative flex h-9 items-center justify-center gap-1 whitespace-nowrap rounded-xl border text-[11px] font-bold transition ${
+                active
+                  ? 'border-emerald-400/35 bg-emerald-500/18 text-emerald-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <span>{tab.label}</span>
+              {tab.dot && (
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    tab.id === 'joints' ? 'bg-amber-400' : 'bg-violet-400'
+                  }`}
+                />
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {coachTab === 'overview' && (
+        <>
       {/* Weekly Pro Coach Check-In */}
       {meso && weeklyReview && (
         <div
@@ -943,7 +995,11 @@ export function CoachScreen({
           <SimpleLineChart points={exerciseChartPoints} unit={profile.unit} />
         </div>
       )}
+        </>
+      )}
 
+      {coachTab === 'volume' && (
+        <>
       {/* Weekly Volume & Recovery Trend */}
       {weeklyTrend.length > 0 && (
         <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-2.5">
@@ -1083,7 +1139,11 @@ export function CoachScreen({
           </ul>
         </div>
       )}
+        </>
+      )}
 
+      {coachTab === 'overview' && (
+        <>
       {/* Actionable Science Recommendations */}
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
         <div className="flex items-center gap-2 text-sm font-bold text-white">
@@ -1233,7 +1293,11 @@ export function CoachScreen({
           </ul>
         </div>
       </div>
+        </>
+      )}
 
+      {coachTab === 'fuel' && (
+        <>
       {/* Bodyweight Trend & Lean Bulk / Cut Pacing */}
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
@@ -1687,7 +1751,11 @@ export function CoachScreen({
           )}
         </div>
       </div>
+        </>
+      )}
 
+      {coachTab === 'volume' && (
+        <>
       {/* 5-Second Daily Hypertrophy Recovery Pillars Check-In */}
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
@@ -1814,6 +1882,15 @@ export function CoachScreen({
                     <span className="text-[9.5px] text-slate-400">{gap.citation}</span>
                   </div>
                   <p className="mt-0.5 text-slate-300">{gap.recommendation}</p>
+                  {onBrowseLibraryForGap && (
+                    <button
+                      type="button"
+                      onClick={() => onBrowseLibraryForGap(gap.muscle, 'lengthened')}
+                      className="mt-2 inline-flex items-center gap-1 rounded-lg border border-violet-400/35 bg-violet-500/15 px-2.5 py-1 text-[10.5px] font-bold text-violet-200 hover:bg-violet-500/25"
+                    >
+                      Find {MUSCLE_LABELS[gap.muscle]} Stretch Lifts →
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -2006,7 +2083,11 @@ export function CoachScreen({
           </div>
         </div>
       )}
+        </>
+      )}
 
+      {coachTab === 'joints' && (
+        <>
       {/* Active Joint Flags, Pain Trend & Flare-Up Wizard */}
       <div className="rounded-3xl border border-[#1E2635] bg-[#141923] p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
@@ -2211,6 +2292,8 @@ export function CoachScreen({
           })}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

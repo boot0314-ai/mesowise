@@ -5,7 +5,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ExerciseGuideModal } from '../components/ExerciseGuideModal';
 import { SafetyBadge, SfrBadge } from '../components/SafetyBadge';
 import {
@@ -40,6 +40,11 @@ interface LibraryScreenProps {
   profile: AthleteProfile;
   painHistory: PainEvent[];
   exerciseNotes: Record<string, string>;
+  presetFilter?: {
+    muscle?: MuscleGroup | 'all';
+    profile?: ResistanceProfile | 'all';
+    nonce: number;
+  } | null;
   onUpdateExerciseNote: (exerciseId: string, note: string) => void;
   onAddCustomExercise: (exercise: ExerciseDefinition) => void;
   onUpdateCustomExercise: (exercise: ExerciseDefinition) => void;
@@ -56,6 +61,7 @@ export function LibraryScreen({
   profile,
   painHistory,
   exerciseNotes,
+  presetFilter,
   onUpdateExerciseNote,
   onAddCustomExercise,
   onUpdateCustomExercise,
@@ -63,10 +69,22 @@ export function LibraryScreen({
   onAddToWorkout,
 }: LibraryScreenProps) {
   const [query, setQuery] = useState('');
-  const [muscleFilter, setMuscleFilter] = useState<MuscleGroup | 'all'>('all');
+  const [muscleFilter, setMuscleFilter] = useState<MuscleGroup | 'all'>(
+    presetFilter?.muscle ?? 'all'
+  );
   const [equipFilter, setEquipFilter] = useState<EquipmentType | 'all'>('all');
-  const [profileFilter, setProfileFilter] = useState<ResistanceProfile | 'all'>('all');
+  const [profileFilter, setProfileFilter] = useState<ResistanceProfile | 'all'>(
+    presetFilter?.profile ?? 'all'
+  );
   const [safeOnly, setSafeOnly] = useState(false);
+
+  useEffect(() => {
+    if (!presetFilter) return;
+    if (presetFilter.muscle) setMuscleFilter(presetFilter.muscle);
+    if (presetFilter.profile) setProfileFilter(presetFilter.profile);
+    setQuery('');
+    setEquipFilter('all');
+  }, [presetFilter?.nonce]);
   const [showCustomModal, setShowCustomModal] = useState(false);
   const [editingCustomId, setEditingCustomId] = useState<string | null>(null);
   const [detailEx, setDetailEx] = useState<ExerciseDefinition | null>(null);
