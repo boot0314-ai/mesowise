@@ -95,7 +95,11 @@ interface CoachScreenProps {
   onTriggerJointFlareUp: (joint: JointRegion, status: JointStatus, note: string) => void;
   onApplyGlobalSwap: (oldExerciseId: string, replacement: ExerciseDefinition, reason: string) => void;
   onOpenSpecializationBuilder: () => void;
-  onBrowseLibraryForGap?: (muscle: MuscleGroup, profile: ResistanceProfile) => void;
+  onBrowseLibraryForGap?: (
+    muscle: MuscleGroup,
+    profile: ResistanceProfile,
+    query?: string
+  ) => void;
   onTriggerEarlyDeload: () => void;
   onRemovePainEvent: (painId: string) => void;
 }
@@ -1885,7 +1889,9 @@ export function CoachScreen({
                   {onBrowseLibraryForGap && (
                     <button
                       type="button"
-                      onClick={() => onBrowseLibraryForGap(gap.muscle, 'lengthened')}
+                      onClick={() =>
+                        onBrowseLibraryForGap(gap.muscle, 'lengthened', gap.filterQuery)
+                      }
                       className="mt-2 inline-flex items-center gap-1 rounded-lg border border-violet-400/35 bg-violet-500/15 px-2.5 py-1 text-[10.5px] font-bold text-violet-200 hover:bg-violet-500/25"
                     >
                       Find {MUSCLE_LABELS[gap.muscle]} Stretch Lifts →
@@ -1911,18 +1917,24 @@ export function CoachScreen({
               </span>
             </div>
             <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-800">
-              <div
-                className="bg-amber-400"
-                style={{ width: `${repZoneDist.lowModPct}%` }}
-              />
-              <div
-                className="bg-emerald-400"
-                style={{ width: `${repZoneDist.classicPct}%` }}
-              />
-              <div
-                className="bg-sky-400"
-                style={{ width: `${repZoneDist.metabolicPct}%` }}
-              />
+              {repZoneDist.lowModPct > 0 && (
+                <div
+                  className="bg-amber-400"
+                  style={{ width: `${repZoneDist.lowModPct}%` }}
+                />
+              )}
+              {repZoneDist.classicPct > 0 && (
+                <div
+                  className="bg-emerald-400"
+                  style={{ width: `${repZoneDist.classicPct}%` }}
+                />
+              )}
+              {repZoneDist.metabolicPct > 0 && (
+                <div
+                  className="bg-sky-400"
+                  style={{ width: `${repZoneDist.metabolicPct}%` }}
+                />
+              )}
             </div>
             <div className="flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
               <span className="text-amber-300">5–9r: {repZoneDist.lowModPct}%</span>

@@ -365,6 +365,8 @@ export interface RegionalGapAlert {
   missingHead: string;
   recommendation: string;
   citation: string;
+  /** Optional Library search query to narrow directly to exercises hitting the missing sub-head */
+  filterQuery?: string;
 }
 
 export interface RegionalCoverageReport {
@@ -424,6 +426,7 @@ export function analyzeRegionalCoverage(
         missingHead: 'Clavicular (Upper Chest)',
         recommendation: 'Add 1 low-incline press or 30° incline DB fly for balanced upper-pec fullness.',
         citation: 'Rodríguez-Ridao et al. (2020)',
+        filterQuery: 'Clavicular',
       });
     }
   }
@@ -436,6 +439,7 @@ export function analyzeRegionalCoverage(
         missingHead: 'Triceps Long Head (Overhead Stretch)',
         recommendation: 'Swap 1 pushdown for Cable/DB Overhead Extension for ~40% greater long-head growth.',
         citation: 'Maeo et al. (2023)',
+        filterQuery: 'Long Head',
       });
     }
   }
@@ -460,6 +464,7 @@ export function analyzeRegionalCoverage(
         missingHead: 'Rectus Femoris (Leg Extension)',
         recommendation: 'Squats & leg presses under-stimulate rectus femoris — add 2–3 sets of Seated Leg Extensions.',
         citation: 'Kassiano et al. (2023)',
+        filterQuery: 'Rectus Femoris',
       });
     }
   }
@@ -472,6 +477,7 @@ export function analyzeRegionalCoverage(
         missingHead: 'Gastrocnemius (Straight-Knee)',
         recommendation: 'Add straight-leg calf raises with a 2s stretch pause — bent-knee raises mainly hit soleus.',
         citation: 'Kassiano et al. (2023)',
+        filterQuery: 'Gastrocnemius',
       });
     }
   }
@@ -496,6 +502,7 @@ export function analyzeRegionalCoverage(
         missingHead: 'Stretched Long-Head Biceps',
         recommendation: 'Include Bayesian Cable Curls, Incline DB Curls, or Preacher Curls for stretched-position tension.',
         citation: 'Pedrosa et al. (2023)',
+        filterQuery: 'Long Head',
       });
     }
   }
@@ -547,7 +554,9 @@ export function analyzeRepZoneDistribution(
   const lowModPct = totalSets > 0 ? Math.round((lowModSets / totalSets) * 100) : 0;
   const classicPct = totalSets > 0 ? Math.round((classicSets / totalSets) * 100) : 0;
   const metabolicPct =
-    totalSets > 0 ? Math.max(0, 100 - lowModPct - classicPct) : 0;
+    totalSets > 0 && metabolicSets > 0
+      ? Math.max(0, 100 - lowModPct - classicPct)
+      : 0;
 
   const isOlder = ageTier === '50_64' || ageTier === '65_plus';
   let verdict = 'Balanced multi-zone hypertrophy spectrum across mechanical tension and metabolic stress.';

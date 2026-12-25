@@ -56,6 +56,7 @@ import { JOINT_PREHAB_PROTOCOLS } from '../data/prehab';
 import {
   analyzeUnilateralStrengthGap,
   areExercisesAntagonistSafe,
+  calculateE1RM,
   calculatePlatesPerSide,
   calculateStimulusQuality,
   computeEquivalentRepRange,
@@ -1269,6 +1270,9 @@ export function WorkoutScreen({
                         e.sets.some((s) => !s.isWarmup && !s.completed)
                       );
                       if (!nextEx) return;
+                      setCollapsedExIds((prev) =>
+                        prev[nextEx.id] ? { ...prev, [nextEx.id]: false } : prev
+                      );
                       setHighlightedExId(nextEx.id);
                       window.setTimeout(() => {
                         setHighlightedExId((cur) => (cur === nextEx.id ? null : cur));
@@ -1511,7 +1515,9 @@ export function WorkoutScreen({
                               {proto.drills.map((drill, dIdx) => {
                                 const key = `${proto.joint}-${dIdx}`;
                                 const done = Boolean(checkedPrehab[key]);
-                                const secMatch = drill.prescription.match(/(\d+)\s*s\b/i);
+                                const secMatch = drill.prescription.match(
+                                  /(\d+)\s*s\b(?!\s*(?:eccentric|lowering|negative))/i
+                                );
                                 const timerSec = secMatch ? Number(secMatch[1]) : 0;
                                 return (
                                   <div
@@ -1682,13 +1688,18 @@ export function WorkoutScreen({
           const isCollapsed = Boolean(collapsedExIds[ex.id]);
           const topDoneSet = workingSets
             .filter((s) => s.completed && s.reps !== null)
-            .reduce<SetLog | null>(
-              (best, cur) =>
-                !best || (cur.weight ?? 0) * (cur.reps ?? 0) > (best.weight ?? 0) * (best.reps ?? 0)
+            .reduce<SetLog | null>((best, cur) => {
+              if (!best) return cur;
+              const curW = cur.weight ?? 0;
+              const bestW = best.weight ?? 0;
+              if (curW > 0 || bestW > 0) {
+                return calculateE1RM(curW, cur.reps ?? 0) >
+                  calculateE1RM(bestW, best.reps ?? 0)
                   ? cur
-                  : best,
-              null
-            );
+                  : best;
+              }
+              return (cur.reps ?? 0) > (best.reps ?? 0) ? cur : best;
+            }, null);
           const intraHint = evaluateIntraSessionSet(
             ex,
             workingSets,
@@ -1773,9 +1784,14 @@ export function WorkoutScreen({
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() =>
-                          setSettingsForExId((prev) => (prev === ex.id ? null : ex.id))
-                        }
+                        onClick={() => {
+                          if (isCollapsed) {
+                            setCollapsedExIds((prev) => ({ ...prev, [ex.id]: false }));
+                            setSettingsForExId(ex.id);
+                          } else {
+                            setSettingsForExId((prev) => (prev === ex.id ? null : ex.id));
+                          }
+                        }}
                         aria-label={`Progression settings for ${def.name}`}
                         className={`flex h-8 w-8 items-center justify-center rounded-xl border ${
                           settingsForExId === ex.id
@@ -1872,7 +1888,9 @@ export function WorkoutScreen({
                       {allWorkingDone ? '✓ ' : ''}
                       {completedStraightCount}/{workingStraightSets.length} sets
                       {topDoneSet
-                        ? ` • Top ${topDoneSet.weight ?? 0} ${profile.unit} × ${topDoneSet.reps ?? 0}`
+                        ? (topDoneSet.weight ?? 0) > 0
+                          ? ` • Top ${topDoneSet.weight} ${profile.unit} × ${topDoneSet.reps ?? 0}`
+                          : ` • Top ${topDoneSet.reps ?? 0} reps`
                         : ' logged'}
                     </span>
                     <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-400">

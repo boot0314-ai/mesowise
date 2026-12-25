@@ -113,6 +113,7 @@ export function App() {
   const [libraryPresetFilter, setLibraryPresetFilter] = useState<{
     muscle?: MuscleGroup | 'all';
     profile?: ResistanceProfile | 'all';
+    query?: string;
     nonce: number;
   } | null>(null);
   const [selectedWorkoutSessionId, setSelectedWorkoutSessionId] = useState<string | null>(null);
@@ -1166,8 +1167,8 @@ export function App() {
             onTriggerJointFlareUp={handleTriggerJointFlareUp}
             onApplyGlobalSwap={handleApplyGlobalSwap}
             onOpenSpecializationBuilder={() => setShowSpecBuilder(true)}
-            onBrowseLibraryForGap={(muscle, bioProfile) => {
-              setLibraryPresetFilter({ muscle, profile: bioProfile, nonce: Date.now() });
+            onBrowseLibraryForGap={(muscle, bioProfile, query) => {
+              setLibraryPresetFilter({ muscle, profile: bioProfile, query, nonce: Date.now() });
               setActiveTab('library');
             }}
             onTriggerEarlyDeload={() => {
@@ -1196,6 +1197,7 @@ export function App() {
             painHistory={appState.painHistory}
             exerciseNotes={appState.exerciseNotes ?? {}}
             presetFilter={libraryPresetFilter}
+            onConsumePresetFilter={() => setLibraryPresetFilter(null)}
             onUpdateExerciseNote={handleUpdateExerciseNote}
             onAddCustomExercise={(ex) =>
               setAppState((prev) =>
@@ -1331,7 +1333,10 @@ export function App() {
               <button
                 key={id}
                 type="button"
-                onClick={() => setActiveTab(id)}
+                onClick={() => {
+                  if (id === 'library') setLibraryPresetFilter(null);
+                  setActiveTab(id);
+                }}
                 className={`relative flex h-[54px] flex-col items-center justify-center gap-0.5 rounded-xl transition ${
                   active ? 'text-emerald-400' : 'text-slate-500 hover:text-slate-200'
                 }`}

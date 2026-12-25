@@ -43,8 +43,10 @@ interface LibraryScreenProps {
   presetFilter?: {
     muscle?: MuscleGroup | 'all';
     profile?: ResistanceProfile | 'all';
+    query?: string;
     nonce: number;
   } | null;
+  onConsumePresetFilter?: () => void;
   onUpdateExerciseNote: (exerciseId: string, note: string) => void;
   onAddCustomExercise: (exercise: ExerciseDefinition) => void;
   onUpdateCustomExercise: (exercise: ExerciseDefinition) => void;
@@ -62,13 +64,14 @@ export function LibraryScreen({
   painHistory,
   exerciseNotes,
   presetFilter,
+  onConsumePresetFilter,
   onUpdateExerciseNote,
   onAddCustomExercise,
   onUpdateCustomExercise,
   onDeleteCustomExercise,
   onAddToWorkout,
 }: LibraryScreenProps) {
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(presetFilter?.query ?? '');
   const [muscleFilter, setMuscleFilter] = useState<MuscleGroup | 'all'>(
     presetFilter?.muscle ?? 'all'
   );
@@ -82,8 +85,9 @@ export function LibraryScreen({
     if (!presetFilter) return;
     if (presetFilter.muscle) setMuscleFilter(presetFilter.muscle);
     if (presetFilter.profile) setProfileFilter(presetFilter.profile);
-    setQuery('');
+    setQuery(presetFilter.query ?? '');
     setEquipFilter('all');
+    onConsumePresetFilter?.();
   }, [presetFilter?.nonce]);
   const [showCustomModal, setShowCustomModal] = useState(false);
   const [editingCustomId, setEditingCustomId] = useState<string | null>(null);

@@ -65,6 +65,9 @@ describe('Hypertrophy Science Engine (v11)', () => {
     expect(missing).toContain('hamstrings');
     expect(missing).toContain('quads');
     expect(missing).toContain('calves');
+    expect(gapReport.gaps.find((g) => g.muscle === 'quads')?.filterQuery).toBe('Rectus Femoris');
+    expect(gapReport.gaps.find((g) => g.muscle === 'triceps')?.filterQuery).toBe('Long Head');
+    expect(gapReport.gaps.find((g) => g.muscle === 'chest')?.filterQuery).toBe('Clavicular');
   });
 
   it('audits rep-zone distribution (5-30) and flags heavy <10 rep bias for 50+ lifters', () => {
@@ -80,6 +83,7 @@ describe('Hypertrophy Science Engine (v11)', () => {
     }));
     const heavyDist = analyzeRepZoneDistribution(heavySessions, '50_64');
     expect(heavyDist.lowModPct).toBe(100);
+    expect(heavyDist.metabolicPct).toBe(0);
     expect(heavyDist.verdict).toContain('50+ tendon longevity');
   });
 
