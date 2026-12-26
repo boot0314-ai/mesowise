@@ -328,6 +328,11 @@ export function WorkoutScreen({
     setConfirmRemoveExId(null);
     setGymModeToast(null);
     setCollapsedExIds({});
+    setOpenExToolsId(null);
+    setHeaderToolsOpen(false);
+    setWhyTargetExId(null);
+    setExpressPickerOpen(false);
+    setVoiceBarOpen(false);
   }, [activeSession?.id]);
 
   useEffect(() => {
@@ -1314,7 +1319,9 @@ export function WorkoutScreen({
                 ? 'Recovery Day active'
                 : activeSession.isExpressSession
                   ? `Express ${activeSession.expressMinutes ?? 30}m active`
-                  : `Gym Mode (${activeSession.gymModeLabel ?? 'Today Only'}) active`}
+                  : activeSession.gymModeLabel === 'Compressed Week'
+                    ? 'Compressed Week active'
+                    : `Gym Mode (${activeSession.gymModeLabel ?? 'Today Only'}) active`}
               {' — next week stays unchanged.'}
             </span>
             <button
@@ -3533,6 +3540,49 @@ export function WorkoutScreen({
       </div>
 
       {/* Modals */}
+      {focusModeOpen && (
+        <Suspense fallback={null}>
+          <FocusModeOverlay
+            session={activeSession}
+            meso={meso}
+            allMesocycles={allMesocycles}
+            profile={profile}
+            allExercises={allExercises}
+            painHistory={painHistory}
+            onUpdateSet={updateSet}
+            onToggleSetComplete={(sessionExerciseId, setId, overrides) => {
+              const slot = activeSession.exercises.find((e) => e.id === sessionExerciseId);
+              const def = slot ? byId.get(slot.exerciseId) : undefined;
+              const setObj = slot?.sets.find((s) => s.id === setId);
+              if (slot && def && setObj) {
+                toggleSetComplete(slot, setObj, def, undefined, overrides);
+              }
+            }}
+            onOpenPainPicker={(sessionExerciseId, setObj, def) =>
+              setPainTarget({
+                sessionExerciseId,
+                setId: setObj.id,
+                initialScore: setObj.painScore,
+                initialJoint: setObj.painJoint,
+                suggestedJoints: Object.keys(def.jointStress) as JointRegion[],
+              })
+            }
+            onRecordPainEvent={onRecordPainEvent}
+            onOpenSwap={(sessionExerciseId, def) =>
+              setSwapTarget({ sessionExerciseId, exercise: def })
+            }
+            onStartRestTimer={onStartRestTimer}
+            restRemaining={restRemaining}
+            overRestSec={overRestSec}
+            restPaused={restPaused}
+            onAdjustRest={onAdjustRest}
+            onSkipRest={onSkipRest}
+            onFinishWorkout={handleFinishWorkout}
+            onClose={() => setFocusModeOpen(false)}
+          />
+        </Suspense>
+      )}
+
       {swapTarget && (
         <SwapDrawer
           currentExercise={swapTarget.exercise}
@@ -3690,48 +3740,6 @@ export function WorkoutScreen({
             safety={assessExerciseSafety(formCheckExercise, profile, painHistory)}
             anthropometry={profile.anthropometry}
             onClose={() => setFormCheckExercise(null)}
-          />
-        </Suspense>
-      )}
-
-      {focusModeOpen && (
-        <Suspense fallback={null}>
-          <FocusModeOverlay
-            session={activeSession}
-            meso={meso}
-            allMesocycles={allMesocycles}
-            profile={profile}
-            allExercises={allExercises}
-            painHistory={painHistory}
-            onUpdateSet={updateSet}
-            onToggleSetComplete={(sessionExerciseId, setId, overrides) => {
-              const slot = activeSession.exercises.find((e) => e.id === sessionExerciseId);
-              const def = slot ? byId.get(slot.exerciseId) : undefined;
-              const setObj = slot?.sets.find((s) => s.id === setId);
-              if (slot && def && setObj) {
-                toggleSetComplete(slot, setObj, def, undefined, overrides);
-              }
-            }}
-            onOpenPainPicker={(sessionExerciseId, setObj, def) =>
-              setPainTarget({
-                sessionExerciseId,
-                setId: setObj.id,
-                initialScore: setObj.painScore,
-                initialJoint: setObj.painJoint,
-                suggestedJoints: Object.keys(def.jointStress) as JointRegion[],
-              })
-            }
-            onOpenSwap={(sessionExerciseId, def) =>
-              setSwapTarget({ sessionExerciseId, exercise: def })
-            }
-            onStartRestTimer={onStartRestTimer}
-            restRemaining={restRemaining}
-            overRestSec={overRestSec}
-            restPaused={restPaused}
-            onAdjustRest={onAdjustRest}
-            onSkipRest={onSkipRest}
-            onFinishWorkout={handleFinishWorkout}
-            onClose={() => setFocusModeOpen(false)}
           />
         </Suspense>
       )}

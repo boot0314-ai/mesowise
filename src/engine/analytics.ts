@@ -204,6 +204,18 @@ export function getLocalIsoDate(date: Date = new Date()): string {
 }
 
 /**
+ * Converts a stored ISO timestamp (e.g. UTC completedAt/startedAt) to local YYYY-MM-DD
+ * so late-evening sessions stay on the user's local calendar day. Preserves bare YYYY-MM-DD strings.
+ */
+export function isoTimestampToLocalDate(rawIso?: string | null): string {
+  if (!rawIso) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(rawIso)) return rawIso;
+  const d = new Date(rawIso);
+  if (!Number.isFinite(d.getTime())) return rawIso.slice(0, 10);
+  return getLocalIsoDate(d);
+}
+
+/**
  * Formats elapsed workout minutes cleanly (e.g. "45m", "2h 15m"); returns null for stale >=12h sessions.
  */
 export function formatElapsedMinutes(minutes: number): string | null {
@@ -707,7 +719,7 @@ export function exportWorkoutsToCsv(
 
   for (const meso of mesocycles) {
     for (const sess of meso.sessions) {
-      const dateStr = (sess.completedAt ?? sess.startedAt ?? meso.createdAt).slice(0, 10);
+      const dateStr = isoTimestampToLocalDate(sess.completedAt ?? sess.startedAt ?? meso.createdAt);
       for (const ex of sess.exercises) {
         const def = byId.get(ex.exerciseId);
         const exName = def?.name ?? ex.exerciseId;
@@ -1105,7 +1117,8 @@ export function getTrainingConsistencyCalendar(
   for (const sess of sortedChron) {
     const rawIso = sess.completedAt ?? sess.startedAt;
     if (!rawIso) continue;
-    const dateKey = rawIso.slice(0, 10);
+    const dateKey = isoTimestampToLocalDate(rawIso);
+    if (!dateKey) continue;
     const cur = byDate.get(dateKey) ?? { completed: 0, deload: 0, pr: false };
 
     let hitPr = false;
@@ -1135,7 +1148,7 @@ export function getTrainingConsistencyCalendar(
   }
 
   const endDay = new Date(nowMs);
-  endDay.setUTCHours(12, 0, 0, 0);
+  endDay.setHours(12, 0, 0, 0);
   const days: ConsistencyDayCell[] = [];
   let workoutsLast30Days = 0;
   let earnedRestDays30d = 0;
@@ -1143,7 +1156,7 @@ export function getTrainingConsistencyCalendar(
 
   for (let i = totalDays - 1; i >= 0; i--) {
     const d = new Date(endDay.getTime() - i * 24 * 3600000);
-    const dateStr = d.toISOString().slice(0, 10);
+    const dateStr = getLocalIsoDate(d);
     const info = byDate.get(dateStr);
     const count = info ? info.completed + info.deload : 0;
     if (i < 30) workoutsLast30Days += count;

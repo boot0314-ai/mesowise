@@ -193,24 +193,40 @@ export function advanceToNextWeek(
   const deload = forceDeload || isDeloadWeek(nextWeek, meso.totalWeeks);
   const nextTargetRir = getWeekTargetRir(nextWeek, meso.totalWeeks, profile);
 
-  // Grab the latest session per dayIndex from the current week (or latest prior week)
+  // Grab the latest session per canonical dayIndex from the current week (or latest prior week),
+  // preferring non-skipped / rescheduled sessions over skipped placeholders of the same week.
   const latestByDay = new Map<number, WorkoutSession>();
   for (const sess of meso.sessions) {
     if (sess.weekNumber <= meso.currentWeek) {
-      const prev = latestByDay.get(sess.dayIndex);
-      if (!prev || sess.weekNumber > prev.weekNumber) {
-        latestByDay.set(sess.dayIndex, sess);
+      const canonicalDay = sess.rescheduledFromDayIndex ?? sess.dayIndex;
+      const prev = latestByDay.get(canonicalDay);
+      const shouldReplace =
+        !prev ||
+        sess.weekNumber > prev.weekNumber ||
+        (sess.weekNumber === prev.weekNumber &&
+          ((prev.status === 'skipped' && sess.status !== 'skipped') ||
+            (sess.rescheduledFromDayIndex !== undefined &&
+              prev.rescheduledFromDayIndex === undefined &&
+              sess.status !== 'skipped')));
+      if (shouldReplace) {
+        latestByDay.set(canonicalDay, sess);
       }
     }
   }
 
-  // If a session used a temporary adapter (Today-Only Gym Mode, Express 35m, or Recovery Day),
+  // If a session used a temporary adapter (Today-Only Gym Mode, Express, Recovery, or Compressed Week),
   // restore its original exercise lineup & base set counts so temporary changes never leak into next week.
-  const refSessions = Array.from(latestByDay.values())
-    .sort((a, b) => a.dayIndex - b.dayIndex)
-    .map((sess) => {
+  const refSessions = Array.from(latestByDay.entries())
+    .sort(([dayA], [dayB]) => dayA - dayB)
+    .map(([canonicalDay, sess]) => {
+      const normalizedBase: WorkoutSession = {
+        ...sess,
+        dayIndex: canonicalDay,
+        dayName: sess.dayName.replace(/^Rescheduled:\s*/i, ''),
+        rescheduledFromDayIndex: undefined,
+      };
       if (!sess.preAdapterExercises || sess.preAdapterExercises.length === 0) {
-        return sess;
+        return normalizedBase;
       }
       const completedByExId = new Map<string, SetLog[]>();
       if (!sess.isRecoverySession) {
@@ -234,10 +250,11 @@ export function advanceToNextWeek(
         };
       });
       return {
-        ...sess,
+        ...normalizedBase,
         exercises: restoredExercises,
         isRecoverySession: false,
         isExpressSession: false,
+        expressMinutes: undefined,
         gymModeLabel: undefined,
         preAdapterExercises: undefined,
         preAdapterTargetRir: undefined,

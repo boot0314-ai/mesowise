@@ -25,6 +25,7 @@ import {
   calculateStimulusQuality,
   calculateWeeklyEffectiveVolume,
   getExerciseHistory,
+  isoTimestampToLocalDate,
   summarizeMesoProgress,
 } from './analytics';
 import { shouldSuggestDeloadOrRecovery } from './feedback';
@@ -1166,7 +1167,7 @@ export function getJointPainTrend(
   const byDate = new Map<string, { maxPain: number; sumPain: number; count: number; events: number }>();
 
   const record = (isoDate: string, pain: number, isEvent = false) => {
-    const key = isoDate.slice(0, 10);
+    const key = isoTimestampToLocalDate(isoDate);
     if (!key) return;
     const prev = byDate.get(key) ?? { maxPain: 0, sumPain: 0, count: 0, events: 0 };
     byDate.set(key, {

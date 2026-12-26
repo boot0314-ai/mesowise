@@ -299,6 +299,8 @@ export interface WorkoutSession {
   mesoId: string;
   weekNumber: number;
   dayIndex: number;
+  /** Original canonical dayIndex when this session was created by rescheduling a missed day */
+  rescheduledFromDayIndex?: number;
   dayName: string;
   isDeload: boolean;
   isRecoverySession: boolean;

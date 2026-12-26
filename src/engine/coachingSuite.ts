@@ -27,6 +27,7 @@ import {
   getExercisePRs,
   getLocalIsoDate,
   getTrainingConsistencyCalendar,
+  isoTimestampToLocalDate,
   summarizeMesoProgress,
 } from './analytics';
 import {
@@ -204,10 +205,13 @@ export function generateSmartPlan({
   const equipSet = new Set(profile.equipment);
   const usedAcrossWeek = new Map<MuscleGroup, Set<string>>();
 
-  const pickBestForMuscle = (muscle: MuscleGroup): ExerciseDefinition | null => {
+  const pickBestForMuscle = (
+    muscle: MuscleGroup,
+    usedInDay: Set<string>
+  ): ExerciseDefinition | null => {
     const used = usedAcrossWeek.get(muscle) ?? new Set<string>();
     const candidates = allExercises
-      .filter((e) => e.primaryMuscle === muscle)
+      .filter((e) => e.primaryMuscle === muscle && !usedInDay.has(e.id))
       .map((ex) => {
         const safety = assessExerciseSafety(ex, profile, painHistory);
         const hasEquip = equipSet.has(ex.equipment);
@@ -238,22 +242,29 @@ export function generateSmartPlan({
 
   const days: TemplateDay[] = blueprint.days.map((d) => {
     const chosenMuscles = d.muscles.slice(0, maxSlotsPerDay);
-    const slots = chosenMuscles
-      .map((muscle, idx) => {
-        const ex = pickBestForMuscle(muscle);
-        if (!ex) return null;
-        const sets =
-          idx < 2 && sessionMinutes >= 45
-            ? Math.min(4, baseSetsPerSlot)
-            : Math.max(2, Math.min(3, baseSetsPerSlot));
-        return {
-          exerciseId: ex.id,
-          muscle,
-          sets,
-          progressionType: 'double' as const,
-        };
-      })
-      .filter((s): s is NonNullable<typeof s> => Boolean(s));
+    const usedInDay = new Set<string>();
+    const slots: TemplateDay['slots'] = [];
+    chosenMuscles.forEach((muscle, idx) => {
+      const ex = pickBestForMuscle(muscle, usedInDay);
+      if (!ex) {
+        const existingSlot = slots.find((s) => s.muscle === muscle);
+        if (existingSlot) {
+          existingSlot.sets = Math.min(5, existingSlot.sets + 1);
+        }
+        return;
+      }
+      usedInDay.add(ex.id);
+      const sets =
+        idx < 2 && sessionMinutes >= 45
+          ? Math.min(4, baseSetsPerSlot)
+          : Math.max(2, Math.min(3, baseSetsPerSlot));
+      slots.push({
+        exerciseId: ex.id,
+        muscle,
+        sets,
+        progressionType: 'double' as const,
+      });
+    });
 
     return {
       dayName: d.dayName,
@@ -396,6 +407,7 @@ export function autoRescheduleWeek(
       ...missed,
       id: `${missed.id}-shifted-${Date.now()}`,
       dayIndex: maxDayIndex + 1,
+      rescheduledFromDayIndex: missed.rescheduledFromDayIndex ?? missed.dayIndex,
       dayName: missed.dayName.startsWith('Rescheduled:')
         ? missed.dayName
         : `Rescheduled: ${missed.dayName}`,
@@ -472,6 +484,13 @@ export function autoRescheduleWeek(
       carriedCount += extras.length;
       return {
         ...s,
+        preAdapterExercises:
+          s.preAdapterExercises ??
+          s.exercises.map((ex) => ({
+            ...ex,
+            sets: ex.sets.map((st) => ({ ...st })),
+          })),
+        gymModeLabel: s.gymModeLabel ?? 'Compressed Week',
         exercises: [...s.exercises, ...extras],
       };
     }
@@ -815,14 +834,22 @@ export function answerCoachQuestion(
       bwTrend
     );
     const todayLog = dailyNutritionLog.find((n) => n.date === todayIso);
-    const remP = todayLog ? Math.max(0, macros.trainingDay.proteinG - todayLog.proteinG) : macros.trainingDay.proteinG;
-    const remKcal = todayLog ? Math.max(0, macros.trainingDay.calories - todayLog.calories) : macros.trainingDay.calories;
+    const trainedToday = allMesocycles.some((m) =>
+      m.sessions.some(
+        (s) =>
+          s.status === 'completed' &&
+          isoTimestampToLocalDate(s.completedAt ?? s.startedAt) === todayIso
+      )
+    );
+    const activeTarget = trainedToday ? macros.trainingDay : macros.restDay;
+    const remP = todayLog ? Math.max(0, activeTarget.proteinG - todayLog.proteinG) : activeTarget.proteinG;
+    const remKcal = todayLog ? Math.max(0, activeTarget.calories - todayLog.calories) : activeTarget.calories;
     return {
       title: 'Today’s Precision Nutrition Plan',
       answer: `Training Day target: ${macros.trainingDay.calories} kcal (${macros.trainingDay.proteinG}g P / ${macros.trainingDay.carbsG}g C / ${macros.trainingDay.fatG}g F). Rest Day: ${macros.restDay.calories} kcal.`,
       bullets: [
         todayLog
-          ? `Logged today: ${todayLog.proteinG}g protein & ${todayLog.calories} kcal (${remP}g P & ${remKcal} kcal remaining vs training target).`
+          ? `Logged today: ${todayLog.proteinG}g protein & ${todayLog.calories} kcal (${remP}g P & ${remKcal} kcal remaining vs ${trainedToday ? 'training' : 'rest'} target).`
           : `Split protein into 4 meals of ~${macros.perMealProteinG}g each to clear Masters leucine thresholds.`,
         macros.adaptiveCoachNote,
       ],
@@ -1083,7 +1110,7 @@ export function exportHealthWorkoutsCsv(
   for (const m of mesocycles) {
     for (const s of m.sessions) {
       if (s.status !== 'completed') continue;
-      const date = (s.completedAt ?? s.startedAt ?? getLocalIsoDate()).slice(0, 10);
+      const date = isoTimestampToLocalDate(s.completedAt ?? s.startedAt) || getLocalIsoDate();
       const startMs = s.startedAt ? new Date(s.startedAt).getTime() : 0;
       const endMs = s.completedAt ? new Date(s.completedAt).getTime() : 0;
       const durationMin =

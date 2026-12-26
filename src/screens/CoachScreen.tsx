@@ -45,6 +45,7 @@ import {
   getLocalIsoDate,
   getTrainingConsistencyCalendar,
   getWeeklyMesoTrend,
+  isoTimestampToLocalDate,
   summarizeMesoProgress,
 } from '../engine/analytics';
 import { shouldSuggestDeloadOrRecovery } from '../engine/feedback';
@@ -1033,7 +1034,13 @@ export function CoachScreen({
               {coachAnswer.suggestedTab && coachAnswer.suggestedTab !== coachTab && (
                 <button
                   type="button"
-                  onClick={() => setCoachTab(coachAnswer.suggestedTab!)}
+                  onClick={() => {
+                    const targetTab = coachAnswer.suggestedTab!;
+                    setCoachTab(targetTab);
+                    if (targetTab === 'volume') {
+                      setExpandedCoachCards((prev) => ({ ...prev, intraDivisions: true }));
+                    }
+                  }}
                   className="shrink-0 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200 capitalize"
                 >
                   Open {coachAnswer.suggestedTab} →
@@ -2325,8 +2332,8 @@ export function CoachScreen({
           const trainedToday = allMesocycles.some((m) =>
             m.sessions.some(
               (s) =>
-                (s.completedAt?.slice(0, 10) === todayDate ||
-                  s.startedAt?.slice(0, 10) === todayDate) &&
+                (isoTimestampToLocalDate(s.completedAt) === todayDate ||
+                  isoTimestampToLocalDate(s.startedAt) === todayDate) &&
                 s.status !== 'skipped'
             )
           );

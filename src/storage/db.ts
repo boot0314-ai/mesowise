@@ -251,14 +251,25 @@ export function exportMesoToShareCode(meso: Mesocycle): string {
     ) {
       continue;
     }
-    const prev = latestByDay.get(sess.dayIndex);
-    if (!prev || sess.weekNumber > prev.weekNumber) {
-      latestByDay.set(sess.dayIndex, sess);
+    const canonicalDay = sess.rescheduledFromDayIndex ?? sess.dayIndex;
+    const prev = latestByDay.get(canonicalDay);
+    const shouldReplace =
+      !prev ||
+      sess.weekNumber > prev.weekNumber ||
+      (sess.weekNumber === prev.weekNumber &&
+        ((prev.status === 'skipped' && sess.status !== 'skipped') ||
+          (sess.rescheduledFromDayIndex !== undefined &&
+            prev.rescheduledFromDayIndex === undefined &&
+            sess.status !== 'skipped')));
+    if (shouldReplace) {
+      latestByDay.set(canonicalDay, sess);
     }
   }
   const sourceSessions =
     latestByDay.size > 0
-      ? Array.from(latestByDay.values()).sort((a, b) => a.dayIndex - b.dayIndex)
+      ? Array.from(latestByDay.entries())
+          .sort(([dayA], [dayB]) => dayA - dayB)
+          .map(([, s]) => s)
       : meso.sessions.filter((s) => s.weekNumber === meso.currentWeek);
 
   const days: TemplateDay[] = sourceSessions.map((sess) => {
@@ -267,7 +278,9 @@ export function exportMesoToShareCode(meso: Mesocycle): string {
         ? sess.preAdapterExercises
         : sess.exercises;
     return {
-      dayName: sess.dayName.replace(/\s*\(Deload\)$/, ''),
+      dayName: sess.dayName
+        .replace(/^Rescheduled:\s*/i, '')
+        .replace(/\s*\(Deload\)$/, ''),
       focusSummary: `${baseExercises.length} exercises`,
       slots: baseExercises.map((ex) => ({
         exerciseId: ex.exerciseId,

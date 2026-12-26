@@ -83,11 +83,12 @@ export function VoiceLogBar({
       rec.interimResults = true;
       rec.lang = 'en-US';
       rec.onresult = (ev) => {
-        let combined = '';
+        const parts: string[] = [];
         for (let i = 0; i < ev.results.length; i++) {
-          combined += ev.results[i][0]?.transcript ?? '';
+          const seg = (ev.results[i][0]?.transcript ?? '').trim();
+          if (seg) parts.push(seg);
         }
-        setTranscript(combined.trim());
+        setTranscript(parts.join(' '));
       };
       rec.onerror = () => {
         setListening(false);
@@ -123,9 +124,9 @@ export function VoiceLogBar({
             type="button"
             onClick={onClose}
             aria-label="Close voice logger"
-            className="text-slate-400 hover:text-white"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-800/80 text-slate-300 hover:text-white"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-4 w-4" />
           </button>
         )}
       </div>
@@ -135,7 +136,7 @@ export function VoiceLogBar({
           type="button"
           onClick={toggleListen}
           aria-label={listening ? 'Stop voice listening' : 'Start voice listening'}
-          className={`flex h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition ${
+          className={`flex h-11 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition ${
             listening
               ? 'border-rose-500 bg-rose-500/20 text-rose-200 animate-pulse'
               : 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
@@ -156,7 +157,7 @@ export function VoiceLogBar({
           }}
           aria-label="Voice log transcript or command"
           placeholder={`e.g. "185 for 10 at 2 RIR" or "rest 90"`}
-          className="h-10 min-w-0 flex-1 rounded-xl border border-slate-700 bg-[#141923] px-2.5 text-xs text-white placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
+          className="h-11 min-w-0 flex-1 rounded-xl border border-slate-700 bg-[#141923] px-3 text-xs text-white placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
         />
       </div>
 
@@ -175,9 +176,9 @@ export function VoiceLogBar({
             <button
               type="button"
               onClick={handleConfirm}
-              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-emerald-500 px-2.5 text-[11px] font-bold text-slate-950"
+              className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl bg-emerald-500 px-3.5 text-xs font-bold text-slate-950"
             >
-              <Check className="h-3.5 w-3.5" />
+              <Check className="h-4 w-4" />
               Apply
             </button>
           )}

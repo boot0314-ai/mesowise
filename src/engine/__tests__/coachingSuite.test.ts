@@ -6,8 +6,13 @@ import {
   parsePartnerSnapshotCode,
 } from '../../storage/db';
 import { Mesocycle, PartnerSnapshot, SessionExercise, WorkoutSession } from '../../types/models';
-import { getLocalIsoDate, getTrainingConsistencyCalendar } from '../analytics';
+import {
+  getLocalIsoDate,
+  getTrainingConsistencyCalendar,
+  isoTimestampToLocalDate,
+} from '../analytics';
 import { restoreOriginalSession } from '../deload';
+import { advanceToNextWeek } from '../mesoGenerator';
 import {
   answerCoachQuestion,
   autoRescheduleWeek,
@@ -294,5 +299,101 @@ describe('MesoWise v15 Complete Coaching, Focus, Voice & Accessibility Suite', (
     const decoded = parsePartnerSnapshotCode(code);
     expect(decoded.displayName).toBe('Alex');
     expect(decoded.guiltFreeStreakDays).toBe(14);
+  });
+
+  it('preserves canonical day count & exercise count in Week 2 after shift or compress reschedule', () => {
+    const profile = createInitialAppState().profile;
+    const s1 = makePlannedSession('d1', 1, 'Upper A', [
+      makeSlot('u1', 'machine_chest_press', 'chest', 3),
+      makeSlot('u2', 'chest_supported_row', 'back_upper', 3),
+    ]);
+    const s2 = makePlannedSession('d2', 2, 'Lower A', [
+      makeSlot('l1', 'hack_squat_machine', 'quads', 3),
+    ]);
+    const baseMeso: Mesocycle = {
+      id: 'm-resch',
+      name: 'Reschedule Week 2 Test',
+      templateId: 'upper_lower_4',
+      createdAt: '2026-06-01T00:00:00.000Z',
+      totalWeeks: 4,
+      currentWeek: 1,
+      status: 'active',
+      musclePriorities: { chest: 'grow' },
+      sessions: [s1, s2],
+    };
+
+    // 1. Shift mode: complete shifted Day 1 at 145 lb and advance to Week 2
+    const shifted = autoRescheduleWeek(baseMeso, 'shift', BUILTIN_EXERCISES);
+    const shiftedWithLogs: Mesocycle = {
+      ...shifted.meso,
+      sessions: shifted.meso.sessions.map((s) =>
+        s.rescheduledFromDayIndex === 1
+          ? {
+              ...s,
+              status: 'completed' as const,
+              exercises: s.exercises.map((ex, idx) =>
+                idx === 0
+                  ? {
+                      ...ex,
+                      lastWeight: 145,
+                      sets: ex.sets.map((st) => ({
+                        ...st,
+                        weight: 145,
+                        reps: 15,
+                        rir: 2,
+                        completed: true,
+                      })),
+                    }
+                  : ex
+              ),
+            }
+          : s
+      ),
+    };
+    const week2Shift = advanceToNextWeek(shiftedWithLogs, BUILTIN_EXERCISES, profile);
+    const w2ShiftSessions = week2Shift.sessions.filter((s) => s.weekNumber === 2);
+    expect(w2ShiftSessions).toHaveLength(2);
+    expect(w2ShiftSessions[0].dayIndex).toBe(1);
+    expect(w2ShiftSessions[0].dayName).toBe('Upper A');
+    expect(w2ShiftSessions[0].rescheduledFromDayIndex).toBeUndefined();
+    expect(w2ShiftSessions[0].exercises[0].lastWeight).toBeGreaterThanOrEqual(145);
+
+    // 2. Compress mode: Day 2 temporarily gains merged lifts, but Week 2 restores Day 2 to its original 1 lift
+    const compressed = autoRescheduleWeek(baseMeso, 'compress', BUILTIN_EXERCISES);
+    expect(compressed.meso.sessions[1].preAdapterExercises).toHaveLength(1);
+    expect(compressed.meso.sessions[1].gymModeLabel).toBe('Compressed Week');
+    const week2Compress = advanceToNextWeek(compressed.meso, BUILTIN_EXERCISES, profile);
+    const w2CompressSessions = week2Compress.sessions.filter((s) => s.weekNumber === 2);
+    expect(w2CompressSessions).toHaveLength(2);
+    expect(w2CompressSessions[1].exercises).toHaveLength(1);
+    expect(w2CompressSessions[1].gymModeLabel).toBeUndefined();
+  });
+
+  it('never duplicates the same exercise on the same day in generateSmartPlan even on bodyweight-only gear', () => {
+    const profile = createInitialAppState().profile;
+    profile.equipment = ['bodyweight'];
+
+    const plan = generateSmartPlan({
+      experienceLevel: 'advanced',
+      daysPerWeek: 6,
+      sessionMinutes: 75,
+      profile,
+      allExercises: BUILTIN_EXERCISES,
+    });
+    expect(plan.days).toHaveLength(6);
+    for (const day of plan.days) {
+      const ids = day.slots.map((s) => s.exerciseId);
+      expect(new Set(ids).size).toBe(ids.length);
+    }
+  });
+
+  it('converts stored ISO timestamps to local calendar dates without UTC next-day drift', () => {
+    // Late evening local date (23:30 local time) serialized to UTC ISO
+    const lateEveningLocal = new Date(2026, 5, 10, 23, 30, 0);
+    const utcIso = lateEveningLocal.toISOString();
+    expect(isoTimestampToLocalDate(utcIso)).toBe('2026-06-10');
+    // Bare YYYY-MM-DD strings must be preserved verbatim
+    expect(isoTimestampToLocalDate('2026-06-10')).toBe('2026-06-10');
+    expect(isoTimestampToLocalDate(undefined)).toBe('');
   });
 });

@@ -22,6 +22,7 @@ import { getEffectiveExerciseIncrement } from '../engine/progression';
 import {
   AthleteProfile,
   ExerciseDefinition,
+  JointRegion,
   Mesocycle,
   PainEvent,
   SessionExercise,
@@ -44,6 +45,7 @@ interface FocusModeOverlayProps {
     overrides?: Partial<SetLog>
   ) => void;
   onOpenPainPicker: (sessionExerciseId: string, setObj: SetLog, def: ExerciseDefinition) => void;
+  onRecordPainEvent?: (event: PainEvent) => void;
   onOpenSwap: (sessionExerciseId: string, def: ExerciseDefinition) => void;
   onStartRestTimer: (seconds: number, label?: string) => void;
   restRemaining?: number | null;
@@ -72,6 +74,7 @@ export function FocusModeOverlay({
   onUpdateSet,
   onToggleSetComplete,
   onOpenPainPicker,
+  onRecordPainEvent,
   onOpenSwap,
   onStartRestTimer,
   restRemaining = null,
@@ -151,16 +154,66 @@ export function FocusModeOverlay({
   const activeSetIndex = workingSets.findIndex((s) => s.id === activeSet.id) + 1;
   const completedCount = workingSets.filter((s) => s.completed).length;
 
+  const findNextExerciseIndex = (afterCompletingSetId?: string): number | null => {
+    const hasOpenWorking = (item: SessionExercise, excludeSetId?: string) =>
+      item.sets.some((s) => !s.isWarmup && !s.completed && s.id !== excludeSetId);
+
+    // 1. If in a superset group, alternate to a partner that still has open working sets
+    if (ex.supersetGroup) {
+      for (let offset = 1; offset < session.exercises.length; offset++) {
+        const idx = (safeIdx + offset) % session.exercises.length;
+        const cand = session.exercises[idx];
+        if (cand.supersetGroup === ex.supersetGroup && hasOpenWorking(cand)) {
+          return idx;
+        }
+      }
+    }
+
+    // 2. If completing a set and this exercise still has open working sets, stay here
+    if (afterCompletingSetId && hasOpenWorking(ex, afterCompletingSetId)) {
+      return null;
+    }
+
+    // 3. Wrap around to find the next uncompleted exercise in the session
+    for (let offset = 1; offset < session.exercises.length; offset++) {
+      const idx = (safeIdx + offset) % session.exercises.length;
+      if (hasOpenWorking(session.exercises[idx])) {
+        return idx;
+      }
+    }
+    return null;
+  };
+
   const handleVoiceCommand = (cmd: ParsedVoiceCommand) => {
     if (cmd.action === 'start_rest' && cmd.restSeconds) {
       onStartRestTimer(cmd.restSeconds, 'Voice Rest Timer');
       return;
     }
     if (cmd.action === 'log_pain' && cmd.painScore !== undefined) {
+      const resolvedJoint: JointRegion | undefined =
+        cmd.painJoint ??
+        activeSet.painJoint ??
+        (Object.keys(def.jointStress) as JointRegion[]).find(
+          (j) => (def.jointStress[j] ?? 0) >= 1
+        );
       onUpdateSet(ex.id, activeSet.id, {
         painScore: cmd.painScore,
-        painJoint: cmd.painJoint ?? activeSet.painJoint,
+        painJoint: resolvedJoint,
       });
+      if (cmd.painScore >= 3 && resolvedJoint && onRecordPainEvent) {
+        onRecordPainEvent({
+          id: `pain-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          exerciseId: def.id,
+          exerciseName: def.name,
+          joint: resolvedJoint,
+          painScore: cmd.painScore,
+          weight: activeSet.weight ?? null,
+          reps: activeSet.reps ?? null,
+          actionTaken:
+            cmd.painScore >= 5 ? 'Flagged for high-SFR swap' : 'Amber rep/tempo guard',
+        });
+      }
       return;
     }
     if (cmd.action === 'log_set') {
@@ -171,6 +224,11 @@ export function FocusModeOverlay({
       };
       if (!activeSet.completed) {
         onToggleSetComplete(ex.id, activeSet.id, overrides);
+        const nextIdx = findNextExerciseIndex(activeSet.id);
+        if (nextIdx !== null) {
+          setExIdx(nextIdx);
+          setShowWhy(false);
+        }
       } else {
         onUpdateSet(ex.id, activeSet.id, overrides);
       }
@@ -190,15 +248,20 @@ export function FocusModeOverlay({
         reps: curReps,
         rir: curRir,
       });
-      // If that was the final working set of this exercise, auto-advance to next uncompleted exercise
-      const remainingHere = workingSets.filter((s) => !s.completed && s.id !== activeSet.id).length;
-      if (remainingHere === 0 && safeIdx < session.exercises.length - 1) {
+      const nextIdx = findNextExerciseIndex(activeSet.id);
+      if (nextIdx !== null) {
+        setExIdx(nextIdx);
+        setShowWhy(false);
+      }
+    } else {
+      const nextIdx = findNextExerciseIndex();
+      if (nextIdx !== null) {
+        setExIdx(nextIdx);
+        setShowWhy(false);
+      } else if (safeIdx < session.exercises.length - 1) {
         setExIdx(safeIdx + 1);
         setShowWhy(false);
       }
-    } else if (safeIdx < session.exercises.length - 1) {
-      setExIdx(safeIdx + 1);
-      setShowWhy(false);
     }
   };
 

@@ -263,7 +263,9 @@ export function MesoScreen({
     isFinalWeek &&
     currentSessions.every((s) => s.status === 'completed' || s.status === 'skipped');
 
-  const actualDaysPerWeek = currentSessions.length;
+  const actualDaysPerWeek =
+    currentSessions.filter((s) => s.rescheduledFromDayIndex === undefined).length ||
+    currentSessions.length;
 
   return (
     <div className="space-y-4 pb-40">

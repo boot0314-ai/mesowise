@@ -603,25 +603,34 @@ export function generateNextMesocycle(
     }
   }
 
-  // Extract latest exercise lineup per dayIndex from last accumulation week
+  // Extract latest exercise lineup per canonical dayIndex from last accumulation week
   const latestByDay = new Map<number, WorkoutSession>();
   for (const sess of completedMeso.sessions) {
     if (sess.isDeload) continue;
     if (sess.isRecoverySession && (!sess.preAdapterExercises || sess.preAdapterExercises.length === 0)) {
       continue;
     }
-    const prev = latestByDay.get(sess.dayIndex);
-    if (!prev || sess.weekNumber > prev.weekNumber) {
-      latestByDay.set(sess.dayIndex, sess);
+    const canonicalDay = sess.rescheduledFromDayIndex ?? sess.dayIndex;
+    const prev = latestByDay.get(canonicalDay);
+    const shouldReplace =
+      !prev ||
+      sess.weekNumber > prev.weekNumber ||
+      (sess.weekNumber === prev.weekNumber &&
+        ((prev.status === 'skipped' && sess.status !== 'skipped') ||
+          (sess.rescheduledFromDayIndex !== undefined &&
+            prev.rescheduledFromDayIndex === undefined &&
+            sess.status !== 'skipped')));
+    if (shouldReplace) {
+      latestByDay.set(canonicalDay, sess);
     }
   }
 
   const mesoId = makeId('meso');
   const week1Rir = getWeekTargetRir(1, completedMeso.totalWeeks, profile);
 
-  const daySessions: WorkoutSession[] = Array.from(latestByDay.values())
-    .sort((a, b) => a.dayIndex - b.dayIndex)
-    .map((refSess) => {
+  const daySessions: WorkoutSession[] = Array.from(latestByDay.entries())
+    .sort(([dayA], [dayB]) => dayA - dayB)
+    .map(([canonicalDay, refSess]) => {
       const baseExercises =
         refSess.preAdapterExercises && refSess.preAdapterExercises.length > 0
           ? refSess.preAdapterExercises
@@ -724,8 +733,10 @@ export function generateNextMesocycle(
         id: makeId('sess'),
         mesoId,
         weekNumber: 1,
-        dayIndex: refSess.dayIndex,
-        dayName: refSess.dayName.replace(/\s*\(Deload\)$/, ''),
+        dayIndex: canonicalDay,
+        dayName: refSess.dayName
+          .replace(/^Rescheduled:\s*/i, '')
+          .replace(/\s*\(Deload\)$/, ''),
         isDeload: false,
         isRecoverySession: false,
         targetRir: week1Rir,

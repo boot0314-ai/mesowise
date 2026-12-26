@@ -24,7 +24,11 @@ import {
   JOINT_LABELS,
   JOINT_STATUS_LABELS,
 } from '../data/constants';
-import { exportWorkoutsToCsv, getLocalIsoDate } from '../engine/analytics';
+import {
+  exportWorkoutsToCsv,
+  getLocalIsoDate,
+  isoTimestampToLocalDate,
+} from '../engine/analytics';
 import { deriveAnthropometryFromMeasurements } from '../engine/biomechanicsLab';
 import { exportHealthWorkoutsCsv, parseHealthSyncImport } from '../engine/coachingSuite';
 import { exportStateJson, importStateJson } from '../storage/db';
@@ -1079,7 +1083,7 @@ export function ProfileScreen({
 
         <p className="text-[11px] text-slate-400">
           {appState.lastExportedAt
-            ? `Last JSON backup exported on ${appState.lastExportedAt.slice(0, 10)}.`
+            ? `Last JSON backup exported on ${isoTimestampToLocalDate(appState.lastExportedAt)}.`
             : completedWorkoutsCount >= 3
               ? `You have ${completedWorkoutsCount} logged workouts stored locally — export a quick JSON backup periodically.`
               : 'All training data lives 100% locally in IndexedDB on your device.'}

@@ -437,8 +437,9 @@ export function App() {
     completedMeso: Mesocycle,
     rotateExerciseIds: string[] = []
   ) => {
+    const allTemplates = [...(appState.savedTemplates ?? []), ...MESO_TEMPLATES];
     const tpl =
-      MESO_TEMPLATES.find((t) => t.id === completedMeso.templateId) ??
+      allTemplates.find((t) => t.id === completedMeso.templateId) ??
       MESO_TEMPLATES[0];
     const nextMeso = generateNextMesocycle(
       completedMeso,

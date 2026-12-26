@@ -90,6 +90,7 @@ export function MesoBuilderModal({
   const [templateId, setTemplateId] = useState<string>(
     (savedTemplates[0] ?? MESO_TEMPLATES[0]).id
   );
+  const [generatedSmartTpl, setGeneratedSmartTpl] = useState<MesoTemplate | null>(null);
   const [savedToast, setSavedToast] = useState<boolean>(false);
   const selected =
     combinedTemplates.find((t) => t.id === templateId) ?? combinedTemplates[0];
@@ -110,6 +111,7 @@ export function MesoBuilderModal({
   >(null);
 
   const handleSelectTemplate = (tpl: MesoTemplate) => {
+    setGeneratedSmartTpl(null);
     setTemplateId(tpl.id);
     setName(tpl.name);
     setTotalWeeks(tpl.recommendedWeeks);
@@ -257,15 +259,16 @@ export function MesoBuilderModal({
     const validDays = customDays.filter((d) => d.slots.length > 0);
     if (validDays.length === 0) return;
 
+    const baseTemplate = generatedSmartTpl ?? selected;
     const builtTemplate: MesoTemplate = {
-      ...selected,
-      name: name.trim() || selected.name,
+      ...baseTemplate,
+      name: name.trim() || baseTemplate.name,
       daysPerWeek: validDays.length,
       recommendedWeeks: totalWeeks,
       defaultPriorities: priorities,
       days: validDays,
     };
-    onCreate(builtTemplate, name.trim() || selected.name, totalWeeks, priorities);
+    onCreate(builtTemplate, name.trim() || baseTemplate.name, totalWeeks, priorities);
   };
 
   const handleSaveAsTemplate = () => {
@@ -395,6 +398,7 @@ export function MesoBuilderModal({
                     allExercises,
                     painHistory,
                   });
+                  setGeneratedSmartTpl(smart);
                   setName(smart.name);
                   setTotalWeeks(smart.recommendedWeeks);
                   setPriorities({ ...smart.defaultPriorities });

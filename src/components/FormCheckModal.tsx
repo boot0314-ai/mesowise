@@ -94,6 +94,17 @@ export function FormCheckModal({
     }
   }, [playbackRate, clipUrl]);
 
+  useEffect(() => {
+    if (recording && liveVideoRef.current && streamRef.current) {
+      if (liveVideoRef.current.srcObject !== streamRef.current) {
+        liveVideoRef.current.srcObject = streamRef.current;
+      }
+      void liveVideoRef.current.play().catch(() => {
+        // ignore autoplay interruption
+      });
+    }
+  }, [recording]);
+
   const startRecording = async () => {
     setCameraError(null);
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
@@ -193,7 +204,7 @@ export function FormCheckModal({
 
           {/* Video Viewport with Optional Alignment Plumb & Depth Grid */}
           <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-[#0B0E14]">
-            {clipUrl && !recording ? (
+            {clipUrl && !recording && (
               <video
                 ref={reviewVideoRef}
                 src={clipUrl}
@@ -201,14 +212,13 @@ export function FormCheckModal({
                 playsInline
                 className="h-56 w-full object-contain bg-black"
               />
-            ) : (
-              <video
-                ref={liveVideoRef}
-                playsInline
-                muted
-                className="h-56 w-full object-cover bg-black"
-              />
             )}
+            <video
+              ref={liveVideoRef}
+              playsInline
+              muted
+              className={`h-56 w-full object-cover bg-black ${clipUrl && !recording ? 'hidden' : ''}`}
+            />
 
             {showGrid && (clipUrl || recording) && (
               <div className="pointer-events-none absolute inset-0">
