@@ -84,6 +84,11 @@ import {
   openPrintableCoachReport,
 } from '../utils/coachReport';
 import {
+  type CoachExecutableAction,
+  type HandsOnCoachDirective,
+  type ScheduleReconcileResult,
+} from '../engine/scheduleCoach';
+import {
   AthleteProfile,
   BodyweightEntry,
   DailyNutritionEntry,
@@ -138,6 +143,9 @@ interface CoachScreenProps {
     query?: string
   ) => void;
   onTriggerEarlyDeload: () => void;
+  handsOnDirectives?: HandsOnCoachDirective[];
+  scheduleStatus?: ScheduleReconcileResult | null;
+  onExecuteCoachAction?: (action: CoachExecutableAction) => string;
   onRemovePainEvent: (painId: string) => void;
 }
 
@@ -245,6 +253,9 @@ export function CoachScreen({
   onOpenSpecializationBuilder,
   onBrowseLibraryForGap,
   onTriggerEarlyDeload,
+  handsOnDirectives = [],
+  scheduleStatus = null,
+  onExecuteCoachAction,
   onRemovePainEvent,
 }: CoachScreenProps) {
   const byId = useMemo(
@@ -315,6 +326,7 @@ export function CoachScreen({
   const [tapeCalfR, setTapeCalfR] = useState<string>('');
   const [coachQuery, setCoachQuery] = useState<string>('');
   const [coachAnswer, setCoachAnswer] = useState<CoachAnswer | null>(null);
+  const [coachActionToast, setCoachActionToast] = useState<string | null>(null);
   const [nutritionDayOverride, setNutritionDayOverride] = useState<'auto' | 'training' | 'rest'>(
     'auto'
   );
@@ -834,6 +846,106 @@ export function CoachScreen({
 
       {coachTab === 'overview' && (
         <>
+      {/* Hands-On Coach Action Queue (Live 1-Tap Interventions) */}
+      {(handsOnDirectives.length > 0 || coachActionToast) && (
+        <div className="rounded-3xl border border-emerald-500/40 bg-[#141923] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-white">
+              <Sparkles className="h-4 w-4 text-emerald-400" />
+              Hands-On Coach Actions
+            </div>
+            <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300 tabular-nums">
+              {handsOnDirectives.length} Live Call{handsOnDirectives.length === 1 ? '' : 's'}
+            </span>
+          </div>
+
+          {coachActionToast && (
+            <div className="flex items-center justify-between gap-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/12 px-3 py-2 text-xs font-semibold text-emerald-100">
+              <span>{coachActionToast}</span>
+              <button
+                type="button"
+                onClick={() => setCoachActionToast(null)}
+                aria-label="Dismiss action confirmation"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-emerald-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          <div className="space-y-2.5">
+            {handsOnDirectives.slice(0, 4).map((dir) => (
+              <div
+                key={dir.id}
+                className={`rounded-2xl border p-3 text-xs space-y-2 ${
+                  dir.priority === 'urgent'
+                    ? 'border-amber-500/45 bg-amber-500/10'
+                    : dir.priority === 'high'
+                      ? 'border-sky-500/40 bg-sky-500/10'
+                      : 'border-slate-700 bg-[#0B0E14]'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="font-bold text-white">{dir.title}</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      dir.priority === 'urgent'
+                        ? 'bg-amber-500/25 text-amber-200'
+                        : dir.priority === 'high'
+                          ? 'bg-sky-500/20 text-sky-200'
+                          : 'bg-emerald-500/20 text-emerald-300'
+                    }`}
+                  >
+                    {dir.badge}
+                  </span>
+                </div>
+                <p className="text-xs leading-relaxed text-slate-200">{dir.message}</p>
+                {onExecuteCoachAction && (
+                  <div className="flex flex-wrap gap-2 pt-0.5">
+                    {dir.primaryButton && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const msg = onExecuteCoachAction(dir.primaryButton!.action);
+                          if (msg) setCoachActionToast(msg);
+                        }}
+                        className="flex h-11 flex-1 min-w-[140px] items-center justify-center rounded-xl bg-emerald-500 px-3 text-xs font-bold text-slate-950"
+                      >
+                        {dir.primaryButton.label}
+                      </button>
+                    )}
+                    {dir.secondaryButton && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const msg = onExecuteCoachAction(dir.secondaryButton!.action);
+                          if (msg) setCoachActionToast(msg);
+                        }}
+                        className="flex h-11 items-center justify-center rounded-xl border border-slate-600 bg-[#0B0E14] px-3 text-xs font-bold text-slate-100"
+                      >
+                        {dir.secondaryButton.label}
+                      </button>
+                    )}
+                    {dir.tertiaryButton && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const msg = onExecuteCoachAction(dir.tertiaryButton!.action);
+                          if (msg) setCoachActionToast(msg);
+                        }}
+                        className="flex h-11 items-center justify-center rounded-xl border border-slate-700 bg-transparent px-3 text-xs font-semibold text-slate-300"
+                      >
+                        {dir.tertiaryButton.label}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Weekly Pro Coach Check-In */}
       {meso && weeklyReview && (
         <div
@@ -987,6 +1099,7 @@ export function CoachScreen({
 
         <div className="flex flex-wrap gap-1.5">
           {[
+            'Did I miss a day?',
             'Should I deload early?',
             'Any stalled lifts?',
             'Am I recovered today?',
@@ -1054,6 +1167,19 @@ export function CoachScreen({
                   <li key={i}>• {b}</li>
                 ))}
               </ul>
+            )}
+            {coachAnswer.quickAction && onExecuteCoachAction && (
+              <button
+                type="button"
+                onClick={() => {
+                  const msg = onExecuteCoachAction(coachAnswer.quickAction!.action);
+                  if (msg) setCoachActionToast(msg);
+                }}
+                className="mt-2 flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 text-xs font-bold text-slate-950"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {coachAnswer.quickAction.label}
+              </button>
             )}
           </div>
         )}
@@ -1334,22 +1460,26 @@ export function CoachScreen({
                   ? 'bg-emerald-500/80'
                   : day.status === 'deload'
                     ? 'bg-sky-500/75'
-                    : day.status === 'rest_earned'
-                      ? 'bg-emerald-500/22 ring-1 ring-emerald-500/30'
-                      : 'bg-slate-800/80';
+                    : day.status === 'missed'
+                      ? 'bg-rose-500/45 ring-1 ring-rose-400/50'
+                      : day.status === 'rest_earned'
+                        ? 'bg-emerald-500/22 ring-1 ring-emerald-500/30'
+                        : 'bg-slate-800/80';
             return (
               <div
                 key={day.date}
                 title={`${day.date}: ${
                   day.status === 'empty'
                     ? 'Inactive'
-                    : day.status === 'rest_earned'
-                      ? 'Earned Rest / Recovery Day (Streak Preserved!)'
-                      : day.status === 'pr'
-                        ? 'Workout + PR!'
-                        : day.status === 'deload'
-                          ? 'Deload / Recovery'
-                          : 'Completed Workout'
+                    : day.status === 'missed'
+                      ? 'Auto-Detected Missed / Skipped Scheduled Workout'
+                      : day.status === 'rest_earned'
+                        ? 'Earned Rest / Recovery Day (Streak Preserved!)'
+                        : day.status === 'pr'
+                          ? 'Workout + PR!'
+                          : day.status === 'deload'
+                            ? 'Deload / Recovery'
+                            : 'Completed Workout'
                 }`}
                 className={`aspect-square w-full rounded-[4px] ${cellTone}`}
               />
@@ -1365,6 +1495,9 @@ export function CoachScreen({
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="h-2.5 w-2.5 rounded-[3px] bg-emerald-500/22 ring-1 ring-emerald-500/30" /> Earned Rest
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2.5 w-2.5 rounded-[3px] bg-rose-500/45 ring-1 ring-rose-400/50" /> Skipped
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="h-2.5 w-2.5 rounded-[3px] bg-emerald-400 ring-1 ring-amber-400" /> PR
@@ -2329,14 +2462,17 @@ export function CoachScreen({
         {/* Today's Protein & Calorie Intake Tracker */}
         {onLogDailyNutrition && (() => {
           const todayDate = getLocalIsoDate();
-          const trainedToday = allMesocycles.some((m) =>
-            m.sessions.some(
-              (s) =>
-                (isoTimestampToLocalDate(s.completedAt) === todayDate ||
-                  isoTimestampToLocalDate(s.startedAt) === todayDate) &&
-                s.status !== 'skipped'
-            )
-          );
+          const trainedToday =
+            Boolean(scheduleStatus?.isTrainingDayToday) ||
+            allMesocycles.some((m) =>
+              m.sessions.some(
+                (s) =>
+                  (isoTimestampToLocalDate(s.completedAt) === todayDate ||
+                    isoTimestampToLocalDate(s.startedAt) === todayDate ||
+                    s.scheduledDate === todayDate) &&
+                  s.status !== 'skipped'
+              )
+            );
           const isTrainTarget =
             nutritionDayOverride === 'training' ||
             (nutritionDayOverride === 'auto' && trainedToday);

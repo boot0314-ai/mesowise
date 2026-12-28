@@ -324,6 +324,10 @@ export function buildExpressSession(
  */
 export function restoreOriginalSession(session: WorkoutSession): WorkoutSession {
   if (!session.preAdapterExercises) return session;
+  const resetStiff = Boolean(
+    session.gymModeLabel?.startsWith('Coach Re-Entry') ||
+      session.gymModeLabel?.startsWith('Coach ')
+  );
   return {
     ...session,
     exercises: cloneExercises(session.preAdapterExercises),
@@ -331,9 +335,16 @@ export function restoreOriginalSession(session: WorkoutSession): WorkoutSession 
     isRecoverySession: false,
     isExpressSession: false,
     expressMinutes: undefined,
+    stiffToday:
+      session.preAdapterStiffToday !== undefined
+        ? session.preAdapterStiffToday
+        : resetStiff
+          ? false
+          : session.stiffToday,
     gymModeLabel: undefined,
     preAdapterExercises: undefined,
     preAdapterTargetRir: undefined,
+    preAdapterStiffToday: undefined,
   };
 }
 

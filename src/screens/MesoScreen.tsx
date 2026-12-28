@@ -31,6 +31,12 @@ import {
 } from '../engine/proCoach';
 import { getWeekTargetRir, isDeloadWeek } from '../engine/rirAndMeso';
 import {
+  type CoachExecutableAction,
+  formatShortScheduleDate,
+  resolveWeekdaysForCount,
+  WEEKDAY_SHORT,
+} from '../engine/scheduleCoach';
+import {
   exportMesoToShareCode,
   exportPartnerSnapshotCode,
   parseTemplateFromShareCode,
@@ -52,7 +58,9 @@ interface MesoScreenProps {
   painHistory: PainEvent[];
   onAdvanceWeek: (forceDeload?: boolean) => void;
   onStartNextMeso: (completedMeso: Mesocycle, rotateExerciseIds?: string[]) => void;
-  onAutoRescheduleWeek?: (mode: 'compress' | 'shift') => string;
+  onAutoRescheduleWeek?: (mode: 'compress' | 'shift', targetSessionId?: string) => string;
+  onUpdateTrainingWeekdays?: (weekdays: number[]) => void;
+  onExecuteCoachAction?: (action: CoachExecutableAction) => string;
   onOpenMesoBuilder: () => void;
   onOpenSpecializationBuilder: () => void;
   onLaunchResensitization: (template: MesoTemplate) => void;
@@ -72,6 +80,8 @@ export function MesoScreen({
   onAdvanceWeek,
   onStartNextMeso,
   onAutoRescheduleWeek,
+  onUpdateTrainingWeekdays,
+  onExecuteCoachAction,
   onOpenMesoBuilder,
   onOpenSpecializationBuilder,
   onLaunchResensitization,
@@ -382,6 +392,55 @@ export function MesoScreen({
           </button>
         </div>
 
+        {/* Interactive Training Days Schedule (Powers Automatic Missed-Day Detection) */}
+        {onUpdateTrainingWeekdays && (() => {
+          const activeDays = resolveWeekdaysForCount(
+            profile.trainingWeekdays,
+            actualDaysPerWeek
+          );
+          const activeSet = new Set(activeDays);
+          return (
+            <div className="mt-3 rounded-2xl border border-[#1E2635] bg-[#0B0E14] p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-bold text-slate-200">
+                  Your Training Days (Auto-Skip Watch)
+                </span>
+                <span className="text-emerald-300 font-semibold">
+                  {profile.autoSkipMissedDays !== false ? 'Auto-Detect On' : 'Manual'}
+                </span>
+              </div>
+              <div className="grid grid-cols-7 gap-1">
+                {WEEKDAY_SHORT.map((lbl, idx) => {
+                  const selected = activeSet.has(idx);
+                  return (
+                    <button
+                      key={lbl}
+                      type="button"
+                      onClick={() => {
+                        const next = new Set(activeSet);
+                        if (next.has(idx)) {
+                          if (next.size <= 1) return;
+                          next.delete(idx);
+                        } else {
+                          next.add(idx);
+                        }
+                        onUpdateTrainingWeekdays(Array.from(next).sort((a, b) => a - b));
+                      }}
+                      className={`h-10 rounded-xl border text-[11px] font-bold transition ${
+                        selected
+                          ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                          : 'border-slate-800 bg-[#141923] text-slate-400'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Interactive Week Timeline */}
         <div className="mt-4">
           <div className="mb-1.5 flex items-center justify-between text-[11px] text-slate-400">
@@ -601,6 +660,7 @@ export function MesoScreen({
                     {done && <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
                   </div>
                   <div className="mt-1 text-xs text-slate-400 tabular-nums">
+                    {sess.scheduledDate ? `${formatShortScheduleDate(sess.scheduledDate)} • ` : ''}
                     {sess.exercises.length} exercises • {totalSets} sets
                     {sessionVol > 0 ? ` • ${Math.round(sessionVol).toLocaleString()} ${profile.unit}` : ''}
                   </div>
@@ -610,20 +670,24 @@ export function MesoScreen({
                     className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                       done
                         ? 'bg-emerald-500/15 text-emerald-300'
-                        : skipped
-                          ? 'bg-slate-800 text-slate-400'
-                          : sess.status === 'in_progress'
-                            ? 'bg-amber-500/15 text-amber-300'
-                            : 'bg-slate-800 text-slate-300'
+                        : skipped && sess.skipReason === 'auto_missed'
+                          ? 'bg-amber-500/20 text-amber-200'
+                          : skipped
+                            ? 'bg-slate-800 text-slate-400'
+                            : sess.status === 'in_progress'
+                              ? 'bg-amber-500/15 text-amber-300'
+                              : 'bg-slate-800 text-slate-300'
                     }`}
                   >
                     {done
                       ? 'Completed'
-                      : skipped
-                        ? 'Skipped'
-                        : sess.status === 'in_progress'
-                          ? 'In Progress'
-                          : 'Planned'}
+                      : skipped && sess.skipReason === 'auto_missed'
+                        ? 'Auto-Skipped'
+                        : skipped
+                          ? 'Skipped'
+                          : sess.status === 'in_progress'
+                            ? 'In Progress'
+                            : 'Planned'}
                   </span>
                 </div>
               </div>
@@ -677,16 +741,41 @@ export function MesoScreen({
                 </div>
               )}
 
-              {isCurrentWeekSession && (
+              {isCurrentWeekSession && skipped && onExecuteCoachAction ? (
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onExecuteCoachAction({ type: 'makeup_missed', sessionId: sess.id })
+                    }
+                    className="flex h-10 items-center justify-center rounded-xl bg-emerald-500 text-xs font-bold text-slate-950"
+                  >
+                    Make Up Today
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const msg = onExecuteCoachAction({
+                        type: 'shift_missed',
+                        sessionId: sess.id,
+                      });
+                      if (msg) setRescheduleToast(msg);
+                    }}
+                    className="flex h-10 items-center justify-center rounded-xl border border-sky-500/40 bg-sky-500/15 text-xs font-bold text-sky-200"
+                  >
+                    Shift to End
+                  </button>
+                </div>
+              ) : isCurrentWeekSession ? (
                 <button
                   type="button"
                   onClick={() => onJumpToWorkout(sess.id)}
-                  className="mt-3 flex h-9 w-full items-center justify-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/12 text-xs font-bold text-emerald-300"
+                  className="mt-3 flex h-10 w-full items-center justify-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/12 text-xs font-bold text-emerald-300"
                 >
                   Open {sess.dayName.split('—')[0].trim()}
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
-              )}
+              ) : null}
             </div>
           );
         })}

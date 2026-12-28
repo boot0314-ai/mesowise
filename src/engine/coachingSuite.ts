@@ -46,6 +46,11 @@ import {
   calculatePeriodizedMacros,
   detectStaleOrPainfulExercises,
 } from './proCoach';
+import {
+  addLocalDays,
+  formatShortScheduleDate,
+  type CoachExecutableAction,
+} from './scheduleCoach';
 
 // ==================== EFFORT DISPLAY HELPER (RIR / RPE) ====================
 
@@ -381,7 +386,8 @@ export function buildTimedExpressSession(
 export function autoRescheduleWeek(
   meso: Mesocycle,
   mode: 'compress' | 'shift',
-  allExercises: ExerciseDefinition[]
+  allExercises: ExerciseDefinition[],
+  targetSessionId?: string
 ): { meso: Mesocycle; summary: string } {
   const weekSessions = meso.sessions
     .filter((s) => s.weekNumber === meso.currentWeek)
@@ -390,24 +396,41 @@ export function autoRescheduleWeek(
   const openSessions = weekSessions.filter(
     (s) => s.status !== 'completed' && s.status !== 'skipped'
   );
-  if (openSessions.length === 0) {
+  const explicitMissed = targetSessionId
+    ? weekSessions.find((s) => s.id === targetSessionId && s.status !== 'completed')
+    : undefined;
+  const missed = explicitMissed ?? openSessions[0];
+  if (!missed) {
     return {
       meso,
       summary: 'All sessions this week are already completed or skipped.',
     };
   }
 
-  const missed = openSessions[0];
-  const remaining = openSessions.slice(1);
+  const remaining = openSessions.filter((s) => s.id !== missed.id);
   const byId = new Map(allExercises.map((e) => [e.id, e]));
 
   if (mode === 'shift' || remaining.length === 0) {
     const maxDayIndex = Math.max(...weekSessions.map((s) => s.dayIndex));
+    const todayIso = getLocalIsoDate();
+    const latestDate = weekSessions.reduce<string | null>((latest, s) => {
+      const d = s.scheduledDate ?? null;
+      if (!d) return latest;
+      return !latest || d > latest ? d : latest;
+    }, null);
+    const nextShiftedDate =
+      latestDate && addLocalDays(latestDate, 1) > todayIso
+        ? addLocalDays(latestDate, 1)
+        : todayIso;
+
     const shiftedCopy: WorkoutSession = {
       ...missed,
       id: `${missed.id}-shifted-${Date.now()}`,
       dayIndex: maxDayIndex + 1,
       rescheduledFromDayIndex: missed.rescheduledFromDayIndex ?? missed.dayIndex,
+      scheduledDate: nextShiftedDate,
+      skipReason: undefined,
+      autoSkippedAt: undefined,
       dayName: missed.dayName.startsWith('Rescheduled:')
         ? missed.dayName
         : `Rescheduled: ${missed.dayName}`,
@@ -426,7 +449,8 @@ export function autoRescheduleWeek(
           ? {
               ...s,
               status: 'skipped' as const,
-              notes: 'Shifted to end of week — zero penalty.',
+              skipReason: 'rescheduled_shift' as const,
+              sessionNote: 'Shifted to end of week — zero penalty.',
             }
           : s
       )
@@ -434,7 +458,7 @@ export function autoRescheduleWeek(
 
     return {
       meso: { ...meso, sessions: nextSessions },
-      summary: `Shifted "${missed.dayName}" to the end of Week ${meso.currentWeek} with zero streak or volume penalty.`,
+      summary: `Shifted "${missed.dayName}" to ${formatShortScheduleDate(nextShiftedDate, todayIso)} (end of Week ${meso.currentWeek}) with zero streak or volume penalty.`,
     };
   }
 
@@ -476,7 +500,8 @@ export function autoRescheduleWeek(
       return {
         ...s,
         status: 'skipped' as const,
-        notes: 'Compressed into remaining weekly sessions.',
+        skipReason: 'rescheduled_compress' as const,
+        sessionNote: 'Compressed into remaining weekly sessions.',
       };
     }
     const extras = mergedByTargetId.get(s.id);
@@ -770,6 +795,10 @@ export interface CoachAnswer {
   answer: string;
   bullets: string[];
   suggestedTab?: 'overview' | 'volume' | 'fuel' | 'joints';
+  quickAction?: {
+    label: string;
+    action: CoachExecutableAction;
+  };
 }
 
 export function answerCoachQuestion(
@@ -796,6 +825,57 @@ export function answerCoachQuestion(
   const lengthUnit: LengthUnit = profile.unit === 'lb' ? 'in' : 'cm';
   const todayIso = getLocalIsoDate();
 
+  // 0. Missed Day / Schedule / Reschedule / Layoff
+  if (/\b(miss|skip|reschedule|behind|schedule|late|layoff|break)\b/.test(q)) {
+    const shiftedSources = new Set(
+      currentSessions
+        .filter((s) => s.rescheduledFromDayIndex !== undefined)
+        .map((s) => s.rescheduledFromDayIndex!)
+    );
+    const autoMissed = currentSessions.filter(
+      (s) =>
+        s.status === 'skipped' &&
+        s.skipReason === 'auto_missed' &&
+        !shiftedSources.has(s.dayIndex)
+    );
+    const openNext = currentSessions.find(
+      (s) => s.status !== 'completed' && s.status !== 'skipped'
+    );
+    if (autoMissed.length > 0) {
+      const target = autoMissed[0];
+      return {
+        title: `Auto-Detected ${autoMissed.length} Missed Session${autoMissed.length > 1 ? 's' : ''}`,
+        answer: `${target.dayName} (scheduled ${formatShortScheduleDate(target.scheduledDate, todayIso) || 'earlier'}) was automatically marked skipped so your volume & progression stay accurate.`,
+        bullets: [
+          'Tap "Make Up Today" to train it right now, or shift/compress it in Week settings.',
+          'Skipping a session never crashes your progression — next week automatically holds load & sets steady.',
+        ],
+        suggestedTab: 'overview',
+        quickAction: {
+          label: `Make Up ${target.dayName} Today`,
+          action: { type: 'makeup_missed', sessionId: target.id },
+        },
+      };
+    }
+    return {
+      title: 'Schedule On Track — Zero Unhandled Skips',
+      answer: openNext
+        ? `You're right on schedule! Next up is ${openNext.dayName}${openNext.scheduledDate ? ` (${formatShortScheduleDate(openNext.scheduledDate, todayIso)})` : ''}.`
+        : 'All sessions this week are logged or accounted for!',
+      bullets: [
+        'MesoWise automatically watches your scheduled training days and marks overdue untouched workouts missed.',
+        'Customize your exact training weekdays anytime in Meso or Profile.',
+      ],
+      suggestedTab: 'overview',
+      quickAction: openNext
+        ? {
+            label: `Shift ${openNext.dayName} to End of Week`,
+            action: { type: 'shift_missed', sessionId: openNext.id },
+          }
+        : undefined,
+    };
+  }
+
   // 1. Deload / Fatigue / Overtraining
   if (/\b(deload|tired|fatigue|crash|burnout|overtrain)\b/.test(q)) {
     const jointAudit = meso ? auditWeeklyJointLoad(meso, allExercises, profile) : null;
@@ -819,6 +899,18 @@ export function answerCoachQuestion(
       answer: forecast.recommendation,
       bullets: forecast.signals.map((s) => `${s.label}: ${s.detail}`),
       suggestedTab: 'overview',
+      quickAction:
+        meso && meso.currentWeek < meso.totalWeeks && forecast.weeksUntilDeload === 0
+          ? {
+              label: 'Start Proactive Deload Now',
+              action: { type: 'start_early_deload' },
+            }
+          : meso && forecast.status !== 'green'
+            ? {
+                label: 'Switch Today to Recovery Day',
+                action: { type: 'switch_recovery_day' },
+              }
+            : undefined,
     };
   }
 
@@ -837,8 +929,10 @@ export function answerCoachQuestion(
     const trainedToday = allMesocycles.some((m) =>
       m.sessions.some(
         (s) =>
-          s.status === 'completed' &&
-          isoTimestampToLocalDate(s.completedAt ?? s.startedAt) === todayIso
+          s.status !== 'skipped' &&
+          (s.scheduledDate === todayIso ||
+            (s.status === 'completed' &&
+              isoTimestampToLocalDate(s.completedAt ?? s.startedAt) === todayIso))
       )
     );
     const activeTarget = trainedToday ? macros.trainingDay : macros.restDay;
@@ -912,6 +1006,7 @@ export function answerCoachQuestion(
         `Top mover this block: ${progress.topGains[0].exerciseName} (${progress.topGains[0].startE1RM} → ${progress.topGains[0].peakE1RM} ${profile.unit}).`
       );
     }
+    const topSwapCandidate = stale.find((s) => Boolean(s.recommendedSwap));
     return {
       title:
         stale.length + sfrAlerts.length > 0
@@ -926,11 +1021,23 @@ export function answerCoachQuestion(
           ? bullets
           : ['Keep logging sets + Pump/Wear taps so MesoWise can spot plateaus early.'],
       suggestedTab: 'overview',
+      quickAction:
+        topSwapCandidate && topSwapCandidate.recommendedSwap
+          ? {
+              label: `Swap ${topSwapCandidate.exerciseName} → ${topSwapCandidate.recommendedSwap.name}`,
+              action: {
+                type: 'swap_exercise',
+                oldExerciseId: topSwapCandidate.exerciseId,
+                replacement: topSwapCandidate.recommendedSwap,
+                reason: `AI Coach swap: ${topSwapCandidate.detail}`,
+              },
+            }
+          : undefined,
     };
   }
 
   // 6. Recovery / Readiness / Soreness
-  if (/\b(recover|sore|ready|sleep|frequency)\b/.test(q)) {
+  if (/\b(recover|sore|ready|sleep|frequency|beat up|exhausted)\b/.test(q)) {
     const curves = fitMuscleRecoveryCurves(allMesocycles, dailySorenessLog, profile);
     const todaySore = dailySorenessLog.find((e) => e.date === todayIso)?.ratings ?? {};
     const soreNow = (Object.entries(todaySore) as [MuscleGroup, number][]).filter(([, v]) => v >= 2);
@@ -946,6 +1053,24 @@ export function answerCoachQuestion(
           ? learned.slice(0, 3).map((c) => `${MUSCLE_LABELS[c.muscle]}: ~${c.estimatedHours}h (${c.recommendedFrequency})`)
           : ['Tap your daily soreness tiles in Coach → Joints to calibrate your personal recovery hours per muscle.'],
       suggestedTab: 'joints',
+      quickAction:
+        soreNow.length > 0
+          ? {
+              label: `Trim 1 Set on ${MUSCLE_LABELS[soreNow[0][0]]}`,
+              action: {
+                type: 'trim_sore_sets',
+                muscles: soreNow.map(([m]) => m),
+              },
+            }
+          : /\b(beat up|exhausted)\b/.test(q)
+            ? {
+                label: 'Switch Today to Recovery Day',
+                action: { type: 'switch_recovery_day' },
+              }
+            : {
+                label: 'Enable +1 RIR Buffer Today',
+                action: { type: 'enable_stiff_buffer' },
+              },
     };
   }
 

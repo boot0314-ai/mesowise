@@ -31,6 +31,7 @@ import {
 } from '../engine/analytics';
 import { deriveAnthropometryFromMeasurements } from '../engine/biomechanicsLab';
 import { exportHealthWorkoutsCsv, parseHealthSyncImport } from '../engine/coachingSuite';
+import { resolveWeekdaysForCount, WEEKDAY_SHORT } from '../engine/scheduleCoach';
 import { exportStateJson, importStateJson } from '../storage/db';
 import {
   AgeTier,
@@ -63,6 +64,7 @@ interface ProfileScreenProps {
   onSaveCustomGymPreset: (preset: GymProfilePreset) => void;
   onDeleteCustomGymPreset: (presetId: string) => void;
   onUpdateProfile: (profile: AthleteProfile) => void;
+  onUpdateTrainingWeekdays?: (weekdays: number[]) => void;
   onMarkBackupExported: () => void;
   onImportState: (imported: AppState) => void;
   onImportHealthData?: (
@@ -148,6 +150,7 @@ export function ProfileScreen({
   onSaveCustomGymPreset,
   onDeleteCustomGymPreset,
   onUpdateProfile,
+  onUpdateTrainingWeekdays,
   onMarkBackupExported,
   onImportState,
   onImportHealthData,
@@ -472,6 +475,97 @@ export function ProfileScreen({
             className="h-6 w-6 shrink-0 accent-emerald-500"
           />
         </label>
+
+        {/* Smart Schedule & Automatic Missed-Day Detection */}
+        <div className="space-y-2.5 border-t border-[#1E2635] pt-3">
+          <div className="text-xs font-bold text-emerald-300">
+            Smart Schedule &amp; Auto-Skip Detection
+          </div>
+
+          <label className="flex min-h-[44px] items-center justify-between gap-3 py-1 text-xs text-slate-200">
+            <div>
+              <div>Auto-Detect Skipped Days</div>
+              <p className="text-[10px] text-slate-400">
+                Automatically flags untouched overdue workouts so volume &amp; Coach stay accurate
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={profile.autoSkipMissedDays !== false}
+              onChange={(e) =>
+                onUpdateProfile({ ...profile, autoSkipMissedDays: e.target.checked })
+              }
+              className="h-6 w-6 shrink-0 accent-emerald-500"
+            />
+          </label>
+
+          {profile.autoSkipMissedDays !== false && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-200">Missed-Day Grace Window</span>
+              <div className="flex rounded-xl border border-slate-700 bg-[#0B0E14] p-1">
+                {([1, 2] as const).map((days) => (
+                  <button
+                    key={days}
+                    type="button"
+                    onClick={() => onUpdateProfile({ ...profile, autoSkipGraceDays: days })}
+                    className={`min-w-[68px] rounded-lg px-2.5 py-1 text-xs font-bold ${
+                      (profile.autoSkipGraceDays ?? 1) === days
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    {days === 1 ? 'Next Day' : '2 Days'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(() => {
+            const selectedDays = resolveWeekdaysForCount(profile.trainingWeekdays, 4);
+            const daySet = new Set(profile.trainingWeekdays ?? selectedDays);
+            return (
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-semibold text-slate-300">
+                  Preferred Weekly Training Days
+                </span>
+                <div className="grid grid-cols-7 gap-1">
+                  {WEEKDAY_SHORT.map((lbl, idx) => {
+                    const active = daySet.has(idx);
+                    return (
+                      <button
+                        key={lbl}
+                        type="button"
+                        onClick={() => {
+                          const next = new Set(daySet);
+                          if (next.has(idx)) {
+                            if (next.size <= 1) return;
+                            next.delete(idx);
+                          } else {
+                            next.add(idx);
+                          }
+                          const sorted = Array.from(next).sort((a, b) => a - b);
+                          if (onUpdateTrainingWeekdays) {
+                            onUpdateTrainingWeekdays(sorted);
+                          } else {
+                            onUpdateProfile({ ...profile, trainingWeekdays: sorted });
+                          }
+                        }}
+                        className={`h-11 rounded-xl border text-[11px] font-bold ${
+                          active
+                            ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                            : 'border-slate-800 bg-[#0B0E14] text-slate-400'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+        </div>
 
         <div className="flex min-h-[44px] items-center justify-between gap-2 border-t border-[#1E2635] pt-3 text-xs text-slate-200">
           <div className="flex items-center gap-1.5">

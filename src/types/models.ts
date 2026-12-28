@@ -222,6 +222,14 @@ export interface AthleteProfile {
   largeTextMode?: boolean;
   /** Accessibility: boosts card border & secondary text contrast. */
   highContrastMode?: boolean;
+  /** Preferred training days of the week (0=Sun .. 6=Sat) for automatic schedule & missed-day tracking. */
+  trainingWeekdays?: number[];
+  /** Automatically detects and marks overdue untouched sessions as missed/skipped (default true). */
+  autoSkipMissedDays?: boolean;
+  /** Calendar days past scheduledDate before an untouched session is auto-marked missed (default 1). */
+  autoSkipGraceDays?: 1 | 2;
+  /** Local YYYY-MM-DD of the most recent completed Hands-On Daily Coach Check-In. */
+  coachCheckInDate?: string;
   deloadConfig: DeloadConfig;
   onboardingComplete: boolean;
 }
@@ -301,6 +309,12 @@ export interface WorkoutSession {
   dayIndex: number;
   /** Original canonical dayIndex when this session was created by rescheduling a missed day */
   rescheduledFromDayIndex?: number;
+  /** Local calendar date (YYYY-MM-DD) scheduled for this workout session */
+  scheduledDate?: string;
+  /** Tracks why a session was marked skipped so analytics & Coach treat auto-missed days accurately */
+  skipReason?: 'auto_missed' | 'manual' | 'rescheduled_shift' | 'rescheduled_compress';
+  /** ISO timestamp when MesoWise automatically detected & marked this session skipped */
+  autoSkippedAt?: string;
   dayName: string;
   isDeload: boolean;
   isRecoverySession: boolean;
@@ -310,6 +324,7 @@ export interface WorkoutSession {
   /** Snapshot of original exercises before Recovery / Express / Today-Only Gym Mode */
   preAdapterExercises?: SessionExercise[];
   preAdapterTargetRir?: number;
+  preAdapterStiffToday?: boolean;
   stiffToday?: boolean;
   readiness?: SessionReadiness;
   targetRir: number;

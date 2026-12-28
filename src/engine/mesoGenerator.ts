@@ -12,7 +12,11 @@ import {
   SetLog,
   WorkoutSession,
 } from '../types/models';
-import { getSeedWeightFromHistory } from './analytics';
+import {
+  getLocalIsoDate,
+  getSeedWeightFromHistory,
+  isoTimestampToLocalDate,
+} from './analytics';
 import { buildDeloadSession } from './deload';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from './injuryAdvisor';
 import { getMaxSessionSetsPerMuscle, getMaxSetsPerExercise } from './landmarks';
@@ -24,6 +28,7 @@ import {
   roundToIncrement,
 } from './progression';
 import { getAgeAdjustedRepRange, getWeekTargetRir, isDeloadWeek } from './rirAndMeso';
+import { addLocalDays, assignScheduledDatesToWeek } from './scheduleCoach';
 
 function makeId(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
@@ -156,6 +161,13 @@ export function createMesocycleFromTemplate(
     };
   });
 
+  const scheduledSessions = assignScheduledDatesToWeek(
+    sessions,
+    profile.trainingWeekdays,
+    getLocalIsoDate(),
+    true
+  );
+
   return {
     id: mesoId,
     name: options.name?.trim() || template.name,
@@ -166,7 +178,7 @@ export function createMesocycleFromTemplate(
     status: 'active',
     phaseType: options.phaseType ?? template.phaseType ?? 'accumulation',
     musclePriorities: priorities,
-    sessions,
+    sessions: scheduledSessions,
   };
 }
 
@@ -258,12 +270,32 @@ export function advanceToNextWeek(
         gymModeLabel: undefined,
         preAdapterExercises: undefined,
         preAdapterTargetRir: undefined,
+        preAdapterStiffToday: undefined,
       };
     });
 
+  const todayIso = getLocalIsoDate();
+  const latestCurDate = meso.sessions
+    .filter((s) => s.weekNumber === meso.currentWeek)
+    .reduce<string | null>((latest, s) => {
+      const candidate =
+        s.status === 'completed'
+          ? isoTimestampToLocalDate(s.completedAt ?? s.startedAt) || s.scheduledDate || null
+          : s.scheduledDate || null;
+      if (!candidate) return latest;
+      return !latest || candidate > latest ? candidate : latest;
+    }, null);
+  const afterLatest = latestCurDate ? addLocalDays(latestCurDate, 1) : todayIso;
+  const nextWeekAnchor = afterLatest > todayIso ? afterLatest : todayIso;
+
   if (deload) {
-    const deloadSessions = refSessions.map((refSession) =>
-      buildDeloadSession(refSession, profile, meso, allExercises)
+    const deloadSessions = assignScheduledDatesToWeek(
+      refSessions.map((refSession) =>
+        buildDeloadSession(refSession, profile, meso, allExercises)
+      ),
+      profile.trainingWeekdays,
+      nextWeekAnchor,
+      true
     );
     return {
       ...meso,
@@ -309,8 +341,9 @@ export function advanceToNextWeek(
   }
 
   // First pass: calculate baseline weight/rep progressions & pain guardrails without multiplying weekly setsModifier
-  const draftsBySession: DraftSlot[][] = refSessions.map((refSession, sessionIdx) =>
-    refSession.exercises.map((prevEx, exIdx) => {
+  const draftsBySession: DraftSlot[][] = refSessions.map((refSession, sessionIdx) => {
+    const skippedSession = refSession.status === 'skipped';
+    return refSession.exercises.map((prevEx, exIdx) => {
       const def = byId.get(prevEx.exerciseId);
       const fb = refSession.feedback[prevEx.muscle];
       const neutralFb = fb ? { ...fb, setsModifier: 0 } : undefined;
@@ -321,6 +354,10 @@ export function advanceToNextWeek(
         profile,
         def
       );
+      if (skippedSession) {
+        prescription.coachNote =
+          'Skipped last week — holding weight & volume steady so joints re-acclimate cleanly.';
+      }
 
       // Active Joint Flare-Up 2-Week Return-to-Load Ramp (75% -> 90% -> 100%)
       if (def) {
@@ -371,8 +408,8 @@ export function advanceToNextWeek(
         prescription,
         safetyScore: safety?.score ?? 80,
       };
-    })
-  );
+    });
+  });
 
   // Enforce per-session junk-volume cap per muscle before distributing weekly feedback budget
   for (const sessionDrafts of draftsBySession) {
@@ -415,6 +452,7 @@ export function advanceToNextWeek(
         const eligible = muscleSlots
           .filter(
             (s) =>
+              refSessions[s.sessionIdx]?.status !== 'skipped' &&
               !s.prescription.weightIncreasedThisWeek &&
               s.prescription.numSets < maxPerEx &&
               getSessionMuscleSets(s.sessionIdx, muscle) < maxSessionSets
@@ -519,9 +557,16 @@ export function advanceToNextWeek(
     };
   });
 
+  const scheduledNewWeek = assignScheduledDatesToWeek(
+    newWeekSessions,
+    profile.trainingWeekdays,
+    nextWeekAnchor,
+    true
+  );
+
   return {
     ...meso,
     currentWeek: nextWeek,
-    sessions: [...meso.sessions, ...newWeekSessions],
+    sessions: [...meso.sessions, ...scheduledNewWeek],
   };
 }

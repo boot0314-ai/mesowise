@@ -141,7 +141,7 @@ export interface BodyweightTrendReport {
 
 export interface ConsistencyDayCell {
   date: string;
-  status: 'empty' | 'rest_earned' | 'completed' | 'deload' | 'pr';
+  status: 'empty' | 'rest_earned' | 'missed' | 'completed' | 'deload' | 'pr';
   sessionCount: number;
 }
 
@@ -152,6 +152,8 @@ export interface ConsistencyCalendarReport {
   workoutsLast30Days: number;
   guiltFreeDaysStreak: number;
   earnedRestDays30d: number;
+  missedScheduledDays30d: number;
+  scheduleAdherencePct: number | null;
   guiltFreeSummary: string;
 }
 
@@ -1106,6 +1108,27 @@ export function getTrainingConsistencyCalendar(
     .flatMap((m) => m.sessions)
     .filter((s) => s.status === 'completed');
 
+  // Collect dates of unrecovered skipped/missed scheduled workouts for accurate calendar & adherence
+  const missedScheduledDates = new Set<string>();
+  for (const m of mesocycles) {
+    const shiftedKeys = new Set(
+      m.sessions
+        .filter((s) => s.rescheduledFromDayIndex !== undefined)
+        .map((s) => `${s.weekNumber}:${s.rescheduledFromDayIndex}`)
+    );
+    for (const s of m.sessions) {
+      if (
+        s.status === 'skipped' &&
+        s.scheduledDate &&
+        s.skipReason !== 'rescheduled_shift' &&
+        s.skipReason !== 'rescheduled_compress' &&
+        !shiftedKeys.has(`${s.weekNumber}:${s.dayIndex}`)
+      ) {
+        missedScheduledDates.add(s.scheduledDate);
+      }
+    }
+  }
+
   // Track chronological best e1RM per exercise to highlight PR sessions
   const sortedChron = [...completedSessions].sort(
     (a, b) =>
@@ -1152,6 +1175,7 @@ export function getTrainingConsistencyCalendar(
   const days: ConsistencyDayCell[] = [];
   let workoutsLast30Days = 0;
   let earnedRestDays30d = 0;
+  let missedScheduledDays30d = 0;
   let daysSinceLastWorkout = 999;
 
   for (let i = totalDays - 1; i >= 0; i--) {
@@ -1167,6 +1191,10 @@ export function getTrainingConsistencyCalendar(
       else if (info.completed > 0) status = 'completed';
       else if (info.deload > 0) status = 'deload';
       daysSinceLastWorkout = 0;
+    } else if (missedScheduledDates.has(dateStr)) {
+      status = 'missed';
+      daysSinceLastWorkout += 1;
+      if (i < 30) missedScheduledDays30d += 1;
     } else {
       daysSinceLastWorkout += 1;
       // Planned recovery days (up to 3 days post-workout) or logged recovery pillar days earn rest credit
@@ -1177,6 +1205,12 @@ export function getTrainingConsistencyCalendar(
     }
     days.push({ date: dateStr, status, sessionCount: count });
   }
+
+  const totalScheduled30d = workoutsLast30Days + missedScheduledDays30d;
+  const scheduleAdherencePct =
+    totalScheduled30d > 0
+      ? Math.round((workoutsLast30Days / totalScheduled30d) * 100)
+      : null;
 
   // Count consecutive 7-day rolling weeks with >= 1 completed session
   let activeWeeksStreak = 0;
@@ -1192,14 +1226,20 @@ export function getTrainingConsistencyCalendar(
   }
 
   // Guilt-free streak: consecutive days on schedule where workouts AND earned rest days count
+  // (auto-detected missed workouts pause the streak cleanly so accuracy stays honest)
   let guiltFreeDaysStreak = 0;
   let startIdx = days.length - 1;
   // Allow today to still be empty before today's session if yesterday was active/rest_earned
-  if (startIdx > 0 && days[startIdx].status === 'empty' && days[startIdx - 1].status !== 'empty') {
+  if (
+    startIdx > 0 &&
+    days[startIdx].status === 'empty' &&
+    days[startIdx - 1].status !== 'empty' &&
+    days[startIdx - 1].status !== 'missed'
+  ) {
     startIdx -= 1;
   }
   for (let idx = startIdx; idx >= 0; idx--) {
-    if (days[idx].status !== 'empty') {
+    if (days[idx].status !== 'empty' && days[idx].status !== 'missed') {
       guiltFreeDaysStreak += 1;
     } else {
       break;
@@ -1208,8 +1248,12 @@ export function getTrainingConsistencyCalendar(
 
   const guiltFreeSummary =
     guiltFreeDaysStreak > 0
-      ? `${guiltFreeDaysStreak}-day guilt-free streak (${earnedRestDays30d} earned rest days in 30d) — rest days count because muscle grows while you recover.`
-      : 'Complete your first workout to start a guilt-free streak — planned rest & recovery days never break it.';
+      ? `${guiltFreeDaysStreak}-day guilt-free streak (${earnedRestDays30d} earned rest${
+          missedScheduledDays30d > 0 ? `, ${missedScheduledDays30d} skipped` : ''
+        } in 30d)${scheduleAdherencePct !== null ? ` • ${scheduleAdherencePct}% adherence` : ''} — planned rest counts, missed days stay honest.`
+      : missedScheduledDays30d > 0
+        ? `${missedScheduledDays30d} scheduled day${missedScheduledDays30d === 1 ? '' : 's'} skipped in 30d — log your next session or make up a missed day to restart your streak.`
+        : 'Complete your first workout to start a guilt-free streak — planned rest & recovery days never break it.';
 
   return {
     days,
@@ -1218,6 +1262,8 @@ export function getTrainingConsistencyCalendar(
     workoutsLast30Days,
     guiltFreeDaysStreak,
     earnedRestDays30d,
+    missedScheduledDays30d,
+    scheduleAdherencePct,
     guiltFreeSummary,
   };
 }

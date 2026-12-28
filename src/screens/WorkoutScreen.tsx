@@ -71,6 +71,7 @@ import {
   evaluateReadiness,
   formatElapsedMinutes,
   getExercisePRs,
+  getLocalIsoDate,
   getPreviousSessionWorkingSets,
   getSeedWeightFromHistory,
   getSessionSummaryStats,
@@ -99,7 +100,15 @@ import {
   generateSessionBriefing,
   needsJointWarmingReorder,
   optimizeSessionOrderForJoints,
+  recommendJointFriendlySwaps,
 } from '../engine/injuryAdvisor';
+import {
+  applyCoachDailyCheckInPlan,
+  type CoachExecutableAction,
+  formatShortScheduleDate,
+  type HandsOnCoachDirective,
+  type ScheduleReconcileResult,
+} from '../engine/scheduleCoach';
 import {
   evaluateAutoDownSet,
   generateWarmupSets,
@@ -213,6 +222,9 @@ interface WorkoutScreenProps {
   onSkipRest?: () => void;
   onAdvanceWeek: (forceDeload?: boolean) => void;
   onOpenMesoBuilder: () => void;
+  handsOnDirectives?: HandsOnCoachDirective[];
+  scheduleStatus?: ScheduleReconcileResult | null;
+  onExecuteCoachAction?: (action: CoachExecutableAction) => string;
 }
 
 export function WorkoutScreen({
@@ -243,6 +255,9 @@ export function WorkoutScreen({
   onSkipRest,
   onAdvanceWeek,
   onOpenMesoBuilder,
+  handsOnDirectives = [],
+  scheduleStatus = null,
+  onExecuteCoachAction,
 }: WorkoutScreenProps) {
   const byId = useMemo(
     () => new Map(allExercises.map((e) => [e.id, e])),
@@ -309,6 +324,11 @@ export function WorkoutScreen({
   const [showExercisePicker, setShowExercisePicker] = useState<boolean>(false);
   const [summarySessionId, setSummarySessionId] = useState<string | null>(null);
   const [elapsedTick, setElapsedTick] = useState<number>(() => Date.now());
+  const [coachCheckInOpen, setCoachCheckInOpen] = useState<boolean>(false);
+  const [checkInFeeling, setCheckInFeeling] = useState<'primed' | 'normal' | 'beat_up'>('normal');
+  const [checkInTime, setCheckInTime] = useState<'full' | 30 | 20>('full');
+  const [checkInFlare, setCheckInFlare] = useState<JointRegion | null>(null);
+  const [coachToast, setCoachToast] = useState<string | null>(null);
 
   const activeSession = useMemo(() => {
     if (weekSessions.length === 0) return null;
@@ -333,6 +353,7 @@ export function WorkoutScreen({
     setWhyTargetExId(null);
     setExpressPickerOpen(false);
     setVoiceBarOpen(false);
+    setCoachCheckInOpen(false);
   }, [activeSession?.id]);
 
   useEffect(() => {
@@ -1531,30 +1552,53 @@ export function WorkoutScreen({
           </div>
         )}
 
-        {/* Day Selector Tabs */}
+        {/* Calendar-Aware Day Selector Tabs */}
         <div className="no-scrollbar mt-3 flex gap-1.5 overflow-x-auto pb-0.5">
           {weekSessions.map((sess, idx) => {
             const selected = sess.id === activeSession.id;
             const done = sess.status === 'completed';
             const skipped = sess.status === 'skipped';
+            const autoMissed = skipped && sess.skipReason === 'auto_missed';
+            const todayIso = getLocalIsoDate();
+            const isToday = sess.scheduledDate === todayIso && !skipped;
+            const dateTag = sess.scheduledDate
+              ? formatShortScheduleDate(sess.scheduledDate, todayIso)
+              : '';
             return (
               <button
                 key={sess.id}
                 type="button"
                 onClick={() => onSelectSessionId(sess.id)}
-                className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
+                className={`flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
                   selected
                     ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
                     : done
                       ? 'border-emerald-500/25 bg-[#0B0E14] text-emerald-400/80'
-                      : skipped
-                        ? 'border-slate-700 bg-[#0B0E14] text-slate-400 line-through'
-                        : 'border-slate-800 bg-[#0B0E14] text-slate-400'
+                      : autoMissed
+                        ? 'border-amber-500/45 bg-amber-500/10 text-amber-200'
+                        : skipped
+                          ? 'border-slate-700 bg-[#0B0E14] text-slate-400 line-through'
+                          : isToday
+                            ? 'border-emerald-500/45 bg-[#0B0E14] text-emerald-200'
+                            : 'border-slate-800 bg-[#0B0E14] text-slate-300'
                 }`}
               >
-                {done && <Check className="h-3 w-3" />}
-                {skipped && <SkipForward className="h-3 w-3" />}
-                Day {idx + 1}
+                {done && <Check className="h-3.5 w-3.5" />}
+                {skipped && <SkipForward className="h-3.5 w-3.5" />}
+                <span>Day {idx + 1}</span>
+                {autoMissed ? (
+                  <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[9.5px] font-bold uppercase text-amber-200">
+                    Missed
+                  </span>
+                ) : dateTag ? (
+                  <span
+                    className={`text-[10px] font-medium ${
+                      isToday ? 'text-emerald-300 font-bold' : 'text-slate-400'
+                    }`}
+                  >
+                    · {dateTag}
+                  </span>
+                ) : null}
               </button>
             );
           })}
@@ -1626,6 +1670,260 @@ export function WorkoutScreen({
           )}
         </div>
       </div>
+
+      {/* Hands-On Coach Command Bar (Live Auto-Skip Alerts, 1-Tap Directives & 10s Game-Plan Check-In) */}
+      {(() => {
+        const todayIso = getLocalIsoDate();
+        const topDirective =
+          handsOnDirectives.find((d) => d.priority === 'urgent' || d.priority === 'high') ??
+          handsOnDirectives[0] ??
+          null;
+        const checkedInToday = profile.coachCheckInDate === todayIso;
+        const canCheckIn =
+          activeSession.status !== 'completed' &&
+          activeSession.status !== 'skipped' &&
+          !activeSession.isDeload;
+        const runCoachAction = (action: CoachExecutableAction) => {
+          if (!onExecuteCoachAction) return;
+          const resMsg = onExecuteCoachAction(action);
+          if (resMsg) setCoachToast(resMsg);
+        };
+
+        if (!topDirective && !canCheckIn && !coachToast) return null;
+
+        return (
+          <div className="rounded-3xl border border-emerald-500/35 bg-[#141923] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 whitespace-nowrap">
+                  <Sparkles className="h-4 w-4 shrink-0 text-emerald-400" />
+                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                    Hands-On Coach
+                  </span>
+                </div>
+                {scheduleStatus?.daysSinceLastWorkout !== null &&
+                  scheduleStatus !== null &&
+                  scheduleStatus.daysSinceLastWorkout > 0 && (
+                    <span className="whitespace-nowrap rounded-full border border-slate-700 bg-[#0B0E14] px-2 py-0.5 text-[10px] font-semibold text-slate-300 tabular-nums">
+                      {scheduleStatus.daysSinceLastWorkout}d off
+                    </span>
+                  )}
+              </div>
+              {canCheckIn && (
+                <button
+                  type="button"
+                  onClick={() => setCoachCheckInOpen((o) => !o)}
+                  className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold ${
+                    coachCheckInOpen
+                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                      : checkedInToday
+                        ? 'border-slate-700 bg-[#0B0E14] text-slate-300'
+                        : 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200'
+                  }`}
+                >
+                  <HeartPulse className="h-3.5 w-3.5 text-emerald-400" />
+                  {coachCheckInOpen
+                    ? 'Hide Check-In'
+                    : checkedInToday
+                      ? 'Re-Check In'
+                      : '10s Check-In'}
+                </button>
+              )}
+            </div>
+
+            {coachToast && (
+              <div className="flex items-center justify-between gap-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/12 px-3 py-2 text-xs font-semibold text-emerald-100">
+                <span>{coachToast}</span>
+                <button
+                  type="button"
+                  onClick={() => setCoachToast(null)}
+                  aria-label="Dismiss coach confirmation"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-emerald-200"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+
+            {/* Guided 10-Second Coach Game-Plan Check-In */}
+            {coachCheckInOpen && canCheckIn && (
+              <div className="space-y-3 rounded-2xl border border-emerald-500/35 bg-[#0B0E14] p-3 text-xs">
+                <div className="text-xs font-bold text-white">
+                  Tell Coach how you feel — I&apos;ll tailor today&apos;s entire workout in 1 tap:
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-semibold text-slate-300">Energy &amp; Recovery</div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'primed', label: 'Primed' },
+                        { id: 'normal', label: 'Normal' },
+                        { id: 'beat_up', label: 'Beat Up' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setCheckInFeeling(opt.id)}
+                        className={`h-11 rounded-xl border text-xs font-bold ${
+                          checkInFeeling === opt.id
+                            ? opt.id === 'beat_up'
+                              ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                              : 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                            : 'border-slate-700 bg-[#141923] text-slate-300'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-semibold text-slate-300">Time Available</div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'full', label: 'Full Session' },
+                        { id: 30, label: '30 Min' },
+                        { id: 20, label: '20 Min' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={String(opt.id)}
+                        type="button"
+                        onClick={() => setCheckInTime(opt.id)}
+                        className={`h-11 rounded-xl border text-xs font-bold ${
+                          checkInTime === opt.id
+                            ? 'border-violet-400 bg-violet-500/20 text-violet-200'
+                            : 'border-slate-700 bg-[#141923] text-slate-300'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-semibold text-slate-300">
+                    Any Joint Talking Today?
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setCheckInFlare(null)}
+                      className={`h-10 rounded-xl border px-3 text-xs font-bold ${
+                        checkInFlare === null
+                          ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                          : 'border-slate-700 bg-[#141923] text-slate-300'
+                      }`}
+                    >
+                      All Good
+                    </button>
+                    {(['shoulder', 'knee', 'lower_back', 'elbow'] as JointRegion[]).map((j) => (
+                      <button
+                        key={j}
+                        type="button"
+                        onClick={() => setCheckInFlare((cur) => (cur === j ? null : j))}
+                        className={`h-10 rounded-xl border px-3 text-xs font-bold ${
+                          checkInFlare === j
+                            ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                            : 'border-slate-700 bg-[#141923] text-slate-300'
+                        }`}
+                      >
+                        {JOINT_LABELS[j]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = applyCoachDailyCheckInPlan({
+                      session: activeSession,
+                      feeling: checkInFeeling,
+                      timeBudget: checkInTime,
+                      flareJoint: checkInFlare,
+                      allExercises,
+                      profile,
+                      painHistory,
+                    });
+                    onUpdateSession(res.session);
+                    onUpdateProfile({ ...profile, coachCheckInDate: todayIso });
+                    setCoachToast(res.summary);
+                    setCoachCheckInOpen(false);
+                  }}
+                  className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500 text-xs font-bold text-slate-950 active:scale-[0.99]"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  Apply Coach Game Plan
+                </button>
+              </div>
+            )}
+
+            {/* Top Active Hands-On Directive */}
+            {topDirective && (
+              <div
+                className={`rounded-2xl border p-3 text-xs space-y-2.5 ${
+                  topDirective.priority === 'urgent'
+                    ? 'border-amber-500/45 bg-amber-500/10'
+                    : topDirective.priority === 'high'
+                      ? 'border-sky-500/40 bg-sky-500/10'
+                      : 'border-slate-700 bg-[#0B0E14]'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="font-bold text-white">{topDirective.title}</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      topDirective.priority === 'urgent'
+                        ? 'bg-amber-500/25 text-amber-200'
+                        : topDirective.priority === 'high'
+                          ? 'bg-sky-500/20 text-sky-200'
+                          : 'bg-emerald-500/20 text-emerald-300'
+                    }`}
+                  >
+                    {topDirective.badge}
+                  </span>
+                </div>
+                <p className="text-xs leading-relaxed text-slate-200">{topDirective.message}</p>
+                <div className="flex flex-wrap gap-2">
+                  {topDirective.primaryButton && (
+                    <button
+                      type="button"
+                      onClick={() => runCoachAction(topDirective.primaryButton!.action)}
+                      className="flex h-11 flex-1 min-w-[140px] items-center justify-center rounded-xl bg-emerald-500 px-3 text-xs font-bold text-slate-950 active:scale-[0.99]"
+                    >
+                      {topDirective.primaryButton.label}
+                    </button>
+                  )}
+                  {topDirective.secondaryButton && (
+                    <button
+                      type="button"
+                      onClick={() => runCoachAction(topDirective.secondaryButton!.action)}
+                      className="flex h-11 items-center justify-center rounded-xl border border-slate-600 bg-[#0B0E14] px-3 text-xs font-bold text-slate-100"
+                    >
+                      {topDirective.secondaryButton.label}
+                    </button>
+                  )}
+                  {topDirective.tertiaryButton && (
+                    <button
+                      type="button"
+                      onClick={() => runCoachAction(topDirective.tertiaryButton!.action)}
+                      className="flex h-11 items-center justify-center rounded-xl border border-slate-700 bg-transparent px-3 text-xs font-semibold text-slate-300"
+                    >
+                      {topDirective.tertiaryButton.label}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Week Completed Banner */}
       {allWeekCompleted && (
@@ -3323,33 +3621,61 @@ export function WorkoutScreen({
                   </div>
                 )}
 
-                {/* Traffic-Light Pain Alerts */}
-                {maxPain >= 5 && (
-                  <div className="mt-3 rounded-2xl border border-rose-500/50 bg-rose-500/15 p-3">
-                    <div className="flex items-start justify-between gap-2">
+                {/* Traffic-Light Pain Alerts with 1-Tap Hands-On Coach Auto-Swap */}
+                {maxPain >= 5 && (() => {
+                  const quickSwap = recommendJointFriendlySwaps(
+                    def,
+                    allExercises,
+                    profile,
+                    maxPainSet?.painJoint,
+                    1,
+                    painHistory
+                  )[0];
+                  return (
+                    <div className="mt-3 rounded-2xl border border-rose-500/50 bg-rose-500/15 p-3 space-y-2">
                       <div className="flex items-start gap-2 text-xs text-rose-200">
                         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
                         <div>
                           <span className="font-bold">Red Pain Alert ({maxPain}/10):</span>{' '}
-                          Stop adding load. Switch immediately to a lower-torque, high-SFR variation.
+                          Stop loading this movement.{' '}
+                          {quickSwap
+                            ? `Coach recommends swapping immediately to ${quickSwap.exercise.name} (SFR ${quickSwap.exercise.sfrScore}/10).`
+                            : 'Switch immediately to a lower-torque, high-SFR variation.'}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSwapTarget({
-                            sessionExerciseId: ex.id,
-                            exercise: def,
-                            painJoint: maxPainSet?.painJoint,
-                          })
-                        }
-                        className="shrink-0 rounded-xl bg-rose-500 px-3 py-1.5 text-xs font-bold text-white"
-                      >
-                        Swap Now
-                      </button>
+                      <div className="flex flex-wrap gap-2">
+                        {quickSwap && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSwapExercise(
+                                ex.id,
+                                quickSwap.exercise,
+                                `Coach Red Pain Auto-Swap (${maxPain}/10): ${quickSwap.rationale}`
+                              )
+                            }
+                            className="flex h-11 flex-1 items-center justify-center rounded-xl bg-rose-500 px-3 text-xs font-bold text-white"
+                          >
+                            Coach Swap → {quickSwap.exercise.name}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSwapTarget({
+                              sessionExerciseId: ex.id,
+                              exercise: def,
+                              painJoint: maxPainSet?.painJoint,
+                            })
+                          }
+                          className="flex h-11 shrink-0 items-center justify-center rounded-xl border border-rose-400/50 bg-[#0B0E14] px-3 text-xs font-bold text-rose-200"
+                        >
+                          Other Swaps
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {maxPain >= 3 && maxPain <= 4 && (
                   <div className="mt-3 rounded-2xl border border-amber-500/45 bg-amber-500/12 p-3">
@@ -3466,24 +3792,50 @@ export function WorkoutScreen({
       {/* Finish / Skip / Reopen Session Controls */}
       <div className="space-y-2">
         {activeSession.status === 'skipped' ? (
-          <div className="rounded-2xl border border-slate-700 bg-[#141923] p-4 text-center">
-            <div className="text-sm font-bold text-slate-200">Session Marked Skipped</div>
-            <p className="mt-0.5 text-xs text-slate-400">
-              This day won&apos;t block advancing to next week. Reopen anytime if plans change.
+          <div className="rounded-2xl border border-amber-500/35 bg-[#141923] p-4 text-center space-y-2">
+            <div className="text-sm font-bold text-white">
+              {activeSession.skipReason === 'auto_missed'
+                ? 'Auto-Detected Missed Workout'
+                : 'Session Marked Skipped'}
+            </div>
+            <p className="text-xs text-slate-300">
+              {activeSession.skipReason === 'auto_missed'
+                ? 'MesoWise automatically marked this overdue session skipped so weekly volume & progression stay accurate.'
+                : "This day won't block advancing to next week. Make it up or shift it anytime."}
             </p>
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateSession({
-                  ...activeSession,
-                  status: 'in_progress',
-                })
-              }
-              className="mt-3 inline-flex h-10 items-center gap-1.5 rounded-xl bg-emerald-500 px-4 text-xs font-bold text-slate-950"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reopen Session
-            </button>
+            <div className="flex flex-wrap justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateSession({
+                    ...activeSession,
+                    status: 'planned',
+                    scheduledDate: getLocalIsoDate(),
+                    skipReason: undefined,
+                    autoSkippedAt: undefined,
+                  })
+                }
+                className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-emerald-500 px-4 text-xs font-bold text-slate-950"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Make Up Today
+              </button>
+              {onExecuteCoachAction && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const msg = onExecuteCoachAction({
+                      type: 'shift_missed',
+                      sessionId: activeSession.id,
+                    });
+                    if (msg) setCoachToast(msg);
+                  }}
+                  className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-sky-500/45 bg-sky-500/15 px-4 text-xs font-bold text-sky-200"
+                >
+                  Shift to End of Week
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <>
@@ -3526,9 +3878,10 @@ export function WorkoutScreen({
                     onUpdateSession({
                       ...activeSession,
                       status: 'skipped',
+                      skipReason: 'manual',
                     });
                   }}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-800 bg-[#141923] px-3.5 text-xs font-medium text-slate-400 hover:text-slate-200"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-700 bg-[#141923] px-3.5 text-xs font-semibold text-slate-300 hover:text-white"
                 >
                   <SkipForward className="h-3.5 w-3.5" />
                   Skip Today&apos;s Session (Travel / Rest)
