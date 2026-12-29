@@ -423,6 +423,7 @@ export function autoRescheduleWeek(
         ? addLocalDays(latestDate, 1)
         : todayIso;
 
+    const baseExercises = missed.preAdapterExercises ?? missed.exercises;
     const shiftedCopy: WorkoutSession = {
       ...missed,
       id: `${missed.id}-shifted-${Date.now()}`,
@@ -431,13 +432,21 @@ export function autoRescheduleWeek(
       scheduledDate: nextShiftedDate,
       skipReason: undefined,
       autoSkippedAt: undefined,
+      madeUpOnDate: undefined,
+      isRecoverySession: false,
+      isExpressSession: false,
+      expressMinutes: undefined,
+      gymModeLabel: undefined,
+      preAdapterExercises: undefined,
+      preAdapterTargetRir: undefined,
+      preAdapterStiffToday: undefined,
       dayName: missed.dayName.startsWith('Rescheduled:')
         ? missed.dayName
         : `Rescheduled: ${missed.dayName}`,
       status: 'planned',
       startedAt: undefined,
       completedAt: undefined,
-      exercises: missed.exercises.map((ex) => ({
+      exercises: baseExercises.map((ex) => ({
         ...ex,
         id: `${ex.id}-sh`,
         sets: ex.sets.map((s) => ({ ...s, completed: false })),

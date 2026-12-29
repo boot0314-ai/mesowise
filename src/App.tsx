@@ -142,6 +142,7 @@ export function App() {
   const [showSpecBuilder, setShowSpecBuilder] = useState(false);
   const [backupNudgeDismissed, setBackupNudgeDismissed] = useState(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
+  const [coachBannerToast, setCoachBannerToast] = useState<string | null>(null);
   const [todayIso, setTodayIso] = useState<string>(() => getLocalIsoDate());
 
   // Wake Lock state (auto-reacquires on Android Chrome visibilitychange)
@@ -395,11 +396,28 @@ export function App() {
     );
   }, [activeMeso, selectedWorkoutSessionId]);
 
+  const openWorkoutSession = useMemo(() => {
+    if (!activeMeso) return null;
+    if (
+      activeWorkoutSession &&
+      activeWorkoutSession.status !== 'completed' &&
+      activeWorkoutSession.status !== 'skipped'
+    ) {
+      return activeWorkoutSession;
+    }
+    return (
+      activeMeso.sessions
+        .filter((s) => s.weekNumber === activeMeso.currentWeek)
+        .sort((a, b) => a.dayIndex - b.dayIndex)
+        .find((s) => s.status !== 'completed' && s.status !== 'skipped') ?? null
+    );
+  }, [activeMeso, activeWorkoutSession]);
+
   const handsOnDirectives = useMemo(() => {
     if (!appState || !activeMeso) return [];
     return buildHandsOnCoachDirectives({
       meso: activeMeso,
-      activeSession: activeWorkoutSession,
+      activeSession: openWorkoutSession,
       allMesocycles: appState.mesocycles,
       profile: appState.profile,
       allExercises,
@@ -412,7 +430,7 @@ export function App() {
   }, [
     appState,
     activeMeso,
-    activeWorkoutSession,
+    openWorkoutSession,
     allExercises,
     scheduleReconcile,
     todayIso,
@@ -1008,17 +1026,10 @@ export function App() {
     jumpToWorkout = false
   ): string => {
     if (!activeMeso) return 'Start a mesocycle first.';
-    const targetSess =
-      activeWorkoutSession ??
-      activeMeso.sessions.find(
-        (s) =>
-          s.weekNumber === activeMeso.currentWeek &&
-          s.status !== 'completed' &&
-          s.status !== 'skipped'
-      ) ??
-      activeMeso.sessions.find((s) => s.weekNumber === activeMeso.currentWeek);
+    const targetSess = openWorkoutSession;
 
     let msg = '';
+    let switchedToWorkout = false;
     switch (action.type) {
       case 'makeup_missed': {
         const updatedMeso = unskipAndMakeUpSession(
@@ -1029,17 +1040,24 @@ export function App() {
         handleUpdateActiveMeso(() => updatedMeso);
         setSelectedWorkoutSessionId(action.sessionId);
         setActiveTab('workout');
+        switchedToWorkout = true;
         msg = 'Restored missed workout for today — ready to lift!';
         break;
       }
       case 'shift_missed': {
         msg = handleAutoRescheduleWeek('shift', action.sessionId);
-        if (jumpToWorkout) setActiveTab('workout');
+        if (jumpToWorkout) {
+          setActiveTab('workout');
+          switchedToWorkout = true;
+        }
         break;
       }
       case 'compress_missed': {
         msg = handleAutoRescheduleWeek('compress', action.sessionId);
-        if (jumpToWorkout) setActiveTab('workout');
+        if (jumpToWorkout) {
+          setActiveTab('workout');
+          switchedToWorkout = true;
+        }
         break;
       }
       case 'dismiss_missed': {
@@ -1048,87 +1066,108 @@ export function App() {
         break;
       }
       case 'apply_reentry': {
-        if (!targetSess) return 'No open session to adjust.';
+        if (!targetSess) return 'All workouts this week are already completed or skipped.';
         handleUpdateSession(applyCoachReEntryBuffer(targetSess));
+        setSelectedWorkoutSessionId(targetSess.id);
         if (jumpToWorkout) {
-          setSelectedWorkoutSessionId(targetSess.id);
           setActiveTab('workout');
+          switchedToWorkout = true;
         }
         msg = 'Applied Coach Re-Entry Buffer (-10% load, +1 RIR) for today.';
         break;
       }
       case 'trim_sore_sets': {
-        if (!targetSess) return 'No open session to adjust.';
-        handleUpdateSession(applyCoachTrimSoreMuscles(targetSess, action.muscles));
-        if (jumpToWorkout) {
-          setSelectedWorkoutSessionId(targetSess.id);
-          setActiveTab('workout');
+        if (!targetSess) return 'All workouts this week are already completed or skipped.';
+        const trimmedSess = applyCoachTrimSoreMuscles(targetSess, action.muscles);
+        if (trimmedSess !== targetSess) {
+          handleUpdateSession(trimmedSess);
+          msg = 'Coach trimmed 1 set on sore/under-recovered muscles today (1-tap Undo available).';
+        } else {
+          handleUpdateSession({ ...targetSess, stiffToday: true });
+          msg = 'Sore-muscle lifts are already at minimum sets — enabled +1 RIR buffer instead.';
         }
-        msg = 'Coach trimmed 1 set on sore/under-recovered muscles today (1-tap Undo available).';
+        setSelectedWorkoutSessionId(targetSess.id);
+        if (jumpToWorkout) {
+          setActiveTab('workout');
+          switchedToWorkout = true;
+        }
         break;
       }
       case 'enable_stiff_buffer': {
-        if (!targetSess) return 'No open session to adjust.';
+        if (!targetSess) return 'All workouts this week are already completed or skipped.';
         handleUpdateSession({ ...targetSess, stiffToday: true });
+        setSelectedWorkoutSessionId(targetSess.id);
         if (jumpToWorkout) {
-          setSelectedWorkoutSessionId(targetSess.id);
           setActiveTab('workout');
+          switchedToWorkout = true;
         }
         msg = 'Enabled +1 RIR joint buffer on today’s session.';
         break;
       }
       case 'switch_recovery_day': {
-        if (!targetSess) return 'No open session to adjust.';
+        if (!targetSess) return 'All workouts this week are already completed or skipped.';
         handleUpdateSession(buildRecoverySession(targetSess, allExercises));
+        setSelectedWorkoutSessionId(targetSess.id);
         if (jumpToWorkout) {
-          setSelectedWorkoutSessionId(targetSess.id);
           setActiveTab('workout');
+          switchedToWorkout = true;
         }
         msg = 'Switched today to a Recovery Day (50% sets / 70% load @ 4 RIR).';
         break;
       }
       case 'apply_express': {
-        if (!targetSess) return 'No open session to adjust.';
+        if (!targetSess) return 'All workouts this week are already completed or skipped.';
         handleUpdateSession(
           buildTimedExpressSession(targetSess, action.minutes, allExercises)
         );
+        setSelectedWorkoutSessionId(targetSess.id);
         if (jumpToWorkout) {
-          setSelectedWorkoutSessionId(targetSess.id);
           setActiveTab('workout');
+          switchedToWorkout = true;
         }
         msg = `Applied ${action.minutes}-minute Express superset plan for today.`;
         break;
       }
       case 'swap_exercise': {
         handleApplyGlobalSwap(action.oldExerciseId, action.replacement, action.reason);
-        if (jumpToWorkout) setActiveTab('workout');
+        if (jumpToWorkout) {
+          setActiveTab('workout');
+          switchedToWorkout = true;
+        }
         msg = `Swapped to ${action.replacement.name} across this week.`;
         break;
       }
       case 'add_exercise_today': {
+        if (!targetSess) return 'All workouts this week are already completed or skipped.';
         handleAddExerciseToActiveWorkout(
           action.exercise,
           action.sets,
           action.reason,
           jumpToWorkout
         );
+        if (jumpToWorkout) switchedToWorkout = true;
         msg = `Added ${action.exercise.name} (${action.sets} sets) to today's workout.`;
         break;
       }
       case 'start_early_deload': {
         handleAdvanceWeek(true);
         setActiveTab('workout');
+        switchedToWorkout = true;
         msg = 'Proactive Deload Week generated — recover and rebound stronger.';
         break;
       }
       case 'advance_week': {
         handleAdvanceWeek(false);
         setActiveTab('workout');
+        switchedToWorkout = true;
         msg = `Generated Week ${activeMeso.currentWeek + 1} prescriptions.`;
         break;
       }
     }
-    if (msg) setLiveAnnouncement(msg);
+    if (msg) {
+      setLiveAnnouncement(msg);
+      if (switchedToWorkout) setCoachBannerToast(msg);
+    }
     return msg;
   };
 
@@ -1584,6 +1623,8 @@ export function App() {
           onOpenMesoBuilder={() => setShowMesoBuilder(true)}
           handsOnDirectives={handsOnDirectives}
           scheduleStatus={scheduleReconcile}
+          externalCoachToast={coachBannerToast}
+          onDismissExternalCoachToast={() => setCoachBannerToast(null)}
           onExecuteCoachAction={(action) => handleExecuteCoachAction(action, false)}
         />
       )}

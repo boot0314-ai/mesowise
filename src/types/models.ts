@@ -315,6 +315,8 @@ export interface WorkoutSession {
   skipReason?: 'auto_missed' | 'manual' | 'rescheduled_shift' | 'rescheduled_compress';
   /** ISO timestamp when MesoWise automatically detected & marked this session skipped */
   autoSkippedAt?: string;
+  /** Local YYYY-MM-DD when user explicitly reopened/made up a skipped session (prevents same-day re-skip) */
+  madeUpOnDate?: string;
   dayName: string;
   isDeload: boolean;
   isRecoverySession: boolean;

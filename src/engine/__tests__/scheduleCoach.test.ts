@@ -355,4 +355,101 @@ describe('MesoWise v17 Automatic Missed-Day Detection & Hands-On Coach', () => {
     });
     expect(aiAns.quickAction?.action.type).toBe('makeup_missed');
   });
+
+  it('prevents same-day re-skip loops after Make Up Today on out-of-order weeks and re-detects next day if undone', () => {
+    const profile = createInitialAppState().profile;
+    const d1 = makeSession('d1', 0, 'Day 1 — Upper', '2026-06-01', [
+      makeSlot('e1', 'machine_chest_press', 'chest'),
+    ]);
+    const d2Done = makeSession(
+      'd2',
+      1,
+      'Day 2 — Lower',
+      '2026-06-02',
+      [makeSlot('e2', 'hack_squat_machine', 'quads')],
+      { status: 'completed', completedAt: '2026-06-02T17:00:00.000Z' }
+    );
+    const meso: Mesocycle = {
+      id: 'm-loop',
+      name: 'Loop Guard',
+      templateId: 'ul',
+      createdAt: '2026-06-01T12:00:00.000Z',
+      totalWeeks: 4,
+      currentWeek: 1,
+      status: 'active',
+      musclePriorities: {},
+      sessions: [d1, d2Done],
+    };
+
+    // Auto-skipped on June 2 because Day 2 was completed
+    const skippedMeso = reconcileMesocycleSchedule(meso, [meso], profile, '2026-06-02').meso;
+    expect(skippedMeso.sessions[0].status).toBe('skipped');
+
+    // User taps Make Up Today on June 2 -> must NOT immediately re-skip on June 2!
+    const madeUpMeso = unskipAndMakeUpSession(skippedMeso, 'd1', '2026-06-02');
+    const afterSameDayReconcile = reconcileMesocycleSchedule(
+      madeUpMeso,
+      [madeUpMeso],
+      profile,
+      '2026-06-02'
+    );
+    expect(afterSameDayReconcile.meso.sessions[0].status).toBe('planned');
+    expect(afterSameDayReconcile.changed).toBe(false);
+
+    // If STILL untouched by June 3, calendar overdue cleanly re-detects it
+    const nextDayReconcile = reconcileMesocycleSchedule(
+      madeUpMeso,
+      [madeUpMeso],
+      profile,
+      '2026-06-03'
+    );
+    expect(nextDayReconcile.meso.sessions[0].status).toBe('skipped');
+    expect(nextDayReconcile.meso.sessions[0].skipReason).toBe('auto_missed');
+  });
+
+  it('recomputes target weights/reps on flare-up Check-In swaps, skips no-op trims, and respects explicit weekdays', () => {
+    const profile = createInitialAppState().profile;
+    const benchSess = makeSession('s-bench', 0, 'Upper A', '2026-06-10', [
+      makeSlot('e1', 'barbell_bench_press', 'chest', 3, 225),
+    ]);
+
+    // Flare-up swap from 225 lb Barbell Bench Press must NOT keep 225 lb on the replacement exercise
+    const checkIn = applyCoachDailyCheckInPlan({
+      session: benchSess,
+      feeling: 'normal',
+      timeBudget: 'full',
+      flareJoint: 'shoulder',
+      allExercises: BUILTIN_EXERCISES,
+      profile,
+      painHistory: [],
+      allMesocycles: [],
+    });
+    expect(checkIn.session.exercises[0].exerciseId).not.toBe('barbell_bench_press');
+    expect(checkIn.session.exercises[0].sets.find((s) => !s.isWarmup)?.targetWeight).toBe(0);
+    expect(checkIn.session.preAdapterExercises).toBeDefined();
+    expect(restoreOriginalSession(checkIn.session).exercises[0].exerciseId).toBe(
+      'barbell_bench_press'
+    );
+    expect(restoreOriginalSession(checkIn.session).stiffToday).toBe(false);
+
+    // Soreness trim on a 2-set exercise must be a true no-op (no fake gymModeLabel)
+    const twoSetSess = makeSession('s-two', 0, 'Upper A', '2026-06-10', [
+      makeSlot('e1', 'machine_chest_press', 'chest', 2, 140),
+    ]);
+    const trimResult = applyCoachTrimSoreMuscles(twoSetSess, ['chest']);
+    expect(trimResult).toBe(twoSetSess);
+    expect(trimResult.gymModeLabel).toBeUndefined();
+
+    // Explicit weekday choice [1, 4, 5] (Mon, Thu, Fri) on a 4-day split must NOT re-add Tuesday (2)
+    const fourDays = [0, 1, 2, 3].map((i) =>
+      makeSession(`d${i}`, i, `Day ${i + 1}`, '', [])
+    );
+    const dated = assignScheduledDatesToWeek(fourDays, [1, 4, 5], '2026-06-01', true);
+    expect(dated.map((s) => s.scheduledDate)).toEqual([
+      '2026-06-01', // Mon
+      '2026-06-04', // Thu
+      '2026-06-05', // Fri
+      '2026-06-08', // Next Mon
+    ]);
+  });
 });

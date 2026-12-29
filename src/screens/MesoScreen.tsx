@@ -33,7 +33,7 @@ import { getWeekTargetRir, isDeloadWeek } from '../engine/rirAndMeso';
 import {
   type CoachExecutableAction,
   formatShortScheduleDate,
-  resolveWeekdaysForCount,
+  getDefaultWeekdaysForCount,
   WEEKDAY_SHORT,
 } from '../engine/scheduleCoach';
 import {
@@ -394,10 +394,10 @@ export function MesoScreen({
 
         {/* Interactive Training Days Schedule (Powers Automatic Missed-Day Detection) */}
         {onUpdateTrainingWeekdays && (() => {
-          const activeDays = resolveWeekdaysForCount(
-            profile.trainingWeekdays,
-            actualDaysPerWeek
-          );
+          const activeDays =
+            profile.trainingWeekdays && profile.trainingWeekdays.length > 0
+              ? profile.trainingWeekdays
+              : getDefaultWeekdaysForCount(actualDaysPerWeek);
           const activeSet = new Set(activeDays);
           return (
             <div className="mt-3 rounded-2xl border border-[#1E2635] bg-[#0B0E14] p-3 space-y-2">
@@ -405,7 +405,8 @@ export function MesoScreen({
                 <span className="font-bold text-slate-200">
                   Your Training Days (Auto-Skip Watch)
                 </span>
-                <span className="text-emerald-300 font-semibold">
+                <span className="text-emerald-300 font-semibold tabular-nums">
+                  {activeDays.length}/{actualDaysPerWeek}d •{' '}
                   {profile.autoSkipMissedDays !== false ? 'Auto-Detect On' : 'Manual'}
                 </span>
               </div>

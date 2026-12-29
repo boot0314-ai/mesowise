@@ -14,6 +14,7 @@ import {
 } from '../types/models';
 import {
   getLocalIsoDate,
+  getSeedWeightFromHistory,
   isoTimestampToLocalDate,
   scoreReadiness,
 } from './analytics';
@@ -28,7 +29,12 @@ import { checkMuscleRecoverySpacing, shouldSuggestDeloadOrRecovery } from './fee
 import { classifyExerciseBiomechanics } from './hypertrophyScience';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from './injuryAdvisor';
 import { auditWeeklyJointLoad, detectStaleOrPainfulExercises } from './proCoach';
-import { roundToIncrement } from './progression';
+import {
+  generateWarmupSets,
+  getEffectiveExerciseIncrement,
+  roundToIncrement,
+} from './progression';
+import { getAgeAdjustedRepRange } from './rirAndMeso';
 
 export const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
@@ -163,7 +169,17 @@ export function assignScheduledDatesToWeek(
   const canonicalCount =
     sessions.filter((s) => s.rescheduledFromDayIndex === undefined).length ||
     sessions.length;
-  const weekdays = resolveWeekdaysForCount(preferredWeekdays, canonicalCount);
+  const explicitWeekdays = Array.from(
+    new Set(
+      (preferredWeekdays ?? []).filter(
+        (d) => Number.isInteger(d) && d >= 0 && d <= 6
+      )
+    )
+  ).sort((a, b) => a - b);
+  const weekdays =
+    explicitWeekdays.length > 0
+      ? explicitWeekdays
+      : getDefaultWeekdaysForCount(canonicalCount);
   const allowed = new Set(weekdays);
 
   const sorted = [...sessions].sort((a, b) => a.dayIndex - b.dayIndex);
@@ -297,6 +313,7 @@ export function reconcileMesocycleSchedule(
 
       const isPassedOutOfOrder =
         s.rescheduledFromDayIndex === undefined &&
+        s.madeUpOnDate !== todayIso &&
         highestCompletedCanonicalDay > s.dayIndex &&
         (!s.scheduledDate || diffLocalDays(s.scheduledDate, todayIso) >= 0);
 
@@ -417,6 +434,7 @@ export function unskipAndMakeUpSession(
             ...s,
             status: 'planned',
             scheduledDate: todayIso,
+            madeUpOnDate: todayIso,
             skipReason: undefined,
             autoSkippedAt: undefined,
             sessionNote: s.sessionNote?.startsWith('Auto-detected missed workout')
@@ -500,6 +518,7 @@ export function applyCoachTrimSoreMuscles(
   if (soreSet.size === 0) return session;
   const snapshot = session.preAdapterExercises ?? cloneSessionExercises(session.exercises);
 
+  let trimmedCount = 0;
   const trimmed: SessionExercise[] = session.exercises.map((ex) => {
     if (!soreSet.has(ex.muscle)) return ex;
     const warmups = ex.sets.filter((s) => s.isWarmup);
@@ -508,6 +527,7 @@ export function applyCoachTrimSoreMuscles(
     if (working.length <= 2) return ex;
     const lastUncompletedIdx = [...working].reverse().findIndex((s) => !s.completed);
     if (lastUncompletedIdx === -1) return ex;
+    trimmedCount += 1;
     const removeIdx = working.length - 1 - lastUncompletedIdx;
     const nextWorking = working
       .filter((_, idx) => idx !== removeIdx)
@@ -520,10 +540,13 @@ export function applyCoachTrimSoreMuscles(
     };
   });
 
+  if (trimmedCount === 0) return session;
+
   return {
     ...session,
     preAdapterExercises: snapshot,
     preAdapterTargetRir: session.preAdapterTargetRir ?? session.targetRir,
+    preAdapterStiffToday: session.preAdapterStiffToday ?? Boolean(session.stiffToday),
     gymModeLabel: 'Coach Soreness Trim',
     exercises: trimmed,
   };
@@ -537,6 +560,7 @@ export interface CoachCheckInInput {
   allExercises: ExerciseDefinition[];
   profile: AthleteProfile;
   painHistory: PainEvent[];
+  allMesocycles?: Mesocycle[];
 }
 
 export interface CoachCheckInResult {
@@ -557,6 +581,7 @@ export function applyCoachDailyCheckInPlan({
   allExercises,
   profile,
   painHistory,
+  allMesocycles = [],
 }: CoachCheckInInput): CoachCheckInResult {
   const byId = new Map(allExercises.map((e) => [e.id, e]));
   const levelMap: Record<CoachCheckInInput['feeling'], ReadinessLevel> = {
@@ -570,10 +595,10 @@ export function applyCoachDailyCheckInPlan({
     flareJoint ? 'low' : levelMap[feeling]
   );
 
+  const originalStiff = session.preAdapterStiffToday ?? Boolean(session.stiffToday);
   let updated: WorkoutSession = {
     ...session,
     readiness,
-    preAdapterStiffToday: session.preAdapterStiffToday ?? Boolean(session.stiffToday),
   };
   const notes: string[] = [];
   let changesCount = 0;
@@ -597,13 +622,55 @@ export function applyCoachDailyCheckInPlan({
       const best = swaps[0];
       if (!best) return slot;
       swapped += 1;
+      const repSafety = assessExerciseSafety(best.exercise, profile, painHistory);
+      const adjRange = getAgeAdjustedRepRange(
+        best.exercise.defaultRepRange,
+        profile.ageTier,
+        repSafety.level
+      );
+      const newInc = getEffectiveExerciseIncrement(best.exercise, profile);
+      const histSeed = getSeedWeightFromHistory(
+        best.exercise.id,
+        allMesocycles,
+        newInc,
+        1.0
+      );
+      const seedWt = histSeed?.weight ?? 0;
+      const keptWorking = slot.sets
+        .filter((s) => !s.isWarmup && !s.isDownSet)
+        .map((s, idx) => ({
+          ...s,
+          setNumber: idx + 1,
+          side: 'both' as const,
+          targetWeight: seedWt,
+          weight: seedWt > 0 ? seedWt : null,
+          targetRepsMin: adjRange.min,
+          targetRepsMax: adjRange.max,
+          painScore: 0,
+          leftReps: undefined,
+          rightReps: undefined,
+          technique: undefined,
+        }));
+      const warmups =
+        seedWt > 0
+          ? generateWarmupSets(seedWt, newInc, best.exercise, profile)
+          : [];
       return {
         ...slot,
         exerciseId: best.exercise.id,
+        muscle: best.exercise.primaryMuscle,
+        targetMinReps: adjRange.min,
+        targetMaxReps: adjRange.max,
+        increment: newInc,
+        numSets: Math.max(1, keptWorking.length),
+        lastWeight: seedWt > 0 ? seedWt : null,
         swappedFromId: def.id,
         swapReason: `Coach Check-In ${JOINT_LABELS[flareJoint]} guard: ${best.rationale}`,
         eccentricOverride: '3s controlled eccentric (joint check-in guard)',
-        coachNote: `Coach swapped ${def.name} → ${best.exercise.name} to protect your ${JOINT_LABELS[flareJoint].toLowerCase()} today.`,
+        coachNote: histSeed
+          ? `Coach swapped ${def.name} → ${best.exercise.name} (seeded from ${histSeed.sourceLabel}) to protect your ${JOINT_LABELS[flareJoint].toLowerCase()} today.`
+          : `Coach swapped ${def.name} → ${best.exercise.name} to protect your ${JOINT_LABELS[flareJoint].toLowerCase()} today — start light & controlled.`,
+        sets: [...warmups, ...keptWorking],
       };
     });
     if (swapped > 0) {
@@ -611,6 +678,7 @@ export function applyCoachDailyCheckInPlan({
         ...updated,
         preAdapterExercises: snapshot,
         preAdapterTargetRir: updated.preAdapterTargetRir ?? updated.targetRir,
+        preAdapterStiffToday: originalStiff,
         gymModeLabel: `Coach ${JOINT_LABELS[flareJoint]} Guard`,
         exercises: nextExercises,
       };
@@ -618,19 +686,32 @@ export function applyCoachDailyCheckInPlan({
       changesCount += swapped;
     }
     if (!updated.stiffToday) {
-      updated = { ...updated, stiffToday: true };
+      updated = {
+        ...updated,
+        preAdapterExercises: updated.preAdapterExercises ?? snapshot,
+        preAdapterTargetRir: updated.preAdapterTargetRir ?? updated.targetRir,
+        preAdapterStiffToday: originalStiff,
+        gymModeLabel: updated.gymModeLabel ?? `Coach ${JOINT_LABELS[flareJoint]} Guard`,
+        stiffToday: true,
+      };
       notes.push('added +1 RIR joint buffer');
       changesCount += 1;
     }
   }
 
-  // 2. Beat-up readiness -> Recovery Day or +1 RIR buffer
+  // 2. Beat-up readiness -> Recovery Day or Express shortener
   if (feeling === 'beat_up') {
-    updated = buildRecoverySession(updated, allExercises);
+    updated = {
+      ...buildRecoverySession(updated, allExercises),
+      preAdapterStiffToday: originalStiff,
+    };
     notes.push('switched to Recovery Day (50% sets / 70% load @ 4 RIR)');
     changesCount += 1;
   } else if (timeBudget === 20 || timeBudget === 30) {
-    updated = buildTimedExpressSession(updated, timeBudget, allExercises);
+    updated = {
+      ...buildTimedExpressSession(updated, timeBudget, allExercises),
+      preAdapterStiffToday: originalStiff,
+    };
     notes.push(`shortened workout to ${timeBudget}-min Express supersets`);
     changesCount += 1;
   }
@@ -757,6 +838,7 @@ export function buildHandsOnCoachDirectives({
     scheduleStatus.daysSinceLastWorkout >= 6 &&
     activeSession &&
     activeSession.status !== 'completed' &&
+    activeSession.status !== 'skipped' &&
     !activeSession.isDeload &&
     !activeSession.isRecoverySession &&
     !activeSession.gymModeLabel?.includes('Re-Entry')
@@ -811,7 +893,10 @@ export function buildHandsOnCoachDirectives({
         action: { type: 'start_early_deload' },
       },
       secondaryButton:
-        activeSession && !activeSession.isRecoverySession && activeSession.status !== 'completed'
+        activeSession &&
+        !activeSession.isRecoverySession &&
+        activeSession.status !== 'completed' &&
+        activeSession.status !== 'skipped'
           ? {
               label: 'Switch Today to Recovery Day',
               action: { type: 'switch_recovery_day' },
@@ -877,6 +962,7 @@ export function buildHandsOnCoachDirectives({
   if (
     activeSession &&
     activeSession.status !== 'completed' &&
+    activeSession.status !== 'skipped' &&
     !activeSession.isDeload &&
     !activeSession.isRecoverySession &&
     activeSession.gymModeLabel !== 'Coach Soreness Trim'
@@ -936,6 +1022,7 @@ export function buildHandsOnCoachDirectives({
   if (
     activeSession &&
     activeSession.status !== 'completed' &&
+    activeSession.status !== 'skipped' &&
     !activeSession.isDeload &&
     !activeSession.isRecoverySession &&
     activeSession.exercises.length < 8

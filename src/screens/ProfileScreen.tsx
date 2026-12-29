@@ -31,7 +31,7 @@ import {
 } from '../engine/analytics';
 import { deriveAnthropometryFromMeasurements } from '../engine/biomechanicsLab';
 import { exportHealthWorkoutsCsv, parseHealthSyncImport } from '../engine/coachingSuite';
-import { resolveWeekdaysForCount, WEEKDAY_SHORT } from '../engine/scheduleCoach';
+import { getDefaultWeekdaysForCount, WEEKDAY_SHORT } from '../engine/scheduleCoach';
 import { exportStateJson, importStateJson } from '../storage/db';
 import {
   AgeTier,
@@ -522,13 +522,31 @@ export function ProfileScreen({
           )}
 
           {(() => {
-            const selectedDays = resolveWeekdaysForCount(profile.trainingWeekdays, 4);
-            const daySet = new Set(profile.trainingWeekdays ?? selectedDays);
+            const activeMeso = appState.mesocycles.find(
+              (m) => m.id === appState.activeMesoId
+            );
+            const activeDaysCount = activeMeso
+              ? activeMeso.sessions.filter(
+                  (s) =>
+                    s.weekNumber === activeMeso.currentWeek &&
+                    s.rescheduledFromDayIndex === undefined
+                ).length || 4
+              : 4;
+            const selectedDays =
+              profile.trainingWeekdays && profile.trainingWeekdays.length > 0
+                ? profile.trainingWeekdays
+                : getDefaultWeekdaysForCount(activeDaysCount);
+            const daySet = new Set(selectedDays);
             return (
               <div className="space-y-1.5">
-                <span className="text-[11px] font-semibold text-slate-300">
-                  Preferred Weekly Training Days
-                </span>
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-slate-300">
+                    Preferred Weekly Training Days
+                  </span>
+                  <span className="font-semibold text-emerald-300 tabular-nums">
+                    {selectedDays.length} selected
+                  </span>
+                </div>
                 <div className="grid grid-cols-7 gap-1">
                   {WEEKDAY_SHORT.map((lbl, idx) => {
                     const active = daySet.has(idx);

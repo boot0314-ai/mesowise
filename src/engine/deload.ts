@@ -10,7 +10,11 @@ import {
   SetLog,
   WorkoutSession,
 } from '../types/models';
-import { areExercisesAntagonistSafe, getSeedWeightFromHistory } from './analytics';
+import {
+  areExercisesAntagonistSafe,
+  getLocalIsoDate,
+  getSeedWeightFromHistory,
+} from './analytics';
 import { getAgeAdjustedRepRange, getWeekTargetRir } from './rirAndMeso';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from './injuryAdvisor';
 import {
@@ -18,6 +22,7 @@ import {
   getEffectiveExerciseIncrement,
   roundToIncrement,
 } from './progression';
+import { assignScheduledDatesToWeek } from './scheduleCoach';
 
 function makeId(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
@@ -761,6 +766,13 @@ export function generateNextMesocycle(
   const nextBlockNum = blockMatch ? Number(blockMatch[1]) + 1 : 2;
   const baseName = completedMeso.name.replace(/\s*[—-]\s*Block\s+\d+$/i, '').trim() || template.name;
 
+  const scheduledDaySessions = assignScheduledDatesToWeek(
+    daySessions,
+    profile.trainingWeekdays,
+    getLocalIsoDate(),
+    true
+  );
+
   return {
     id: mesoId,
     name: `${baseName} — Block ${nextBlockNum}`,
@@ -770,6 +782,6 @@ export function generateNextMesocycle(
     createdAt: new Date().toISOString(),
     status: 'active',
     musclePriorities: { ...completedMeso.musclePriorities },
-    sessions: daySessions,
+    sessions: scheduledDaySessions,
   };
 }

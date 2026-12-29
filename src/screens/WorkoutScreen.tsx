@@ -224,6 +224,8 @@ interface WorkoutScreenProps {
   onOpenMesoBuilder: () => void;
   handsOnDirectives?: HandsOnCoachDirective[];
   scheduleStatus?: ScheduleReconcileResult | null;
+  externalCoachToast?: string | null;
+  onDismissExternalCoachToast?: () => void;
   onExecuteCoachAction?: (action: CoachExecutableAction) => string;
 }
 
@@ -257,6 +259,8 @@ export function WorkoutScreen({
   onOpenMesoBuilder,
   handsOnDirectives = [],
   scheduleStatus = null,
+  externalCoachToast = null,
+  onDismissExternalCoachToast,
   onExecuteCoachAction,
 }: WorkoutScreenProps) {
   const byId = useMemo(
@@ -1342,7 +1346,9 @@ export function WorkoutScreen({
                   ? `Express ${activeSession.expressMinutes ?? 30}m active`
                   : activeSession.gymModeLabel === 'Compressed Week'
                     ? 'Compressed Week active'
-                    : `Gym Mode (${activeSession.gymModeLabel ?? 'Today Only'}) active`}
+                    : activeSession.gymModeLabel?.startsWith('Coach ')
+                      ? `${activeSession.gymModeLabel} active`
+                      : `Gym Mode (${activeSession.gymModeLabel ?? 'Today Only'}) active`}
               {' — next week stays unchanged.'}
             </span>
             <button
@@ -1688,8 +1694,9 @@ export function WorkoutScreen({
           const resMsg = onExecuteCoachAction(action);
           if (resMsg) setCoachToast(resMsg);
         };
+        const displayedCoachToast = coachToast ?? externalCoachToast;
 
-        if (!topDirective && !canCheckIn && !coachToast) return null;
+        if (!topDirective && !canCheckIn && !displayedCoachToast) return null;
 
         return (
           <div className="rounded-3xl border border-emerald-500/35 bg-[#141923] p-4 space-y-3">
@@ -1731,12 +1738,15 @@ export function WorkoutScreen({
               )}
             </div>
 
-            {coachToast && (
+            {displayedCoachToast && (
               <div className="flex items-center justify-between gap-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/12 px-3 py-2 text-xs font-semibold text-emerald-100">
-                <span>{coachToast}</span>
+                <span>{displayedCoachToast}</span>
                 <button
                   type="button"
-                  onClick={() => setCoachToast(null)}
+                  onClick={() => {
+                    setCoachToast(null);
+                    onDismissExternalCoachToast?.();
+                  }}
                   aria-label="Dismiss coach confirmation"
                   className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-emerald-200"
                 >
@@ -1850,6 +1860,7 @@ export function WorkoutScreen({
                       allExercises,
                       profile,
                       painHistory,
+                      allMesocycles,
                     });
                     onUpdateSession(res.session);
                     onUpdateProfile({ ...profile, coachCheckInDate: todayIso });
@@ -3811,6 +3822,7 @@ export function WorkoutScreen({
                     ...activeSession,
                     status: 'planned',
                     scheduledDate: getLocalIsoDate(),
+                    madeUpOnDate: getLocalIsoDate(),
                     skipReason: undefined,
                     autoSkippedAt: undefined,
                   })
