@@ -56,20 +56,28 @@ export function classifyExerciseBiomechanics(
           scienceCue: '30° incline biases upper clavicular fibers in a stretched position.',
         };
       }
-      if (/fly|pec_deck|pec deck|crossover|dip/.test(key)) {
+      if (/high.?to.?low|lower.?pec|squeeze|hex|floor|decline/.test(key)) {
+        return {
+          profile: 'shortened',
+          profileLabel: 'Peak / Shortened',
+          regionTag: 'Costal / Lower Pec',
+          scienceCue: 'Targets lower costal pec fibers with peak adduction & high shoulder clearance.',
+        };
+      }
+      if (/dip/.test(key)) {
+        return {
+          profile: 'lengthened',
+          profileLabel: 'Stretch-Biased',
+          regionTag: 'Sternal + Lower Pec',
+          scienceCue: 'Controlled chest dips load both sternal and lower costal pec fibers at deep stretch.',
+        };
+      }
+      if (/fly|pec_deck|pec deck|crossover/.test(key)) {
         return {
           profile: 'lengthened',
           profileLabel: 'Stretch-Biased',
           regionTag: 'Sternal + Stretch',
           scienceCue: 'High adduction tension at deep stretch drives stretch-mediated pec growth.',
-        };
-      }
-      if (/squeeze|hex|floor|decline/.test(key)) {
-        return {
-          profile: 'shortened',
-          profileLabel: 'Peak / Shortened',
-          regionTag: 'Sternal / Mid-Lower',
-          scienceCue: 'Peak contraction & joint-safe mid/short ROM; pair with an incline or fly.',
         };
       }
       return {

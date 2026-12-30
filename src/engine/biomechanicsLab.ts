@@ -1071,14 +1071,20 @@ const FUNCTIONAL_DIVISIONS: { muscle: MuscleGroup; rules: DivisionRule[] }[] = [
         label: 'Sternal (Mid/Stretch)',
         targetProfile: 'all',
         filterQuery: 'Sternal',
-        matches: (tag) => tag.includes('Sternal') && !tag.includes('Band Peak') && !tag.includes('Mid-Lower'),
+        matches: (tag) =>
+          tag.includes('Sternal') &&
+          !tag.includes('Band Peak') &&
+          !tag.includes('Mid-Lower'),
       },
       {
         id: 'costal_peak',
-        label: 'Costal / Peak',
+        label: 'Costal (Lower Pec)',
         targetProfile: 'shortened',
-        filterQuery: 'Sternal',
-        matches: (tag, prof) => prof === 'shortened' || tag.includes('Mid-Lower'),
+        filterQuery: 'Lower',
+        matches: (tag, prof) =>
+          prof === 'shortened' ||
+          tag.includes('Mid-Lower') ||
+          tag.includes('Lower Pec'),
       },
     ],
   },
@@ -1211,6 +1217,31 @@ const FUNCTIONAL_DIVISIONS: { muscle: MuscleGroup; rules: DivisionRule[] }[] = [
     ],
   },
 ];
+
+/**
+ * Returns the exact functional fiber division(s) stimulated by a single exercise
+ * using the same ruleset as the 17-Division Intra-Muscular Heat Map.
+ */
+export function getExerciseFunctionalDivisions(
+  exercise: Pick<ExerciseDefinition, 'id' | 'name' | 'primaryMuscle' | 'equipment' | 'swapGroup'>
+): {
+  id: string;
+  label: string;
+  filterQuery: string;
+  targetProfile: ResistanceProfile | 'all';
+}[] {
+  const group = FUNCTIONAL_DIVISIONS.find((g) => g.muscle === exercise.primaryMuscle);
+  if (!group) return [];
+  const bio = classifyExerciseBiomechanics(exercise);
+  return group.rules
+    .filter((rule) => rule.matches(bio.regionTag, bio.profile))
+    .map((rule) => ({
+      id: rule.id,
+      label: rule.label,
+      filterQuery: rule.filterQuery,
+      targetProfile: rule.targetProfile,
+    }));
+}
 
 /**
  * Computes weekly set distribution across 17 true intra-muscular functional divisions

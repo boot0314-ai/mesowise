@@ -110,6 +110,12 @@ import {
   type ScheduleReconcileResult,
 } from '../engine/scheduleCoach';
 import {
+  analyzeWorkoutImprovements,
+  autoPairAntagonistSupersets,
+  type SwapImpactReport,
+  type WorkoutImprovementAction,
+} from '../engine/swapImpact';
+import {
   evaluateAutoDownSet,
   generateWarmupSets,
   getEffectiveExerciseIncrement,
@@ -292,6 +298,7 @@ export function WorkoutScreen({
     sessionExerciseId: string;
     exercise: ExerciseDefinition;
     painJoint?: JointRegion;
+    initialQuery?: string;
   } | null>(null);
   const [painTarget, setPainTarget] = useState<{
     sessionExerciseId: string;
@@ -333,6 +340,7 @@ export function WorkoutScreen({
   const [checkInTime, setCheckInTime] = useState<'full' | 30 | 20>('full');
   const [checkInFlare, setCheckInFlare] = useState<JointRegion | null>(null);
   const [coachToast, setCoachToast] = useState<string | null>(null);
+  const [improvementsOpen, setImprovementsOpen] = useState<boolean>(false);
 
   const activeSession = useMemo(() => {
     if (weekSessions.length === 0) return null;
@@ -358,6 +366,7 @@ export function WorkoutScreen({
     setExpressPickerOpen(false);
     setVoiceBarOpen(false);
     setCoachCheckInOpen(false);
+    setImprovementsOpen(false);
   }, [activeSession?.id]);
 
   useEffect(() => {
@@ -539,7 +548,11 @@ export function WorkoutScreen({
     setConfirmRemoveExId(null);
   };
 
-  const addExerciseToSession = (exercise: ExerciseDefinition) => {
+  const addExerciseToSession = (
+    exercise: ExerciseDefinition,
+    setsCount = 3,
+    customCoachNote?: string
+  ) => {
     const safety = assessExerciseSafety(exercise, profile, painHistory);
     const adjRange = getAgeAdjustedRepRange(
       exercise.defaultRepRange,
@@ -552,6 +565,7 @@ export function WorkoutScreen({
       : activeSession.targetRir;
     const seed = getSeedWeightFromHistory(exercise.id, allMesocycles, inc, 1.0);
     const seedWt = seed?.weight ?? 0;
+    const safeSets = Math.max(1, Math.min(5, Math.round(setsCount)));
 
     const newSlot: SessionExercise = {
       id: `ex-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -561,15 +575,17 @@ export function WorkoutScreen({
       targetMinReps: adjRange.min,
       targetMaxReps: adjRange.max,
       increment: inc,
-      startNumSets: 3,
-      numSets: 3,
+      startNumSets: safeSets,
+      numSets: safeSets,
       lastWeight: seedWt > 0 ? seedWt : null,
       weightIncreasedThisWeek: false,
       eccentricOverride: safety.level !== 'safe' ? safety.tempoCue : undefined,
-      coachNote: seed
-        ? `Added to session: auto-seeded from prior log (${seed.sourceLabel}) @ ${targetRir} RIR.`
-        : `Added to session: ${adjRange.min}–${adjRange.max} reps @ ${targetRir} RIR.`,
-      sets: Array.from({ length: 3 }, (_, idx) => ({
+      coachNote:
+        customCoachNote ??
+        (seed
+          ? `Added to session: auto-seeded from prior log (${seed.sourceLabel}) @ ${targetRir} RIR.`
+          : `Added to session: ${adjRange.min}–${adjRange.max} reps @ ${targetRir} RIR.`),
+      sets: Array.from({ length: safeSets }, (_, idx) => ({
         id: `set-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
         setNumber: idx + 1,
         side: 'both',
@@ -1694,9 +1710,75 @@ export function WorkoutScreen({
           const resMsg = onExecuteCoachAction(action);
           if (resMsg) setCoachToast(resMsg);
         };
+        const workoutImprovements = analyzeWorkoutImprovements(
+          activeSession,
+          weekSessions,
+          allExercises,
+          profile,
+          painHistory
+        );
+        const warningImprovementsCount = workoutImprovements.filter(
+          (im) => im.severity === 'warning'
+        ).length;
+        const runImprovementAction = (action: WorkoutImprovementAction) => {
+          switch (action.type) {
+            case 'add_exercise': {
+              addExerciseToSession(action.exercise, action.sets, action.reason);
+              setCoachToast(
+                `Added ${action.exercise.name} (${action.sets} sets) to today's workout.`
+              );
+              break;
+            }
+            case 'swap_slot': {
+              handleSwapExercise(action.sessionExerciseId, action.replacement, action.reason);
+              setCoachToast(`Swapped to ${action.replacement.name} for today.`);
+              break;
+            }
+            case 'open_swap_filtered': {
+              setSwapTarget({
+                sessionExerciseId: action.sessionExerciseId,
+                exercise: action.exercise,
+                initialQuery: action.filterQuery,
+              });
+              break;
+            }
+            case 'reorder_joints': {
+              const optimized = optimizeSessionOrderForJoints(
+                activeSession.exercises,
+                allExercises,
+                profile
+              );
+              if (optimized.changed) {
+                onUpdateSession({ ...activeSession, exercises: optimized.exercises });
+                setCoachToast(
+                  optimized.summary ||
+                    'Reordered today’s lifts to warm flagged joints before compounds.'
+                );
+              }
+              break;
+            }
+            case 'pair_supersets': {
+              const paired = autoPairAntagonistSupersets(activeSession, allExercises);
+              if (paired.pairsCreated > 0) {
+                onUpdateSession(paired.session);
+                setCoachToast(
+                  `Paired ${paired.pairsCreated} antagonist superset${paired.pairsCreated > 1 ? 's' : ''} — saves ~${paired.pairsCreated * 5} min with 1-tap Undo.`
+                );
+              }
+              break;
+            }
+          }
+        };
         const displayedCoachToast = coachToast ?? externalCoachToast;
 
-        if (!topDirective && !canCheckIn && !displayedCoachToast) return null;
+        if (
+          !topDirective &&
+          !canCheckIn &&
+          !displayedCoachToast &&
+          workoutImprovements.length === 0
+        ) {
+          return null;
+        }
 
         return (
           <div className="rounded-3xl border border-emerald-500/35 bg-[#141923] p-4 space-y-3">
@@ -1930,6 +2012,108 @@ export function WorkoutScreen({
                     </button>
                   )}
                 </div>
+              </div>
+            )}
+
+            {/* Live Workout-Page Coverage Warnings & Interactive Improvement Suggestions */}
+            {workoutImprovements.length > 0 && (
+              <div
+                className={`rounded-2xl border p-3 space-y-2.5 ${
+                  warningImprovementsCount > 0
+                    ? 'border-amber-500/45 bg-amber-500/8'
+                    : 'border-slate-700 bg-[#0B0E14]'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setImprovementsOpen((o) => !o)}
+                  className="flex min-h-[40px] w-full items-center justify-between gap-2 text-left"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {warningImprovementsCount > 0 ? (
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                    ) : (
+                      <Sparkles className="h-4 w-4 shrink-0 text-emerald-400" />
+                    )}
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-bold text-white">
+                        {warningImprovementsCount > 0
+                          ? `${warningImprovementsCount} Coverage / Safety Alert${warningImprovementsCount > 1 ? 's' : ''} Today`
+                          : `${workoutImprovements.length} Workout Improvement${workoutImprovements.length > 1 ? 's' : ''} Available`}
+                      </div>
+                      {!improvementsOpen && (
+                        <div className="truncate text-[11px] text-slate-300">
+                          {workoutImprovements[0].title}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                        warningImprovementsCount > 0
+                          ? 'bg-amber-500/25 text-amber-200'
+                          : 'bg-emerald-500/18 text-emerald-300'
+                      }`}
+                    >
+                      {workoutImprovements.length}
+                    </span>
+                    {improvementsOpen ? (
+                      <ChevronUp className="h-4 w-4 text-slate-400" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 text-slate-400" />
+                    )}
+                  </div>
+                </button>
+
+                {improvementsOpen && (
+                  <div className="space-y-2 border-t border-white/[0.08] pt-2.5">
+                    {workoutImprovements.map((imp) => (
+                      <div
+                        key={imp.id}
+                        className={`rounded-xl border p-2.5 text-xs space-y-2 ${
+                          imp.severity === 'warning'
+                            ? 'border-amber-500/40 bg-[#0B0E14]'
+                            : 'border-slate-800 bg-[#141923]'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="font-bold text-white">{imp.title}</span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              imp.severity === 'warning'
+                                ? 'bg-amber-500/20 text-amber-200'
+                                : 'bg-emerald-500/18 text-emerald-300'
+                            }`}
+                          >
+                            {imp.badge}
+                          </span>
+                        </div>
+                        <p className="text-[11.5px] leading-relaxed text-slate-300">
+                          {imp.detail}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => runImprovementAction(imp.primaryAction.action)}
+                            className="flex h-10 flex-1 min-w-[140px] items-center justify-center rounded-xl bg-emerald-500 px-3 text-xs font-bold text-slate-950"
+                          >
+                            {imp.primaryAction.label}
+                          </button>
+                          {imp.secondaryAction && (
+                            <button
+                              type="button"
+                              onClick={() => runImprovementAction(imp.secondaryAction!.action)}
+                              className="flex h-10 items-center justify-center rounded-xl border border-slate-600 bg-[#141923] px-3 text-xs font-bold text-slate-100"
+                            >
+                              {imp.secondaryAction.label}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -3954,13 +4138,31 @@ export function WorkoutScreen({
           allExercises={allExercises}
           profile={profile}
           painHistory={painHistory}
+          weekSessions={weekSessions}
+          activeSessionId={activeSession.id}
+          sessionExerciseId={swapTarget.sessionExerciseId}
           initialPainJoint={swapTarget.painJoint}
-          onSelectSwap={(rep, reason, scope: SwapScope) => {
+          initialQuery={swapTarget.initialQuery}
+          onSelectSwap={(
+            rep,
+            reason,
+            scope: SwapScope,
+            impact?: SwapImpactReport
+          ) => {
             if (scope === 'week') {
               onApplyGlobalSwap(swapTarget.exercise.id, rep, reason);
               setSwapTarget(null);
             } else {
               handleSwapExercise(swapTarget.sessionExerciseId, rep, reason);
+            }
+            if (impact && impact.lostDivisions.length > 0) {
+              const lostNames = impact.lostDivisions.map((d) => d.label).join(', ');
+              setCoachToast(
+                `Swapped to ${rep.name} — Heads-Up: ${lostNames} now has 0 sets this week. Tap quick-fix below to cover it!`
+              );
+              setImprovementsOpen(true);
+            } else if (impact) {
+              setCoachToast(`Smart Swap → ${rep.name}: ${impact.badgeLabel}`);
             }
           }}
           onClose={() => setSwapTarget(null)}
@@ -4125,6 +4327,7 @@ export function WorkoutScreen({
           allExercises={allExercises}
           profile={profile}
           painHistory={painHistory}
+          weekSessions={weekSessions}
           onSelect={addExerciseToSession}
           onClose={() => setShowExercisePicker(false)}
         />

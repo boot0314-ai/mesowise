@@ -407,11 +407,12 @@ describe('Analytics, Plate Calculator, Structural Balance & CSV Export', () => {
     expect(w2Day0.exercises[1].supersetGroup).toBe('A');
   });
 
-  it('validates 142 unique exercises (including 56 dumbbell movements across all muscles), auto-seeds Week 1 weights, and summarizes block e1RM gains', () => {
+  it('validates 143 unique exercises (including 56 dumbbell movements across all muscles), auto-seeds Week 1 weights, and summarizes block e1RM gains', () => {
     const uniqueIds = new Set(BUILTIN_EXERCISES.map((e) => e.id));
-    expect(BUILTIN_EXERCISES.length).toBe(142);
-    expect(uniqueIds.size).toBe(142);
+    expect(BUILTIN_EXERCISES.length).toBe(143);
+    expect(uniqueIds.size).toBe(143);
     expect(BUILTIN_EXERCISES.some((e) => e.id === 'flat_db_fly')).toBe(true);
+    expect(BUILTIN_EXERCISES.some((e) => e.id === 'high_to_low_cable_fly')).toBe(true);
     const dbExercises = BUILTIN_EXERCISES.filter((e) => e.equipment === 'dumbbell');
     expect(dbExercises.length).toBeGreaterThanOrEqual(55);
     for (const muscle of ALL_MUSCLES) {

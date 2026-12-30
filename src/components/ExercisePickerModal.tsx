@@ -1,4 +1,4 @@
-import { Plus, Search, ShieldCheck, X } from 'lucide-react';
+import { Plus, Search, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
   ALL_EQUIPMENT,
@@ -12,11 +12,16 @@ import {
 } from '../engine/hypertrophyScience';
 import { assessExerciseSafety } from '../engine/injuryAdvisor';
 import {
+  getDormantDivisionsMap,
+  getExerciseDormantMatches,
+} from '../engine/swapImpact';
+import {
   AthleteProfile,
   EquipmentType,
   ExerciseDefinition,
   MuscleGroup,
   PainEvent,
+  WorkoutSession,
 } from '../types/models';
 import { SafetyBadge, SfrBadge } from './SafetyBadge';
 
@@ -24,6 +29,7 @@ interface ExercisePickerModalProps {
   allExercises: ExerciseDefinition[];
   profile: AthleteProfile;
   painHistory: PainEvent[];
+  weekSessions?: WorkoutSession[];
   title?: string;
   subtitle?: string;
   onSelect: (exercise: ExerciseDefinition) => void;
@@ -34,6 +40,7 @@ export function ExercisePickerModal({
   allExercises,
   profile,
   painHistory,
+  weekSessions = [],
   title = 'Choose Exercise',
   subtitle = 'Add To Active Session',
   onSelect,
@@ -44,6 +51,12 @@ export function ExercisePickerModal({
   const [equip, setEquip] = useState<EquipmentType | 'all'>('all');
   const [bioProfile, setBioProfile] = useState<ResistanceProfile | 'all'>('all');
   const [safeOnly, setSafeOnly] = useState(true);
+  const [fillsGapsOnly, setFillsGapsOnly] = useState(false);
+
+  const dormantMap = useMemo(
+    () => getDormantDivisionsMap(weekSessions, allExercises),
+    [weekSessions, allExercises]
+  );
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -52,8 +65,9 @@ export function ExercisePickerModal({
         ex,
         safety: assessExerciseSafety(ex, profile, painHistory),
         bio: classifyExerciseBiomechanics(ex),
+        filledGaps: getExerciseDormantMatches(ex, dormantMap),
       }))
-      .filter(({ ex, safety, bio }) => {
+      .filter(({ ex, safety, bio, filledGaps }) => {
         if (q) {
           const hay = [
             ex.name,
@@ -61,6 +75,7 @@ export function ExercisePickerModal({
             EQUIPMENT_LABELS[ex.equipment],
             bio.regionTag,
             bio.profileLabel,
+            ...filledGaps,
           ]
             .join(' ')
             .toLowerCase();
@@ -70,10 +85,26 @@ export function ExercisePickerModal({
         if (equip !== 'all' && ex.equipment !== equip) return false;
         if (bioProfile !== 'all' && bio.profile !== bioProfile) return false;
         if (safeOnly && (safety.level === 'avoid' || safety.level === 'caution')) return false;
+        if (fillsGapsOnly && filledGaps.length === 0) return false;
         return true;
       })
-      .sort((a, b) => b.ex.sfrScore - a.ex.sfrScore);
-  }, [allExercises, profile, painHistory, query, muscle, equip, bioProfile, safeOnly]);
+      .sort((a, b) => {
+        const gapDiff = b.filledGaps.length - a.filledGaps.length;
+        if (fillsGapsOnly && gapDiff !== 0) return gapDiff;
+        return b.ex.sfrScore - a.ex.sfrScore;
+      });
+  }, [
+    allExercises,
+    profile,
+    painHistory,
+    query,
+    muscle,
+    equip,
+    bioProfile,
+    safeOnly,
+    fillsGapsOnly,
+    dormantMap,
+  ]);
 
   return (
     <div
@@ -159,16 +190,32 @@ export function ExercisePickerModal({
               <ShieldCheck className="h-3.5 w-3.5" />
               Joint Safe
             </button>
+            {dormantMap.size > 0 && (
+              <button
+                type="button"
+                onClick={() => setFillsGapsOnly((v) => !v)}
+                className={`flex h-9 items-center gap-1 rounded-xl border px-2.5 text-xs font-bold ${
+                  fillsGapsOnly
+                    ? 'border-violet-400 bg-violet-500/20 text-violet-200'
+                    : 'border-slate-700 bg-[#0B0E14] text-slate-300'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5 text-violet-400" />
+                Fills Gaps ({dormantMap.size})
+              </button>
+            )}
           </div>
         </div>
 
         <div className="flex-1 space-y-2 overflow-y-auto p-4">
-          {results.map(({ ex, safety, bio }) => (
+          {results.map(({ ex, safety, bio, filledGaps }) => (
             <button
               key={ex.id}
               type="button"
               onClick={() => onSelect(ex)}
-              className="w-full rounded-2xl border border-[#1E2635] bg-[#0B0E14] p-3 text-left transition hover:border-emerald-500/45"
+              className={`w-full rounded-2xl border bg-[#0B0E14] p-3 text-left transition hover:border-emerald-500/45 ${
+                filledGaps.length > 0 ? 'border-violet-500/35' : 'border-[#1E2635]'
+              }`}
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
@@ -182,6 +229,12 @@ export function ExercisePickerModal({
                 </span>
               </div>
               <div className="mt-2 flex flex-wrap gap-1.5">
+                {filledGaps.length > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-violet-400/40 bg-violet-500/18 px-2 py-0.5 text-[10px] font-bold text-violet-200">
+                    <Sparkles className="h-3 w-3" />
+                    Fills {filledGaps[0]} ✓
+                  </span>
+                )}
                 <SfrBadge score={ex.sfrScore} />
                 <SafetyBadge level={safety.level} />
                 <span
