@@ -1143,10 +1143,11 @@ export function App() {
           action.exercise,
           action.sets,
           action.reason,
-          jumpToWorkout
+          jumpToWorkout,
+          true
         );
         if (jumpToWorkout) switchedToWorkout = true;
-        msg = `Added ${action.exercise.name} (${action.sets} sets) to today's workout.`;
+        msg = `Added ${action.exercise.name} (${action.sets} sets · Today Bonus) — next week stays clean.`;
         break;
       }
       case 'start_early_deload': {
@@ -1315,15 +1316,21 @@ export function App() {
     exercise: ExerciseDefinition,
     setsCount = 3,
     customCoachNote?: string,
-    switchToWorkoutTab = true
+    switchToWorkoutTab = true,
+    isOneOffBonus = false
   ) => {
     if (!activeMeso) return;
     const weekSessions = activeMeso.sessions
       .filter((s) => s.weekNumber === activeMeso.currentWeek)
       .sort((a, b) => a.dayIndex - b.dayIndex);
+    const selectedSess = selectedWorkoutSessionId
+      ? weekSessions.find((s) => s.id === selectedWorkoutSessionId)
+      : undefined;
     const targetSession =
-      (selectedWorkoutSessionId
-        ? weekSessions.find((s) => s.id === selectedWorkoutSessionId)
+      (selectedSess &&
+      selectedSess.status !== 'completed' &&
+      selectedSess.status !== 'skipped'
+        ? selectedSess
         : undefined) ??
       weekSessions.find((s) => s.status !== 'completed' && s.status !== 'skipped') ??
       weekSessions[0];
@@ -1355,6 +1362,7 @@ export function App() {
       numSets: safeSets,
       lastWeight: seedWt > 0 ? seedWt : null,
       weightIncreasedThisWeek: false,
+      isOneOffBonus: isOneOffBonus || undefined,
       eccentricOverride: safety.level !== 'safe' ? safety.tempoCue : undefined,
       coachNote:
         customCoachNote ??

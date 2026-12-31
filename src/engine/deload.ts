@@ -647,10 +647,12 @@ export function generateNextMesocycle(
   const daySessions: WorkoutSession[] = Array.from(latestByDay.entries())
     .sort(([dayA], [dayB]) => dayA - dayB)
     .map(([canonicalDay, refSess]) => {
-      const baseExercises =
+      const rawBaseExercises =
         refSess.preAdapterExercises && refSess.preAdapterExercises.length > 0
           ? refSess.preAdapterExercises
           : refSess.exercises;
+      const nonBonus = rawBaseExercises.filter((e) => !e.isOneOffBonus);
+      const baseExercises = nonBonus.length > 0 ? nonBonus : rawBaseExercises;
       const exercises: SessionExercise[] = baseExercises.map((prevEx) => {
         let def = byId.get(prevEx.exerciseId);
         let swappedFromId: string | undefined;

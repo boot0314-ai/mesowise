@@ -300,6 +300,8 @@ export interface SessionExercise {
   pumpRating?: 1 | 2 | 3 | 4 | 5;
   /** Optional 1-tap joint wear / axial fatigue rating (1-5) for personal SFR decay & retirement */
   jointFatigueRating?: 1 | 2 | 3 | 4 | 5;
+  /** True when added as a same-day Coach quick-fix/finisher so it won't permanently bloat Week 2+ unless promoted */
+  isOneOffBonus?: boolean;
 }
 
 export interface WorkoutSession {

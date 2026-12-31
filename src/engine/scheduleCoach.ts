@@ -22,12 +22,13 @@ import {
   analyzeIntraMuscularDivisions,
   analyzePersonalSfrCurves,
   forecastAutoDeload,
+  getExerciseFunctionalDivisions,
 } from './biomechanicsLab';
 import { buildTimedExpressSession } from './coachingSuite';
 import { buildRecoverySession } from './deload';
 import { checkMuscleRecoverySpacing, shouldSuggestDeloadOrRecovery } from './feedback';
-import { classifyExerciseBiomechanics } from './hypertrophyScience';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from './injuryAdvisor';
+import { getAdaptedLandmarks, getSessionVolumeBudget } from './landmarks';
 import { auditWeeklyJointLoad, detectStaleOrPainfulExercises } from './proCoach';
 import {
   generateWarmupSets,
@@ -1018,87 +1019,91 @@ export function buildHandsOnCoachDirectives({
     }
   }
 
-  // 6. Dormant Intra-Muscular Fiber Division -> 1-Tap Add to Today's Workout
+  // 6. Dormant Intra-Muscular Fiber Division -> Volume-Guarded Same-Split Quick-Fix (never breaks split spacing or caps!)
   if (
     activeSession &&
     activeSession.status !== 'completed' &&
     activeSession.status !== 'skipped' &&
     !activeSession.isDeload &&
-    !activeSession.isRecoverySession &&
-    activeSession.exercises.length < 8
+    !activeSession.isRecoverySession
   ) {
-    const divisions = analyzeIntraMuscularDivisions(currentWeekSessions, allExercises);
-    const existingIds = new Set(activeSession.exercises.map((e) => e.exerciseId));
-    const equipSet = new Set(profile.equipment);
-    // Prioritize dormant divisions belonging to muscles already trained today
-    const todayMuscles = new Set(activeSession.exercises.map((e) => e.muscle));
-    const dormantCandidate =
-      divisions
-        .filter((row) => todayMuscles.has(row.muscle))
+    const budget = getSessionVolumeBudget(profile);
+    const totalWorking = activeSession.exercises.reduce(
+      (sum, ex) =>
+        sum + (ex.sets.filter((s) => !s.isWarmup && !s.isDownSet).length || ex.numSets),
+      0
+    );
+    const hasSessionHeadroom =
+      activeSession.exercises.length < budget.maxExercises &&
+      totalWorking + 2 <= budget.maxTotalWorkingSets;
+
+    if (hasSessionHeadroom) {
+      const divisions = analyzeIntraMuscularDivisions(currentWeekSessions, allExercises);
+      const existingIds = new Set(activeSession.exercises.map((e) => e.exerciseId));
+      const equipSet = new Set(profile.equipment);
+      // Strictly match muscles already scheduled TODAY so we never violate 48-72h split recovery spacing
+      const todayMuscles = new Set(activeSession.exercises.map((e) => e.muscle));
+      const dormantCandidate = divisions
+        .filter((row) => {
+          if (!todayMuscles.has(row.muscle)) return false;
+          const todaySetsForMuscle = activeSession.exercises
+            .filter((e) => e.muscle === row.muscle)
+            .reduce(
+              (sum, e) =>
+                sum + (e.sets.filter((s) => !s.isWarmup && !s.isDownSet).length || e.numSets),
+              0
+            );
+          const lm = getAdaptedLandmarks(row.muscle, profile);
+          return (
+            todaySetsForMuscle + 2 <= budget.maxSetsPerMuscle &&
+            row.totalSets + 2 <= lm.mrv
+          );
+        })
         .flatMap((row) =>
           row.divisions
             .filter((d) => d.status === 'dormant')
             .map((d) => ({ row, div: d }))
-        )[0] ??
-      divisions.flatMap((row) =>
-        row.divisions
-          .filter((d) => d.status === 'dormant')
-          .map((d) => ({ row, div: d }))
-      )[0];
+        )[0];
 
-    if (dormantCandidate) {
-      const q = (dormantCandidate.div.filterQuery ?? '').toLowerCase();
-      const targetProf = dormantCandidate.div.targetProfile;
-      const matchedEx = allExercises
-        .filter((e) => {
-          if (e.primaryMuscle !== dormantCandidate.row.muscle || existingIds.has(e.id)) {
-            return false;
-          }
-          const bio = classifyExerciseBiomechanics(e);
-          const queryMatch =
-            !q ||
-            bio.regionTag.toLowerCase().includes(q) ||
-            e.name.toLowerCase().includes(q) ||
-            e.formNotes.toLowerCase().includes(q) ||
-            e.swapGroup.toLowerCase().includes(q);
-          const profileMatch =
-            targetProf === 'all' || bio.profile === targetProf;
-          return queryMatch || profileMatch;
-        })
-        .map((ex) => {
-          const bio = classifyExerciseBiomechanics(ex);
-          const safety = assessExerciseSafety(ex, profile, painHistory);
-          const exactHit = q && bio.regionTag.toLowerCase().includes(q) ? 35 : 0;
-          const profHit =
-            targetProf !== 'all' && bio.profile === targetProf ? 20 : 0;
-          const score =
-            exactHit +
-            profHit +
-            ex.sfrScore * 4 +
-            (equipSet.has(ex.equipment) ? 30 : -30) +
-            (safety.level === 'safe' ? 25 : safety.level === 'modify' ? 10 : -50);
-          return { ex, score, safety };
-        })
-        .filter((c) => c.safety.level !== 'avoid')
-        .sort((a, b) => b.score - a.score)[0];
+      if (dormantCandidate) {
+        const matchedEx = allExercises
+          .filter((e) => {
+            if (e.primaryMuscle !== dormantCandidate.row.muscle || existingIds.has(e.id)) {
+              return false;
+            }
+            return getExerciseFunctionalDivisions(e).some(
+              (d) => d.id === dormantCandidate.div.id
+            );
+          })
+          .map((ex) => {
+            const safety = assessExerciseSafety(ex, profile, painHistory);
+            const score =
+              ex.sfrScore * 5 +
+              (equipSet.has(ex.equipment) ? 30 : -30) +
+              (safety.level === 'safe' ? 25 : safety.level === 'modify' ? 10 : -50);
+            return { ex, score, safety };
+          })
+          .filter((c) => c.safety.level !== 'avoid')
+          .sort((a, b) => b.score - a.score)[0];
 
-      if (matchedEx) {
-        directives.push({
-          id: `dormant-${dormantCandidate.div.id}`,
-          priority: 'medium',
-          badge: 'Fiber Gap Quick-Fix',
-          title: `Target Dormant ${dormantCandidate.div.label}`,
-          message: `${dormantCandidate.row.muscleLabel} (${dormantCandidate.div.label}) has 0 sets this week. Add 2 high-SFR sets of ${matchedEx.ex.name} to today's workout.`,
-          primaryButton: {
-            label: `+ Add ${matchedEx.ex.name} (2 sets)`,
-            action: {
-              type: 'add_exercise_today',
-              exercise: matchedEx.ex,
-              sets: 2,
-              reason: `Coach Fiber Gap Quick-Fix: targets dormant ${dormantCandidate.div.label}.`,
+        if (matchedEx) {
+          directives.push({
+            id: `dormant-${dormantCandidate.div.id}`,
+            priority: 'medium',
+            badge: 'Today Bonus • Cap Safe',
+            title: `Target Dormant ${dormantCandidate.div.label}`,
+            message: `${dormantCandidate.row.muscleLabel} (${dormantCandidate.div.label}) has 0 sets this week and today has volume headroom (${totalWorking}/${budget.maxTotalWorkingSets} sets). Add 2 bonus sets of ${matchedEx.ex.name} (today only).`,
+            primaryButton: {
+              label: `+ Add ${matchedEx.ex.name} (2 sets · Today Only)`,
+              action: {
+                type: 'add_exercise_today',
+                exercise: matchedEx.ex,
+                sets: 2,
+                reason: `Today Bonus: targets dormant ${dormantCandidate.div.label}.`,
+              },
             },
-          },
-        });
+          });
+        }
       }
     }
   }

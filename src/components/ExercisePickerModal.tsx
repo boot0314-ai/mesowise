@@ -1,4 +1,4 @@
-import { Plus, Search, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, Plus, Search, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
   ALL_EQUIPMENT,
@@ -14,6 +14,7 @@ import { assessExerciseSafety } from '../engine/injuryAdvisor';
 import {
   getDormantDivisionsMap,
   getExerciseDormantMatches,
+  getSessionVolumeStatus,
 } from '../engine/swapImpact';
 import {
   AthleteProfile,
@@ -30,6 +31,7 @@ interface ExercisePickerModalProps {
   profile: AthleteProfile;
   painHistory: PainEvent[];
   weekSessions?: WorkoutSession[];
+  currentSession?: WorkoutSession;
   title?: string;
   subtitle?: string;
   onSelect: (exercise: ExerciseDefinition) => void;
@@ -41,6 +43,7 @@ export function ExercisePickerModal({
   profile,
   painHistory,
   weekSessions = [],
+  currentSession,
   title = 'Choose Exercise',
   subtitle = 'Add To Active Session',
   onSelect,
@@ -57,6 +60,16 @@ export function ExercisePickerModal({
     () => getDormantDivisionsMap(weekSessions, allExercises),
     [weekSessions, allExercises]
   );
+  const sessionVolStatus = useMemo(
+    () => (currentSession ? getSessionVolumeStatus(currentSession, profile) : null),
+    [currentSession, profile]
+  );
+  const nearOrOverCap =
+    sessionVolStatus !== null &&
+    (sessionVolStatus.isOverBudget ||
+      sessionVolStatus.exerciseCount >= sessionVolStatus.budget.maxExercises ||
+      sessionVolStatus.totalWorkingSets + 2 >
+        sessionVolStatus.budget.maxTotalWorkingSets);
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -132,6 +145,19 @@ export function ExercisePickerModal({
         </div>
 
         <div className="space-y-2.5 border-b border-[#1E2635] p-4">
+          {nearOrOverCap && sessionVolStatus && (
+            <div className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/12 px-3 py-2 text-[11px] text-amber-100">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+              <span>
+                <strong>Volume Cap Heads-Up:</strong> Today already has{' '}
+                {sessionVolStatus.exerciseCount} exercises (
+                {sessionVolStatus.totalWorkingSets}/
+                {sessionVolStatus.budget.maxTotalWorkingSets} optimal sets). Adding more may
+                trigger diminishing returns — consider <strong>Swapping</strong> an existing
+                lift instead.
+              </span>
+            </div>
+          )}
           <div className="relative">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input

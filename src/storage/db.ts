@@ -273,10 +273,12 @@ export function exportMesoToShareCode(meso: Mesocycle): string {
       : meso.sessions.filter((s) => s.weekNumber === meso.currentWeek);
 
   const days: TemplateDay[] = sourceSessions.map((sess) => {
-    const baseExercises =
+    const rawBase =
       sess.preAdapterExercises && sess.preAdapterExercises.length > 0
         ? sess.preAdapterExercises
         : sess.exercises;
+    const nonBonus = rawBase.filter((e) => !e.isOneOffBonus);
+    const baseExercises = nonBonus.length > 0 ? nonBonus : rawBase;
     return {
       dayName: sess.dayName
         .replace(/^Rescheduled:\s*/i, '')

@@ -111,6 +111,44 @@ export function getMaxSessionSetsPerMuscle(
   return MAX_SESSION_SETS_BY_AGE[profile.ageTier];
 }
 
+export interface SessionVolumeBudget {
+  maxExercises: number;
+  maxTotalWorkingSets: number;
+  maxSetsPerMuscle: number;
+}
+
+const SESSION_BUDGET_BY_AGE: Record<AgeTier, SessionVolumeBudget> = {
+  under_35: { maxExercises: 7, maxTotalWorkingSets: 22, maxSetsPerMuscle: 10 },
+  '35_49': { maxExercises: 6, maxTotalWorkingSets: 20, maxSetsPerMuscle: 8 },
+  '50_64': { maxExercises: 6, maxTotalWorkingSets: 16, maxSetsPerMuscle: 6 },
+  '65_plus': { maxExercises: 5, maxTotalWorkingSets: 14, maxSetsPerMuscle: 5 },
+};
+
+/**
+ * Pelland et al. (2024/2025) + Masters CNS/tendon single-session productive volume caps.
+ * Prevents interactive coach suggestions from pushing a workout into junk-volume territory.
+ */
+export function getSessionVolumeBudget(
+  profile: Pick<AthleteProfile, 'ageTier' | 'targetSessionMinutes'>
+): SessionVolumeBudget {
+  const base = SESSION_BUDGET_BY_AGE[profile.ageTier];
+  if (profile.targetSessionMinutes && profile.targetSessionMinutes <= 30) {
+    return {
+      maxExercises: Math.min(base.maxExercises, 4),
+      maxTotalWorkingSets: Math.min(base.maxTotalWorkingSets, 12),
+      maxSetsPerMuscle: Math.min(base.maxSetsPerMuscle, 4),
+    };
+  }
+  if (profile.targetSessionMinutes && profile.targetSessionMinutes <= 45) {
+    return {
+      maxExercises: Math.min(base.maxExercises, 5),
+      maxTotalWorkingSets: Math.min(base.maxTotalWorkingSets, 15),
+      maxSetsPerMuscle: base.maxSetsPerMuscle,
+    };
+  }
+  return base;
+}
+
 /**
  * Returns the per-exercise working set cap for safe progressive volume.
  */

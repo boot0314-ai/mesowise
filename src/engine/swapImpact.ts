@@ -9,7 +9,11 @@ import {
   SafetyAssessment,
   WorkoutSession,
 } from '../types/models';
-import { analyzeStructuralBalance, areExercisesAntagonistSafe } from './analytics';
+import {
+  analyzeStructuralBalance,
+  areExercisesAntagonistSafe,
+  calculateWeeklyEffectiveVolume,
+} from './analytics';
 import {
   analyzeIntraMuscularDivisions,
   assessAnthropometryFit,
@@ -24,6 +28,7 @@ import {
   needsJointWarmingReorder,
   recommendJointFriendlySwaps,
 } from './injuryAdvisor';
+import { getAdaptedLandmarks, getSessionVolumeBudget } from './landmarks';
 
 export interface DivisionTag {
   muscle: MuscleGroup;
@@ -493,6 +498,7 @@ export type WorkoutImprovementAction =
       exercise: ExerciseDefinition;
       sets: number;
       reason: string;
+      isOneOffBonus?: boolean;
     }
   | {
       type: 'swap_slot';
@@ -507,7 +513,8 @@ export type WorkoutImprovementAction =
       filterQuery: string;
     }
   | { type: 'reorder_joints' }
-  | { type: 'pair_supersets' };
+  | { type: 'pair_supersets' }
+  | { type: 'trim_excess_volume' };
 
 export interface WorkoutImprovementItem {
   id: string;
@@ -520,9 +527,193 @@ export interface WorkoutImprovementItem {
 }
 
 /**
- * Scans the active workout in context of the entire week right on the Workout screen
- * so lifters immediately see regional/fiber gaps, stretch upgrades, joint-warming order,
- * structural balance fixes, and time-saving antagonist supersets with 1-tap fixes.
+ * Computes current working-set load vs. age- & duration-adapted productive session caps.
+ */
+export function getSessionVolumeStatus(
+  session: WorkoutSession,
+  profile: Pick<AthleteProfile, 'ageTier' | 'targetSessionMinutes'>
+): {
+  exerciseCount: number;
+  totalWorkingSets: number;
+  setsByMuscle: Map<MuscleGroup, number>;
+  budget: ReturnType<typeof getSessionVolumeBudget>;
+  overloadedMuscles: { muscle: MuscleGroup; sets: number; cap: number }[];
+  isOverExerciseCap: boolean;
+  isOverSetCap: boolean;
+  isOverBudget: boolean;
+} {
+  const budget = getSessionVolumeBudget(profile);
+  const setsByMuscle = new Map<MuscleGroup, number>();
+  let totalWorkingSets = 0;
+
+  for (const ex of session.exercises) {
+    const workingCount =
+      ex.sets.filter((s) => !s.isWarmup && !s.isDownSet).length || ex.numSets;
+    totalWorkingSets += workingCount;
+    setsByMuscle.set(ex.muscle, (setsByMuscle.get(ex.muscle) ?? 0) + workingCount);
+  }
+
+  const overloadedMuscles: { muscle: MuscleGroup; sets: number; cap: number }[] = [];
+  for (const [muscle, sets] of setsByMuscle.entries()) {
+    if (sets > budget.maxSetsPerMuscle) {
+      overloadedMuscles.push({ muscle, sets, cap: budget.maxSetsPerMuscle });
+    }
+  }
+
+  const exerciseCount = session.exercises.length;
+  const isOverExerciseCap = exerciseCount > budget.maxExercises;
+  const isOverSetCap = totalWorkingSets > budget.maxTotalWorkingSets;
+  const isOverBudget =
+    isOverExerciseCap || isOverSetCap || overloadedMuscles.length > 0;
+
+  return {
+    exerciseCount,
+    totalWorkingSets,
+    setsByMuscle,
+    budget,
+    overloadedMuscles,
+    isOverExerciseCap,
+    isOverSetCap,
+    isOverBudget,
+  };
+}
+
+/**
+ * Science-aligned Junk-Volume Trimmer:
+ * Trims uncompleted excess sets (or uncompleted one-off bonus exercises first, then lowest-SFR
+ * uncompleted sets down to 2 sets) to bring a bloated workout back within Pelland / Masters caps
+ * with full 1-tap Undo via `preAdapterExercises`.
+ */
+export function trimExcessSessionVolume(
+  session: WorkoutSession,
+  allExercises: ExerciseDefinition[],
+  profile: Pick<AthleteProfile, 'ageTier' | 'targetSessionMinutes'>
+): { session: WorkoutSession; setsTrimmed: number; removedBonusCount: number } {
+  const byId = new Map(allExercises.map((e) => [e.id, e]));
+  const budget = getSessionVolumeBudget(profile);
+
+  let workingList = session.exercises.map((ex) => ({
+    ...ex,
+    sets: ex.sets.map((s) => ({ ...s })),
+  }));
+  let setsTrimmed = 0;
+  let removedBonusCount = 0;
+
+  const getWorkingCount = (ex: WorkoutSession['exercises'][number]) =>
+    ex.sets.filter((s) => !s.isWarmup && !s.isDownSet).length;
+  const getTotalWorking = () =>
+    workingList.reduce((acc, ex) => acc + getWorkingCount(ex), 0);
+  const getMuscleWorking = (m: MuscleGroup) =>
+    workingList
+      .filter((ex) => ex.muscle === m)
+      .reduce((acc, ex) => acc + getWorkingCount(ex), 0);
+
+  // 1. Remove uncompleted one-off bonus exercises while over exercise or total set cap
+  for (let i = workingList.length - 1; i >= 0; i--) {
+    const ex = workingList[i];
+    const muscleOver = getMuscleWorking(ex.muscle) > budget.maxSetsPerMuscle;
+    const totalOver =
+      workingList.length > budget.maxExercises ||
+      getTotalWorking() > budget.maxTotalWorkingSets;
+    if (!muscleOver && !totalOver) break;
+    const hasCompleted = ex.sets.some((s) => !s.isWarmup && s.completed);
+    if (ex.isOneOffBonus && !hasCompleted) {
+      setsTrimmed += getWorkingCount(ex);
+      removedBonusCount += 1;
+      workingList.splice(i, 1);
+    }
+  }
+
+  // Helper to trim 1 uncompleted working set from an exercise (keeping >= minSets)
+  const trimOneSetFrom = (idx: number, minSets: number): boolean => {
+    const ex = workingList[idx];
+    const warmups = ex.sets.filter((s) => s.isWarmup);
+    const working = ex.sets.filter((s) => !s.isWarmup && !s.isDownSet);
+    const downSets = ex.sets.filter((s) => !s.isWarmup && s.isDownSet);
+    if (working.length <= minSets) return false;
+    const revIdx = [...working].reverse().findIndex((s) => !s.completed);
+    if (revIdx === -1) return false;
+    const removeIdx = working.length - 1 - revIdx;
+    const nextWorking = working
+      .filter((_, i) => i !== removeIdx)
+      .map((s, i) => ({ ...s, setNumber: i + 1 }));
+    workingList[idx] = {
+      ...ex,
+      numSets: nextWorking.length,
+      coachNote:
+        'Coach Volume Guard: trimmed excess set to stay in optimal hypertrophy sweet spot.',
+      sets: [...warmups, ...nextWorking, ...downSets],
+    };
+    setsTrimmed += 1;
+    return true;
+  };
+
+  // 2. Trim over-cap muscles first (lowest SFR / later slots first, min 2 sets/lift)
+  const muscles = Array.from(new Set(workingList.map((e) => e.muscle)));
+  for (const m of muscles) {
+    let guard = 20;
+    while (getMuscleWorking(m) > budget.maxSetsPerMuscle && guard-- > 0) {
+      const candidateIndices = workingList
+        .map((ex, idx) => ({ ex, idx }))
+        .filter(({ ex }) => ex.muscle === m && getWorkingCount(ex) > 2)
+        .sort(
+          (a, b) =>
+            (byId.get(a.ex.exerciseId)?.sfrScore ?? 8) -
+            (byId.get(b.ex.exerciseId)?.sfrScore ?? 8)
+        );
+      const picked = candidateIndices.find(({ idx }) => trimOneSetFrom(idx, 2));
+      if (!picked) break;
+    }
+  }
+
+  // 3. Trim remaining total session working sets down to budget.maxTotalWorkingSets (min 2 sets/lift)
+  let totalGuard = 25;
+  while (getTotalWorking() > budget.maxTotalWorkingSets && totalGuard-- > 0) {
+    const candidateIndices = workingList
+      .map((ex, idx) => ({ ex, idx }))
+      .filter(({ ex }) => getWorkingCount(ex) > 2)
+      .sort((a, b) => {
+        const sfrDiff =
+          (byId.get(a.ex.exerciseId)?.sfrScore ?? 8) -
+          (byId.get(b.ex.exerciseId)?.sfrScore ?? 8);
+        if (Math.abs(sfrDiff) > 0.01) return sfrDiff;
+        return b.idx - a.idx;
+      });
+    const picked = candidateIndices.find(({ idx }) => trimOneSetFrom(idx, 2));
+    if (!picked) break;
+  }
+
+  if (setsTrimmed === 0 && removedBonusCount === 0) {
+    return { session, setsTrimmed: 0, removedBonusCount: 0 };
+  }
+
+  const snapshot =
+    session.preAdapterExercises ??
+    session.exercises.map((ex) => ({
+      ...ex,
+      sets: ex.sets.map((s) => ({ ...s })),
+    }));
+
+  return {
+    session: {
+      ...session,
+      preAdapterExercises: snapshot,
+      preAdapterTargetRir: session.preAdapterTargetRir ?? session.targetRir,
+      preAdapterStiffToday: session.preAdapterStiffToday ?? Boolean(session.stiffToday),
+      gymModeLabel: 'Coach Volume Guard',
+      exercises: workingList,
+    },
+    setsTrimmed,
+    removedBonusCount,
+  };
+}
+
+/**
+ * Scans the active workout in context of the entire week right on the Workout screen.
+ * Strictly aligned with Pelland et al. (2024/2025) diminishing returns & RP/Masters volume caps:
+ * - Surfaces a Junk-Volume Guard & 1-tap trim if the session is overloaded.
+ * - Prefers zero-extra-set 1-for-1 SWAPS to fill missing functional divisions before ever recommending +Add.
+ * - Enforces single-session exercise cap, total working-set cap, per-muscle cap, and weekly MRV cap.
  */
 export function analyzeWorkoutImprovements(
   activeSession: WorkoutSession,
@@ -545,6 +736,56 @@ export function analyzeWorkoutImprovements(
   const equipSet = new Set(profile.equipment);
   const existingIds = new Set(activeSession.exercises.map((e) => e.exerciseId));
   const todayMuscles = new Set(activeSession.exercises.map((e) => e.muscle));
+
+  const volStatus = getSessionVolumeStatus(activeSession, profile);
+  const { budget } = volStatus;
+  const weeklyEffective = calculateWeeklyEffectiveVolume(
+    weekSessions,
+    allExercises,
+    profile
+  );
+  const weeklyEffByMuscle = new Map(
+    weeklyEffective.map((r) => [r.muscle, r.effectiveSets])
+  );
+
+  // Strict 4-gate science check before EVER recommending adding another exercise today
+  let addSuggestionsEmitted = 0;
+  const canSafelyAddSets = (muscle: MuscleGroup, setsToAdd: number): boolean => {
+    if (volStatus.isOverBudget) return false;
+    if (addSuggestionsEmitted >= 1) return false; // Never stack multiple +Add suggestions in one session
+    if (volStatus.exerciseCount + 1 > budget.maxExercises) return false;
+    if (volStatus.totalWorkingSets + setsToAdd > budget.maxTotalWorkingSets) return false;
+    const curMuscleSessionSets = volStatus.setsByMuscle.get(muscle) ?? 0;
+    if (curMuscleSessionSets + setsToAdd > budget.maxSetsPerMuscle) return false;
+    const landmarks = getAdaptedLandmarks(muscle, profile);
+    const curWeeklyEff = weeklyEffByMuscle.get(muscle) ?? 0;
+    if (curWeeklyEff + setsToAdd > landmarks.mrv) return false;
+    return true;
+  };
+
+  // 0. Live Junk-Volume / Session Overload Guard (Pelland et al. 2024/2025 + Masters recovery)
+  if (volStatus.isOverBudget) {
+    const trimPreview = trimExcessSessionVolume(activeSession, allExercises, profile);
+    const hasTrimmable =
+      trimPreview.setsTrimmed > 0 || trimPreview.removedBonusCount > 0;
+    if (hasTrimmable) {
+      const headline =
+        volStatus.overloadedMuscles.length > 0
+          ? `${MUSCLE_LABELS[volStatus.overloadedMuscles[0].muscle]} Over Single-Day Cap (${volStatus.overloadedMuscles[0].sets}/${budget.maxSetsPerMuscle} sets)`
+          : `Session Volume Cap Reached (${volStatus.totalWorkingSets}/${budget.maxTotalWorkingSets} sets)`;
+      items.push({
+        id: 'junk-volume-guard',
+        severity: 'warning',
+        badge: 'Junk-Volume Guard',
+        title: headline,
+        detail: `Pelland et al. (2024/2025) shows steep diminishing returns past ~${budget.maxSetsPerMuscle} sets/muscle or ${budget.maxTotalWorkingSets} total sets in one session for your recovery tier. Trim excess uncompleted sets to protect stimulus-to-fatigue.`,
+        primaryAction: {
+          label: `Trim ${trimPreview.setsTrimmed} Excess Set${trimPreview.setsTrimmed === 1 ? '' : 's'} to Cap`,
+          action: { type: 'trim_excess_volume' },
+        },
+      });
+    }
+  }
 
   const pickBestSafeForDivision = (
     muscle: MuscleGroup,
@@ -571,49 +812,183 @@ export function analyzeWorkoutImprovements(
     return scored[0]?.ex ?? null;
   };
 
-  // 1. Dormant Functional Fiber Divisions for muscles trained TODAY (catches e.g. missing Costal / Lower Pec!)
+  /**
+   * Finds a zero-extra-set, zero-coverage-loss 1-for-1 SWAP among today's uncompleted lifts
+   * that fills `divisionId` without leaving any other division dormant.
+   */
+  const findZeroLossSwapForDivision = (
+    muscle: MuscleGroup,
+    divisionId: string
+  ): {
+    slotId: string;
+    oldName: string;
+    replacement: ExerciseDefinition;
+  } | null => {
+    const openSlots = activeSession.exercises.filter(
+      (ex) =>
+        ex.muscle === muscle &&
+        !ex.sets.some((s) => !s.isWarmup && s.completed)
+    );
+    if (openSlots.length === 0) return null;
+
+    const divCandidates = allExercises
+      .filter((e) => {
+        if (e.primaryMuscle !== muscle || existingIds.has(e.id)) return false;
+        if (!equipSet.has(e.equipment) && e.equipment !== 'bodyweight') return false;
+        const safety = assessExerciseSafety(e, profile, painHistory);
+        if (safety.level === 'avoid' || safety.level === 'caution') return false;
+        return getExerciseFunctionalDivisions(e).some((d) => d.id === divisionId);
+      })
+      .sort((a, b) => b.sfrScore - a.sfrScore)
+      .slice(0, 6);
+
+    for (const slot of openSlots) {
+      const origDef = byId.get(slot.exerciseId);
+      if (!origDef) continue;
+      for (const cand of divCandidates) {
+        const impact = evaluateSwapImpact(
+          origDef,
+          cand,
+          weekSessions,
+          activeSession.id,
+          slot.id,
+          'session',
+          allExercises,
+          profile,
+          painHistory
+        );
+        if (
+          impact.lostDivisions.length === 0 &&
+          impact.verdict !== 'joint_warning' &&
+          impact.gainedDivisions.some((g) => g.id === divisionId)
+        ) {
+          return {
+            slotId: slot.id,
+            oldName: origDef.name,
+            replacement: cand,
+          };
+        }
+      }
+    }
+    return null;
+  };
+
+  // 1. Swap-First Dormant Functional Fiber Divisions (max 1 card per muscle!)
   const divisions = analyzeIntraMuscularDivisions(weekSessions, allExercises);
   for (const row of divisions) {
     if (!todayMuscles.has(row.muscle)) continue;
     const dormantDivs = row.divisions.filter((d) => d.status === 'dormant');
-    for (const div of dormantDivs.slice(0, 2)) {
-      const bestAdd = pickBestSafeForDivision(row.muscle, div.id);
-      if (!bestAdd) continue;
-      // Check if an uncompleted exercise of the same muscle today can be swapped instead
+    if (dormantDivs.length === 0) continue;
+
+    // Only emit at most ONE coverage card per muscle so we never spam 2+ adds for the same muscle
+    let emittedForMuscle = false;
+    for (const div of dormantDivs) {
+      if (emittedForMuscle) break;
+
+      // Priority A: Zero-extra-set, zero-loss 1-for-1 Swap (best hypertrophy science — zero junk volume!)
+      const zeroLossSwap = findZeroLossSwapForDivision(row.muscle, div.id);
+      if (zeroLossSwap) {
+        const canAlsoAdd = canSafelyAddSets(row.muscle, 2);
+        const bestAdd = canAlsoAdd ? pickBestSafeForDivision(row.muscle, div.id) : null;
+        items.push({
+          id: `gap-${row.muscle}-${div.id}`,
+          severity: 'warning',
+          badge: `${row.muscleLabel} Gap • Swap First`,
+          title: `${div.label} has 0 sets this week`,
+          detail: `Swap ${zeroLossSwap.oldName} → ${zeroLossSwap.replacement.name} to activate ${div.label} with zero extra sets or junk volume.`,
+          primaryAction: {
+            label: `Swap → ${zeroLossSwap.replacement.name} (0 extra sets)`,
+            action: {
+              type: 'swap_slot',
+              sessionExerciseId: zeroLossSwap.slotId,
+              replacement: zeroLossSwap.replacement,
+              reason: `Swap-First Coach: activates ${div.label} without adding session fatigue.`,
+            },
+          },
+          secondaryAction:
+            bestAdd && canAlsoAdd
+              ? {
+                  label: `+ Add Bonus (2 sets)`,
+                  action: {
+                    type: 'add_exercise',
+                    exercise: bestAdd,
+                    sets: 2,
+                    isOneOffBonus: true,
+                    reason: `Today Bonus: covers missing ${div.label} fiber division.`,
+                  },
+                }
+              : undefined,
+        });
+        emittedForMuscle = true;
+        continue;
+      }
+
+      // Priority B: Safe 2-set Today Bonus Add ONLY when ALL 4 volume/MRV caps pass
       const swappableSlot = activeSession.exercises.find(
         (ex) =>
           ex.muscle === row.muscle &&
           !ex.sets.some((s) => !s.isWarmup && s.completed)
       );
       const swappableDef = swappableSlot ? byId.get(swappableSlot.exerciseId) : undefined;
-      items.push({
-        id: `gap-${row.muscle}-${div.id}`,
-        severity: 'warning',
-        badge: `${row.muscleLabel} Gap`,
-        title: `${div.label} has 0 sets this week`,
-        detail: `Today trains ${row.muscleLabel}, but ${div.label} isn't hit anywhere this week. Add 2 high-SFR sets of ${bestAdd.name} or swap a ${row.muscleLabel.toLowerCase()} lift to cover it.`,
-        primaryAction: {
-          label: `+ Add ${bestAdd.name} (2 sets)`,
-          action: {
-            type: 'add_exercise',
-            exercise: bestAdd,
-            sets: 2,
-            reason: `Workout Coach: covers missing ${div.label} fiber division.`,
+      const bestAdd = pickBestSafeForDivision(row.muscle, div.id);
+
+      if (bestAdd && canSafelyAddSets(row.muscle, 2)) {
+        addSuggestionsEmitted += 1;
+        items.push({
+          id: `gap-${row.muscle}-${div.id}`,
+          severity: 'warning',
+          badge: `${row.muscleLabel} Gap • Today Bonus`,
+          title: `${div.label} has 0 sets this week`,
+          detail: `Session has volume headroom (${volStatus.totalWorkingSets}/${budget.maxTotalWorkingSets} sets). Add 2 bonus sets of ${bestAdd.name} (today only — won't bloat next week) or swap a lift.`,
+          primaryAction: {
+            label: `+ Add ${bestAdd.name} (2 sets · Today Only)`,
+            action: {
+              type: 'add_exercise',
+              exercise: bestAdd,
+              sets: 2,
+              isOneOffBonus: true,
+              reason: `Today Bonus: covers missing ${div.label} fiber division.`,
+            },
           },
-        },
-        secondaryAction:
-          swappableSlot && swappableDef
-            ? {
-                label: `Swap ${row.muscleLabel} Lift`,
-                action: {
-                  type: 'open_swap_filtered',
-                  sessionExerciseId: swappableSlot.id,
-                  exercise: swappableDef,
-                  filterQuery: div.filterQuery,
-                },
-              }
-            : undefined,
-      });
+          secondaryAction:
+            swappableSlot && swappableDef
+              ? {
+                  label: `Swap ${row.muscleLabel} Lift`,
+                  action: {
+                    type: 'open_swap_filtered',
+                    sessionExerciseId: swappableSlot.id,
+                    exercise: swappableDef,
+                    filterQuery: div.filterQuery,
+                  },
+                }
+              : undefined,
+        });
+        emittedForMuscle = true;
+      } else if (swappableSlot && swappableDef) {
+        // Session or muscle is already at productive volume cap -> Swap ONLY (never encourage junk volume!)
+        const curMuscleSets = volStatus.setsByMuscle.get(row.muscle) ?? 0;
+        const capReason =
+          curMuscleSets + 2 > budget.maxSetsPerMuscle
+            ? `${row.muscleLabel} already has ${curMuscleSets}/${budget.maxSetsPerMuscle} sets today`
+            : `Today is near your optimal session cap (${volStatus.totalWorkingSets}/${budget.maxTotalWorkingSets} sets)`;
+        items.push({
+          id: `gap-${row.muscle}-${div.id}`,
+          severity: 'upgrade',
+          badge: `${row.muscleLabel} Cap Protected`,
+          title: `${div.label} at 0 sets — Swap Instead of Adding`,
+          detail: `${capReason}. Swap an open ${row.muscleLabel.toLowerCase()} lift instead of adding more exercises.`,
+          primaryAction: {
+            label: `Browse ${div.label} Swaps`,
+            action: {
+              type: 'open_swap_filtered',
+              sessionExerciseId: swappableSlot.id,
+              exercise: swappableDef,
+              filterQuery: div.filterQuery,
+            },
+          },
+        });
+        emittedForMuscle = true;
+      }
     }
   }
 
@@ -670,7 +1045,7 @@ export function analyzeWorkoutImprovements(
     }
   }
 
-  // 4. Structural Balance Quick-Fix (Push-Heavy Upper or Quad-Dominant Lower)
+  // 4. Structural Balance Quick-Fix (ONLY if session & muscle volume caps have headroom!)
   const balance = analyzeStructuralBalance(weekSessions, allExercises);
   const isUpperDay =
     todayMuscles.has('chest') ||
@@ -678,36 +1053,51 @@ export function analyzeWorkoutImprovements(
     todayMuscles.has('back_upper');
   const isLowerDay = todayMuscles.has('quads') || todayMuscles.has('hamstrings');
 
-  if (balance.pushPullStatus === 'push_heavy' && isUpperDay && activeSession.exercises.length < 8) {
+  if (
+    balance.pushPullStatus === 'push_heavy' &&
+    isUpperDay &&
+    canSafelyAddSets('rear_delts', 2)
+  ) {
     const facePull =
       allExercises.find(
         (e) =>
-          (e.id === 'cable_face_pull' || e.id === 'rear_delt_pec_deck' || e.id === 'band_pull_apart') &&
+          (e.id === 'cable_face_pull' ||
+            e.id === 'rear_delt_pec_deck' ||
+            e.id === 'band_pull_apart') &&
           !existingIds.has(e.id) &&
           equipSet.has(e.equipment)
       ) ??
       allExercises.find(
-        (e) => e.primaryMuscle === 'rear_delts' && !existingIds.has(e.id) && equipSet.has(e.equipment)
+        (e) =>
+          e.primaryMuscle === 'rear_delts' &&
+          !existingIds.has(e.id) &&
+          equipSet.has(e.equipment)
       );
     if (facePull) {
+      addSuggestionsEmitted += 1;
       items.push({
         id: 'balance-push-pull',
         severity: 'upgrade',
         badge: 'Posture Balance',
         title: `Pull:Push Ratio is ${balance.pullToPushRatio}:1 (Aim ≥ 1.2:1)`,
-        detail: `Add 2 quick sets of ${facePull.name} today to protect older rotator cuffs and balance pressing volume.`,
+        detail: `Add 2 quick bonus sets of ${facePull.name} today (today only) to protect older rotator cuffs without overloading the week.`,
         primaryAction: {
-          label: `+ Add ${facePull.name} (2 sets)`,
+          label: `+ Add ${facePull.name} (2 sets · Today Only)`,
           action: {
             type: 'add_exercise',
             exercise: facePull,
             sets: 2,
-            reason: 'Workout Coach: restores ≥ 1.2:1 Pull:Push shoulder balance.',
+            isOneOffBonus: true,
+            reason: 'Today Bonus: restores ≥ 1.2:1 Pull:Push shoulder balance.',
           },
         },
       });
     }
-  } else if (balance.legBalanceStatus === 'quad_dominant' && isLowerDay && activeSession.exercises.length < 8) {
+  } else if (
+    balance.legBalanceStatus === 'quad_dominant' &&
+    isLowerDay &&
+    canSafelyAddSets('hamstrings', 2)
+  ) {
     const hamCurl = allExercises.find(
       (e) =>
         e.primaryMuscle === 'hamstrings' &&
@@ -716,19 +1106,21 @@ export function analyzeWorkoutImprovements(
         assessExerciseSafety(e, profile, painHistory).level !== 'avoid'
     );
     if (hamCurl) {
+      addSuggestionsEmitted += 1;
       items.push({
         id: 'balance-legs',
         severity: 'upgrade',
         badge: 'Knee Balance',
         title: `Posterior:Quad Ratio is ${balance.posteriorToQuadRatio}:1 (Aim ≥ 0.85:1)`,
-        detail: `Add 2 sets of ${hamCurl.name} today to cushion knee tracking and posterior-chain strength.`,
+        detail: `Add 2 bonus sets of ${hamCurl.name} today to cushion knee tracking and posterior-chain balance.`,
         primaryAction: {
-          label: `+ Add ${hamCurl.name} (2 sets)`,
+          label: `+ Add ${hamCurl.name} (2 sets · Today Only)`,
           action: {
             type: 'add_exercise',
             exercise: hamCurl,
             sets: 2,
-            reason: 'Workout Coach: restores ≥ 0.85:1 Posterior:Quad balance.',
+            isOneOffBonus: true,
+            reason: 'Today Bonus: restores ≥ 0.85:1 Posterior:Quad balance.',
           },
         },
       });
@@ -767,10 +1159,10 @@ export function analyzeWorkoutImprovements(
     }
   }
 
-  // Sort warnings ahead of upgrades and cap to top 4 crisp, gym-friendly cards
+  // Sort warnings ahead of upgrades and cap to top 3 crisp cards (zero decision fatigue!)
   return items
     .sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'warning' ? -1 : 1))
-    .slice(0, 4);
+    .slice(0, 3);
 }
 
 /**

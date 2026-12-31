@@ -228,6 +228,12 @@ export function advanceToNextWeek(
 
   // If a session used a temporary adapter (Today-Only Gym Mode, Express, Recovery, or Compressed Week),
   // restore its original exercise lineup & base set counts so temporary changes never leak into next week.
+  // Also strip same-day `isOneOffBonus` quick-add exercises so they never permanently bloat Week 2+.
+  const stripOneOffBonuses = (list: SessionExercise[]): SessionExercise[] => {
+    const core = list.filter((ex) => !ex.isOneOffBonus);
+    return core.length > 0 ? core : list;
+  };
+
   const refSessions = Array.from(latestByDay.entries())
     .sort(([dayA], [dayB]) => dayA - dayB)
     .map(([canonicalDay, sess]) => {
@@ -238,7 +244,10 @@ export function advanceToNextWeek(
         rescheduledFromDayIndex: undefined,
       };
       if (!sess.preAdapterExercises || sess.preAdapterExercises.length === 0) {
-        return normalizedBase;
+        return {
+          ...normalizedBase,
+          exercises: stripOneOffBonuses(normalizedBase.exercises),
+        };
       }
       const completedByExId = new Map<string, SetLog[]>();
       if (!sess.isRecoverySession) {
@@ -249,7 +258,9 @@ export function advanceToNextWeek(
           }
         }
       }
-      const restoredExercises: SessionExercise[] = sess.preAdapterExercises.map((origEx) => {
+      const restoredExercises: SessionExercise[] = stripOneOffBonuses(
+        sess.preAdapterExercises
+      ).map((origEx) => {
         const logged = completedByExId.get(origEx.exerciseId);
         if (!logged || logged.length === 0) return origEx;
         return {
@@ -536,6 +547,7 @@ export function advanceToNextWeek(
             prescription.targetWeight > 0 ? prescription.targetWeight : prevEx.lastWeight,
           weightIncreasedThisWeek: prescription.weightIncreasedThisWeek,
           sets: [...warmups, ...workingSets],
+          isOneOffBonus: undefined,
           eccentricOverride: prescription.eccentricOverride,
           coachNote: prescription.coachNote,
         };

@@ -112,7 +112,9 @@ import {
 import {
   analyzeWorkoutImprovements,
   autoPairAntagonistSupersets,
+  getSessionVolumeStatus,
   type SwapImpactReport,
+  trimExcessSessionVolume,
   type WorkoutImprovementAction,
 } from '../engine/swapImpact';
 import {
@@ -551,7 +553,8 @@ export function WorkoutScreen({
   const addExerciseToSession = (
     exercise: ExerciseDefinition,
     setsCount = 3,
-    customCoachNote?: string
+    customCoachNote?: string,
+    isOneOffBonus = false
   ) => {
     const safety = assessExerciseSafety(exercise, profile, painHistory);
     const adjRange = getAgeAdjustedRepRange(
@@ -579,6 +582,7 @@ export function WorkoutScreen({
       numSets: safeSets,
       lastWeight: seedWt > 0 ? seedWt : null,
       weightIncreasedThisWeek: false,
+      isOneOffBonus: isOneOffBonus || undefined,
       eccentricOverride: safety.level !== 'safe' ? safety.tempoCue : undefined,
       coachNote:
         customCoachNote ??
@@ -954,6 +958,21 @@ export function WorkoutScreen({
               <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold text-slate-300 tabular-nums">
                 ~{estimateSessionMinutes(activeSession, profile)}m
               </span>
+              {(() => {
+                const vs = getSessionVolumeStatus(activeSession, profile);
+                return (
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                      vs.isOverBudget
+                        ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
+                        : 'border-white/[0.08] bg-white/[0.04] text-slate-300'
+                    }`}
+                  >
+                    {vs.totalWorkingSets}/{vs.budget.maxTotalWorkingSets} sets
+                    {vs.isOverBudget ? ' · Over Cap' : ''}
+                  </span>
+                );
+              })()}
               {activeSession.isDeload && (
                 <span className="rounded-full border border-sky-400/25 bg-sky-500/12 px-2.5 py-0.5 text-[10px] font-semibold text-sky-300">
                   Deload
@@ -1723,15 +1742,22 @@ export function WorkoutScreen({
         const runImprovementAction = (action: WorkoutImprovementAction) => {
           switch (action.type) {
             case 'add_exercise': {
-              addExerciseToSession(action.exercise, action.sets, action.reason);
+              addExerciseToSession(
+                action.exercise,
+                action.sets,
+                action.reason,
+                action.isOneOffBonus ?? false
+              );
               setCoachToast(
-                `Added ${action.exercise.name} (${action.sets} sets) to today's workout.`
+                action.isOneOffBonus
+                  ? `Added ${action.exercise.name} (${action.sets} sets · Today Bonus) — next week stays clean.`
+                  : `Added ${action.exercise.name} (${action.sets} sets) to today's workout.`
               );
               break;
             }
             case 'swap_slot': {
               handleSwapExercise(action.sessionExerciseId, action.replacement, action.reason);
-              setCoachToast(`Swapped to ${action.replacement.name} for today.`);
+              setCoachToast(`Swapped → ${action.replacement.name} (0 extra sets added).`);
               break;
             }
             case 'open_swap_filtered': {
@@ -1763,6 +1789,20 @@ export function WorkoutScreen({
                 onUpdateSession(paired.session);
                 setCoachToast(
                   `Paired ${paired.pairsCreated} antagonist superset${paired.pairsCreated > 1 ? 's' : ''} — saves ~${paired.pairsCreated * 5} min with 1-tap Undo.`
+                );
+              }
+              break;
+            }
+            case 'trim_excess_volume': {
+              const trimmed = trimExcessSessionVolume(
+                activeSession,
+                allExercises,
+                profile
+              );
+              if (trimmed.setsTrimmed > 0 || trimmed.removedBonusCount > 0) {
+                onUpdateSession(trimmed.session);
+                setCoachToast(
+                  `Trimmed ${trimmed.setsTrimmed} excess set${trimmed.setsTrimmed === 1 ? '' : 's'} back to your optimal hypertrophy cap (1-tap Undo available).`
                 );
               }
               break;
@@ -2501,7 +2541,29 @@ export function WorkoutScreen({
                           L/R
                         </span>
                       )}
+                      {ex.isOneOffBonus && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-200">
+                          Today Bonus
+                        </span>
+                      )}
                     </div>
+                    {ex.isOneOffBonus && (
+                      <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-400">
+                        <span>One-off add — won&apos;t carry into next week.</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateExercise(ex.id, (cur) => ({
+                              ...cur,
+                              isOneOffBonus: undefined,
+                            }))
+                          }
+                          className="font-bold text-emerald-300 underline decoration-emerald-500/50"
+                        >
+                          Keep Weekly
+                        </button>
+                      </div>
+                    )}
                     <h2 className="mt-1 text-[16px] font-bold leading-snug tracking-[-0.015em] text-white">
                       {def.name}
                     </h2>
@@ -4328,7 +4390,8 @@ export function WorkoutScreen({
           profile={profile}
           painHistory={painHistory}
           weekSessions={weekSessions}
-          onSelect={addExerciseToSession}
+          currentSession={activeSession}
+          onSelect={(ex) => addExerciseToSession(ex)}
           onClose={() => setShowExercisePicker(false)}
         />
       )}
