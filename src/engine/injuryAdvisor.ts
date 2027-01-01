@@ -372,16 +372,23 @@ export function optimizeSessionOrderForJoints(
 
   let next = [...exercises];
   const reasons: string[] = [];
+  const hasCompletedWorking = (ex: SessionExercise) =>
+    ex.sets.some((s) => !s.isWarmup && s.completed);
 
-  // 1. Lower-body: place hamstring curls ahead of heavy quad/hinge compounds
+  // 1. Lower-body: place hamstring curls ahead of heavy quad/hinge compounds (never split active supersets or started lifts)
   if (isOlder || lowerJointFlagged) {
     const firstHeavyIdx = next.findIndex((ex) => {
       const def = byId.get(ex.exerciseId);
       return def ? LOWER_HEAVY_GROUPS.has(def.swapGroup) : false;
     });
-    if (firstHeavyIdx !== -1) {
+    if (
+      firstHeavyIdx !== -1 &&
+      !next[firstHeavyIdx].supersetGroup &&
+      !hasCompletedWorking(next[firstHeavyIdx])
+    ) {
       const curlAfterIdx = next.findIndex((ex, idx) => {
         if (idx <= firstHeavyIdx) return false;
+        if (ex.supersetGroup || hasCompletedWorking(ex)) return false;
         const def = byId.get(ex.exerciseId);
         return def?.swapGroup === 'hamstring_curl';
       });
@@ -401,7 +408,11 @@ export function optimizeSessionOrderForJoints(
       const def = byId.get(ex.exerciseId);
       return def ? UPPER_PRESS_GROUPS.has(def.swapGroup) : false;
     });
-    if (firstPressIdx === 0) {
+    if (
+      firstPressIdx === 0 &&
+      !next[0].supersetGroup &&
+      !hasCompletedWorking(next[0])
+    ) {
       // Pick best warmer currently placed after first press: prefer rear_delt / chest_fly / triceps_pushdown, then row/pull
       const preferredOrder = [
         'rear_delt',
@@ -414,6 +425,7 @@ export function optimizeSessionOrderForJoints(
       for (const group of preferredOrder) {
         const idx = next.findIndex((ex, i) => {
           if (i <= firstPressIdx) return false;
+          if (ex.supersetGroup || hasCompletedWorking(ex)) return false;
           const def = byId.get(ex.exerciseId);
           return def?.swapGroup === group && UPPER_WARMER_GROUPS.has(def.swapGroup);
         });
@@ -450,7 +462,12 @@ export function needsJointWarmingReorder(
   allExercises: ExerciseDefinition[],
   profile: AthleteProfile
 ): { recommended: boolean; summary: string } {
-  if (session.isDeload || session.status === 'completed') {
+  if (
+    session.isDeload ||
+    session.isRecoverySession ||
+    session.status === 'completed' ||
+    session.status === 'skipped'
+  ) {
     return { recommended: false, summary: '' };
   }
   const result = optimizeSessionOrderForJoints(session.exercises, allExercises, profile);

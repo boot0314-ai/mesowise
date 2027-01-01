@@ -64,11 +64,15 @@ export function ExercisePickerModal({
     () => (currentSession ? getSessionVolumeStatus(currentSession, profile) : null),
     [currentSession, profile]
   );
+  const existingExerciseIds = useMemo(
+    () => new Set(currentSession?.exercises.map((e) => e.exerciseId) ?? []),
+    [currentSession]
+  );
   const nearOrOverCap =
     sessionVolStatus !== null &&
     (sessionVolStatus.isOverBudget ||
       sessionVolStatus.exerciseCount >= sessionVolStatus.budget.maxExercises ||
-      sessionVolStatus.totalWorkingSets + 2 >
+      sessionVolStatus.totalWorkingSets + 3 >
         sessionVolStatus.budget.maxTotalWorkingSets);
 
   const results = useMemo(() => {
@@ -255,6 +259,11 @@ export function ExercisePickerModal({
                 </span>
               </div>
               <div className="mt-2 flex flex-wrap gap-1.5">
+                {existingExerciseIds.has(ex.id) && (
+                  <span className="inline-flex items-center rounded-full border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-200">
+                    In Today&apos;s Workout
+                  </span>
+                )}
                 {filledGaps.length > 0 && (
                   <span className="inline-flex items-center gap-1 rounded-full border border-violet-400/40 bg-violet-500/18 px-2 py-0.5 text-[10px] font-bold text-violet-200">
                     <Sparkles className="h-3 w-3" />

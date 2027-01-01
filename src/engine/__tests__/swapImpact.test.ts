@@ -349,4 +349,110 @@ describe('MesoWise v18 Interactive Swap-Impact Intelligence & Workout Improvemen
     expect(parsed.days[0].slots).toHaveLength(1);
     expect(parsed.days[0].slots[0].exerciseId).toBe('incline_db_press');
   });
+
+  it('caps total +Add buttons across primary AND secondary actions, reports exercise-cap headline accurately, and enforces Swap-First in Coach Check #6', () => {
+    const profile = createInitialAppState().profile; // 50_64 -> 6 ex / 16 sets / 6 per muscle
+
+    // 1. Redundant Chest (Priority A Swap-First with secondary +Add) + Pull/Biceps gap:
+    // Total +Add buttons across ALL primary + secondary actions must NEVER exceed 1!
+    const multiGapSess = makeSession('s-multi', [
+      makeSlot('m1', 'incline_db_press', 'chest', 2),
+      makeSlot('m2', 'machine_chest_press', 'chest', 2),
+      makeSlot('m3', 'flat_db_bench_press', 'chest', 2),
+      makeSlot('m4', 'lat_pulldown_neutral', 'back_lats', 2),
+      makeSlot('m5', 'incline_db_curl', 'biceps', 2),
+    ]);
+    const imps = analyzeWorkoutImprovements(
+      multiGapSess,
+      [multiGapSess],
+      BUILTIN_EXERCISES,
+      profile
+    );
+    const totalAddActions = imps.reduce(
+      (count, item) =>
+        count +
+        (item.primaryAction.action.type === 'add_exercise' ? 1 : 0) +
+        (item.secondaryAction?.action.type === 'add_exercise' ? 1 : 0),
+      0
+    );
+    expect(totalAddActions).toBeLessThanOrEqual(1);
+
+    // 2. Over exercise-count cap (7 lifts × 2 sets = 14/16 sets, with a bonus lift) -> headline cites lifts, not 14/16 sets!
+    const overExCapSess = makeSession('s-excap', [
+      makeSlot('x1', 'incline_db_press', 'chest', 2),
+      makeSlot('x2', 'chest_supported_machine_row', 'back_upper', 2),
+      makeSlot('x3', 'lat_pulldown_neutral', 'back_lats', 2),
+      makeSlot('x4', 'incline_db_curl', 'biceps', 2),
+      makeSlot('x5', 'cable_overhead_tricep_ext', 'triceps', 2),
+      makeSlot('x6', 'cable_lateral_raise', 'side_delts', 2),
+      { ...makeSlot('x7', 'cable_face_pull', 'rear_delts', 2), isOneOffBonus: true },
+    ]);
+    const exCapImps = analyzeWorkoutImprovements(
+      overExCapSess,
+      [overExCapSess],
+      BUILTIN_EXERCISES,
+      profile
+    );
+    expect(exCapImps[0].id).toBe('junk-volume-guard');
+    expect(exCapImps[0].title).toContain('7/6 lifts');
+
+    // 3. Hands-On Coach Check #6 prefers Swap-First when a redundant lift exists AND blocks +Add when another muscle is over per-muscle cap
+    const swapFirstMeso: Mesocycle = {
+      id: 'm-sf',
+      name: 'Swap First Coach Test',
+      templateId: 'ul',
+      createdAt: '2026-06-01T00:00:00.000Z',
+      totalWeeks: 4,
+      currentWeek: 1,
+      status: 'active',
+      musclePriorities: {},
+      sessions: [
+        makeSession('s-sf', [
+          makeSlot('sf1', 'incline_db_press', 'chest', 2),
+          makeSlot('sf2', 'machine_chest_press', 'chest', 2),
+          makeSlot('sf3', 'flat_db_bench_press', 'chest', 2),
+        ]),
+      ],
+    };
+    const sfDirs = buildHandsOnCoachDirectives({
+      meso: swapFirstMeso,
+      activeSession: swapFirstMeso.sessions[0],
+      allMesocycles: [swapFirstMeso],
+      profile,
+      allExercises: BUILTIN_EXERCISES,
+      painHistory: [],
+      dailyRecoveryLog: [],
+      dailySorenessLog: [],
+      scheduleStatus: null,
+      todayIso: '2026-06-01',
+    });
+    const dormantDir = sfDirs.find((d) => d.id.startsWith('dormant-'));
+    expect(dormantDir).toBeDefined();
+    expect(dormantDir!.primaryButton?.action.type).toBe('swap_exercise');
+
+    // Over-per-muscle-cap session (Chest 8/6, total 11/16) must NEVER emit add_exercise_today for another muscle!
+    const overMuscleMeso: Mesocycle = {
+      ...swapFirstMeso,
+      sessions: [
+        makeSession('s-om', [
+          makeSlot('om1', 'incline_db_press', 'chest', 4),
+          makeSlot('om2', 'decline_machine_chest_press', 'chest', 4),
+          makeSlot('om3', 'lat_pulldown_neutral', 'back_lats', 3),
+        ]),
+      ],
+    };
+    const omDirs = buildHandsOnCoachDirectives({
+      meso: overMuscleMeso,
+      activeSession: overMuscleMeso.sessions[0],
+      allMesocycles: [overMuscleMeso],
+      profile,
+      allExercises: BUILTIN_EXERCISES,
+      painHistory: [],
+      dailyRecoveryLog: [],
+      dailySorenessLog: [],
+      scheduleStatus: null,
+      todayIso: '2026-06-01',
+    });
+    expect(omDirs.some((d) => d.primaryButton?.action.type === 'add_exercise_today')).toBe(false);
+  });
 });

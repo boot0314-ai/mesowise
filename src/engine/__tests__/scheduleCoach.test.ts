@@ -5,6 +5,7 @@ import { Mesocycle, SessionExercise, WorkoutSession } from '../../types/models';
 import { getTrainingConsistencyCalendar } from '../analytics';
 import { answerCoachQuestion, autoRescheduleWeek } from '../coachingSuite';
 import { restoreOriginalSession } from '../deload';
+import { needsJointWarmingReorder, optimizeSessionOrderForJoints } from '../injuryAdvisor';
 import { advanceToNextWeek } from '../mesoGenerator';
 import {
   acknowledgeSkippedSession,
@@ -280,13 +281,15 @@ describe('MesoWise v17 Automatic Missed-Day Detection & Hands-On Coach', () => {
       makeSlot('e2', 'chest_supported_row', 'back_upper', 3, 140),
     ]);
 
-    // 1. Re-Entry Buffer scales load to 90%, enables stiffToday, and undoes cleanly
+    // 1. Re-Entry Buffer scales load to 90%, enables stiffToday, bumps uncompleted sets' targetRir (+1), and undoes cleanly
     const reentry = applyCoachReEntryBuffer(sess);
     expect(reentry.stiffToday).toBe(true);
     expect(reentry.exercises[0].sets[0].targetWeight).toBe(180);
+    expect(reentry.exercises[0].sets[0].targetRir).toBe(3);
     const undone = restoreOriginalSession(reentry);
     expect(undone.stiffToday).toBe(false);
     expect(undone.exercises[0].sets[0].targetWeight).toBe(200);
+    expect(undone.exercises[0].sets[0].targetRir).toBe(2);
 
     // 2. Soreness Trim cuts 1 set on sore muscle (min 2)
     const trimmed = applyCoachTrimSoreMuscles(sess, ['chest']);
@@ -451,5 +454,49 @@ describe('MesoWise v17 Automatic Missed-Day Detection & Hands-On Coach', () => {
       '2026-06-05', // Fri
       '2026-06-08', // Next Mon
     ]);
+
+    // Check-In flareJoint must sync set-level targetRir (+1) and Undo restores it cleanly
+    const flareRirCheck = applyCoachDailyCheckInPlan({
+      session: makeSession('s-flare-rir', 0, 'Upper A', '2026-06-10', [
+        makeSlot('e1', 'machine_chest_press', 'chest', 3, 150),
+      ]),
+      feeling: 'normal',
+      timeBudget: 'full',
+      flareJoint: 'shoulder',
+      allExercises: BUILTIN_EXERCISES,
+      profile,
+      painHistory: [],
+    });
+    expect(flareRirCheck.session.stiffToday).toBe(true);
+    expect(
+      flareRirCheck.session.exercises[0].sets.find((s) => !s.isWarmup)?.targetRir
+    ).toBe(3);
+    expect(
+      restoreOriginalSession(flareRirCheck.session).exercises[0].sets.find((s) => !s.isWarmup)
+        ?.targetRir
+    ).toBe(2);
+
+    // Joint-warming reorder must NOT break active superset pairs, move started lifts, or prompt on skipped/recovery sessions
+    const supersetLegs = makeSession('s-ss-leg', 0, 'Lower', '2026-06-10', [
+      { ...makeSlot('l1', 'hack_squat_machine', 'quads', 3, 200), supersetGroup: 'A' },
+      { ...makeSlot('l2', 'seated_leg_curl', 'hamstrings', 3, 110), supersetGroup: 'A' },
+    ]);
+    expect(
+      optimizeSessionOrderForJoints(supersetLegs.exercises, BUILTIN_EXERCISES, profile).changed
+    ).toBe(false);
+    const skippedLegs = makeSession(
+      's-skip-leg',
+      0,
+      'Lower',
+      '2026-06-10',
+      [
+        makeSlot('sl1', 'hack_squat_machine', 'quads', 3, 200),
+        makeSlot('sl2', 'seated_leg_curl', 'hamstrings', 3, 110),
+      ],
+      { status: 'skipped' }
+    );
+    expect(needsJointWarmingReorder(skippedLegs, BUILTIN_EXERCISES, profile).recommended).toBe(
+      false
+    );
   });
 });

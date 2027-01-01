@@ -13,6 +13,7 @@ import {
   WorkoutSession,
 } from '../types/models';
 import {
+  calculateWeeklyEffectiveVolume,
   getLocalIsoDate,
   getSeedWeightFromHistory,
   isoTimestampToLocalDate,
@@ -28,7 +29,7 @@ import { buildTimedExpressSession } from './coachingSuite';
 import { buildRecoverySession } from './deload';
 import { checkMuscleRecoverySpacing, shouldSuggestDeloadOrRecovery } from './feedback';
 import { assessExerciseSafety, recommendJointFriendlySwaps } from './injuryAdvisor';
-import { getAdaptedLandmarks, getSessionVolumeBudget } from './landmarks';
+import { getAdaptedLandmarks } from './landmarks';
 import { auditWeeklyJointLoad, detectStaleOrPainfulExercises } from './proCoach';
 import {
   generateWarmupSets,
@@ -36,6 +37,10 @@ import {
   roundToIncrement,
 } from './progression';
 import { getAgeAdjustedRepRange } from './rirAndMeso';
+import {
+  findZeroLossSwapForDivision,
+  getSessionVolumeStatus,
+} from './swapImpact';
 
 export const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
@@ -476,10 +481,11 @@ function cloneSessionExercises(exercises: SessionExercise[]): SessionExercise[] 
 
 /**
  * Hands-On Coach Re-Entry Buffer after a >= 6-day layoff:
- * Scales uncompleted working loads by 90% and adds +1 RIR stiffness buffer with 1-tap Undo.
+ * Scales uncompleted working loads by 90% and adds +1 RIR stiffness buffer (both flag and set targets) with 1-tap Undo.
  */
 export function applyCoachReEntryBuffer(session: WorkoutSession): WorkoutSession {
   const snapshot = session.preAdapterExercises ?? cloneSessionExercises(session.exercises);
+  const bufferedRir = Math.min(4, session.targetRir + 1);
   const scaledExercises: SessionExercise[] = session.exercises.map((ex) => ({
     ...ex,
     coachNote: 'Coach Re-Entry Buffer (-10% load, +1 RIR) to protect tendons after time off.',
@@ -491,6 +497,7 @@ export function applyCoachReEntryBuffer(session: WorkoutSession): WorkoutSession
         ...st,
         targetWeight: nextW,
         weight: nextW > 0 ? nextW : st.weight,
+        targetRir: Math.max(st.targetRir, bufferedRir),
       };
     }),
   }));
@@ -687,6 +694,7 @@ export function applyCoachDailyCheckInPlan({
       changesCount += swapped;
     }
     if (!updated.stiffToday) {
+      const bufferedRir = Math.min(4, updated.targetRir + 1);
       updated = {
         ...updated,
         preAdapterExercises: updated.preAdapterExercises ?? snapshot,
@@ -694,6 +702,14 @@ export function applyCoachDailyCheckInPlan({
         preAdapterStiffToday: originalStiff,
         gymModeLabel: updated.gymModeLabel ?? `Coach ${JOINT_LABELS[flareJoint]} Guard`,
         stiffToday: true,
+        exercises: updated.exercises.map((ex) => ({
+          ...ex,
+          sets: ex.sets.map((st) =>
+            st.isWarmup || st.completed
+              ? st
+              : { ...st, targetRir: Math.max(st.targetRir, bufferedRir) }
+          ),
+        })),
       };
       notes.push('added +1 RIR joint buffer');
       changesCount += 1;
@@ -1019,7 +1035,7 @@ export function buildHandsOnCoachDirectives({
     }
   }
 
-  // 6. Dormant Intra-Muscular Fiber Division -> Volume-Guarded Same-Split Quick-Fix (never breaks split spacing or caps!)
+  // 6. Dormant Intra-Muscular Fiber Division -> Swap-First, then Volume- & Fractional-MRV-Guarded Same-Split Quick-Fix
   if (
     activeSession &&
     activeSession.status !== 'completed' &&
@@ -1027,43 +1043,80 @@ export function buildHandsOnCoachDirectives({
     !activeSession.isDeload &&
     !activeSession.isRecoverySession
   ) {
-    const budget = getSessionVolumeBudget(profile);
-    const totalWorking = activeSession.exercises.reduce(
-      (sum, ex) =>
-        sum + (ex.sets.filter((s) => !s.isWarmup && !s.isDownSet).length || ex.numSets),
-      0
+    const volStatus = getSessionVolumeStatus(activeSession, profile);
+    const { budget } = volStatus;
+    const divisions = analyzeIntraMuscularDivisions(currentWeekSessions, allExercises);
+    const weeklyEffective = calculateWeeklyEffectiveVolume(
+      currentWeekSessions,
+      allExercises,
+      profile
     );
-    const hasSessionHeadroom =
-      activeSession.exercises.length < budget.maxExercises &&
-      totalWorking + 2 <= budget.maxTotalWorkingSets;
+    const weeklyEffByMuscle = new Map(
+      weeklyEffective.map((r) => [r.muscle, r.effectiveSets])
+    );
+    const existingIds = new Set(activeSession.exercises.map((e) => e.exerciseId));
+    const equipSet = new Set(profile.equipment);
+    // Strictly match muscles already scheduled TODAY so we never violate 48-72h split recovery spacing
+    const todayMuscles = new Set(activeSession.exercises.map((e) => e.muscle));
 
-    if (hasSessionHeadroom) {
-      const divisions = analyzeIntraMuscularDivisions(currentWeekSessions, allExercises);
-      const existingIds = new Set(activeSession.exercises.map((e) => e.exerciseId));
-      const equipSet = new Set(profile.equipment);
-      // Strictly match muscles already scheduled TODAY so we never violate 48-72h split recovery spacing
-      const todayMuscles = new Set(activeSession.exercises.map((e) => e.muscle));
-      const dormantCandidate = divisions
-        .filter((row) => {
-          if (!todayMuscles.has(row.muscle)) return false;
-          const todaySetsForMuscle = activeSession.exercises
-            .filter((e) => e.muscle === row.muscle)
-            .reduce(
-              (sum, e) =>
-                sum + (e.sets.filter((s) => !s.isWarmup && !s.isDownSet).length || e.numSets),
-              0
-            );
-          const lm = getAdaptedLandmarks(row.muscle, profile);
-          return (
-            todaySetsForMuscle + 2 <= budget.maxSetsPerMuscle &&
-            row.totalSets + 2 <= lm.mrv
-          );
-        })
-        .flatMap((row) =>
-          row.divisions
-            .filter((d) => d.status === 'dormant')
-            .map((d) => ({ row, div: d }))
-        )[0];
+    const todayDormantList = divisions
+      .filter((row) => todayMuscles.has(row.muscle))
+      .flatMap((row) =>
+        row.divisions
+          .filter((d) => d.status === 'dormant')
+          .map((div) => ({ row, div }))
+      );
+
+    let emittedDormant = false;
+    // Priority A: Zero-extra-set, zero-loss 1-for-1 Swap (safe even when at session volume cap!)
+    for (const { row, div } of todayDormantList) {
+      const zeroLossSwap = findZeroLossSwapForDivision(
+        activeSession,
+        currentWeekSessions,
+        row.muscle,
+        div.id,
+        allExercises,
+        profile,
+        painHistory
+      );
+      if (zeroLossSwap) {
+        directives.push({
+          id: `dormant-${div.id}`,
+          priority: 'medium',
+          badge: 'Swap First • 0 Extra Sets',
+          title: `Target Dormant ${div.label}`,
+          message: `${row.muscleLabel} (${div.label}) has 0 sets this week. Swap ${zeroLossSwap.oldName} → ${zeroLossSwap.replacement.name} to activate it with zero extra sets or junk volume.`,
+          primaryButton: {
+            label: `Swap → ${zeroLossSwap.replacement.name} (0 extra sets)`,
+            action: {
+              type: 'swap_exercise',
+              oldExerciseId: zeroLossSwap.oldExerciseId,
+              replacement: zeroLossSwap.replacement,
+              reason: `Swap-First Coach: targets dormant ${div.label} with zero extra fatigue.`,
+            },
+          },
+        });
+        emittedDormant = true;
+        break;
+      }
+    }
+
+    // Priority B: Today Bonus Add ONLY when ALL 4 volume & fractional MRV caps pass
+    const hasSessionHeadroom =
+      !volStatus.isOverBudget &&
+      volStatus.exerciseCount < budget.maxExercises &&
+      volStatus.totalWorkingSets + 2 <= budget.maxTotalWorkingSets;
+
+    if (!emittedDormant && hasSessionHeadroom) {
+      const dormantCandidate = todayDormantList.find(({ row }) => {
+        const todaySetsForMuscle = volStatus.setsByMuscle.get(row.muscle) ?? 0;
+        const lm = getAdaptedLandmarks(row.muscle, profile);
+        const curWeeklyEff = weeklyEffByMuscle.get(row.muscle) ?? 0;
+        return (
+          todaySetsForMuscle + 2 <= budget.maxSetsPerMuscle &&
+          curWeeklyEff + 2 <= lm.mrv
+        );
+      });
 
       if (dormantCandidate) {
         const matchedEx = allExercises
@@ -1092,7 +1145,7 @@ export function buildHandsOnCoachDirectives({
             priority: 'medium',
             badge: 'Today Bonus • Cap Safe',
             title: `Target Dormant ${dormantCandidate.div.label}`,
-            message: `${dormantCandidate.row.muscleLabel} (${dormantCandidate.div.label}) has 0 sets this week and today has volume headroom (${totalWorking}/${budget.maxTotalWorkingSets} sets). Add 2 bonus sets of ${matchedEx.ex.name} (today only).`,
+            message: `${dormantCandidate.row.muscleLabel} (${dormantCandidate.div.label}) has 0 sets this week and today has volume headroom (${volStatus.totalWorkingSets}/${budget.maxTotalWorkingSets} sets). Add 2 bonus sets of ${matchedEx.ex.name} (today only).`,
             primaryButton: {
               label: `+ Add ${matchedEx.ex.name} (2 sets · Today Only)`,
               action: {

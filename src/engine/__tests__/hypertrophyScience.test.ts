@@ -13,7 +13,7 @@ import {
 import { createMesocycleFromTemplate } from '../mesoGenerator';
 
 describe('Hypertrophy Science Engine (v11)', () => {
-  it('classifies all 142 built-in exercises with valid strength curves and evidence-based sub-heads', () => {
+  it('classifies all 143 built-in exercises with valid strength curves and evidence-based sub-heads', () => {
     for (const ex of BUILTIN_EXERCISES) {
       const bio = classifyExerciseBiomechanics(ex);
       expect(['lengthened', 'mid_range', 'shortened']).toContain(bio.profile);

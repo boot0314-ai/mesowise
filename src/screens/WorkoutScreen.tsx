@@ -438,6 +438,22 @@ export function WorkoutScreen({
     return calculateStimulusQuality([summarySession]);
   }, [summarySession]);
 
+  const sessionVolumeStatus = useMemo(() => {
+    if (!activeSession) return null;
+    return getSessionVolumeStatus(activeSession, profile);
+  }, [activeSession, profile]);
+
+  const workoutImprovements = useMemo(() => {
+    if (!activeSession) return [];
+    return analyzeWorkoutImprovements(
+      activeSession,
+      weekSessions,
+      allExercises,
+      profile,
+      painHistory
+    );
+  }, [activeSession, weekSessions, allExercises, profile, painHistory]);
+
   if (!meso || !activeSession) {
     return (
       <div className="flex min-h-[70vh] flex-col items-center justify-center px-6 text-center">
@@ -958,8 +974,15 @@ export function WorkoutScreen({
               <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold text-slate-300 tabular-nums">
                 ~{estimateSessionMinutes(activeSession, profile)}m
               </span>
-              {(() => {
-                const vs = getSessionVolumeStatus(activeSession, profile);
+              {sessionVolumeStatus && (() => {
+                const vs = sessionVolumeStatus;
+                const capPillText = vs.isOverSetCap
+                  ? `${vs.totalWorkingSets}/${vs.budget.maxTotalWorkingSets} sets · Over Cap`
+                  : vs.overloadedMuscles.length > 0
+                    ? `${vs.totalWorkingSets}/${vs.budget.maxTotalWorkingSets} sets · ${MUSCLE_LABELS[vs.overloadedMuscles[0].muscle]} ${vs.overloadedMuscles[0].sets}/${vs.budget.maxSetsPerMuscle}`
+                    : vs.isOverExerciseCap
+                      ? `${vs.exerciseCount}/${vs.budget.maxExercises} lifts · Over Cap`
+                      : `${vs.totalWorkingSets}/${vs.budget.maxTotalWorkingSets} sets`;
                 return (
                   <span
                     className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
@@ -968,8 +991,7 @@ export function WorkoutScreen({
                         : 'border-white/[0.08] bg-white/[0.04] text-slate-300'
                     }`}
                   >
-                    {vs.totalWorkingSets}/{vs.budget.maxTotalWorkingSets} sets
-                    {vs.isOverBudget ? ' · Over Cap' : ''}
+                    {capPillText}
                   </span>
                 );
               })()}
@@ -1715,9 +1737,15 @@ export function WorkoutScreen({
       {/* Hands-On Coach Command Bar (Live Auto-Skip Alerts, 1-Tap Directives & 10s Game-Plan Check-In) */}
       {(() => {
         const todayIso = getLocalIsoDate();
+        const hasWorkoutGapCard = workoutImprovements.some((im) =>
+          im.id.startsWith('gap-')
+        );
+        const dedupedDirectives = hasWorkoutGapCard
+          ? handsOnDirectives.filter((d) => !d.id.startsWith('dormant-'))
+          : handsOnDirectives;
         const topDirective =
-          handsOnDirectives.find((d) => d.priority === 'urgent' || d.priority === 'high') ??
-          handsOnDirectives[0] ??
+          dedupedDirectives.find((d) => d.priority === 'urgent' || d.priority === 'high') ??
+          dedupedDirectives[0] ??
           null;
         const checkedInToday = profile.coachCheckInDate === todayIso;
         const canCheckIn =
@@ -1729,13 +1757,6 @@ export function WorkoutScreen({
           const resMsg = onExecuteCoachAction(action);
           if (resMsg) setCoachToast(resMsg);
         };
-        const workoutImprovements = analyzeWorkoutImprovements(
-          activeSession,
-          weekSessions,
-          allExercises,
-          profile,
-          painHistory
-        );
         const warningImprovementsCount = workoutImprovements.filter(
           (im) => im.severity === 'warning'
         ).length;
@@ -4037,14 +4058,16 @@ export function WorkoutScreen({
       </div>
 
       {/* Add Exercise to Workout */}
-      <button
-        type="button"
-        onClick={() => setShowExercisePicker(true)}
-        className="flex h-11 w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-slate-700 bg-[#141923]/60 text-xs font-semibold text-slate-300 hover:border-emerald-500/50 hover:text-emerald-300"
-      >
-        <Plus className="h-4 w-4" />
-        Add Exercise to Today&apos;s Workout
-      </button>
+      {activeSession.status !== 'skipped' && (
+        <button
+          type="button"
+          onClick={() => setShowExercisePicker(true)}
+          className="flex h-11 w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-slate-700 bg-[#141923]/60 text-xs font-semibold text-slate-300 hover:border-emerald-500/50 hover:text-emerald-300"
+        >
+          <Plus className="h-4 w-4" />
+          Add Exercise to Today&apos;s Workout
+        </button>
+      )}
 
       {/* Finish / Skip / Reopen Session Controls */}
       <div className="space-y-2">

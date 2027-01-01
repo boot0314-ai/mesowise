@@ -1083,7 +1083,19 @@ export function App() {
           handleUpdateSession(trimmedSess);
           msg = 'Coach trimmed 1 set on sore/under-recovered muscles today (1-tap Undo available).';
         } else {
-          handleUpdateSession({ ...targetSess, stiffToday: true });
+          const bufferedRir = Math.min(4, targetSess.targetRir + 1);
+          handleUpdateSession({
+            ...targetSess,
+            stiffToday: true,
+            exercises: targetSess.exercises.map((ex) => ({
+              ...ex,
+              sets: ex.sets.map((s) =>
+                s.completed || s.isWarmup
+                  ? s
+                  : { ...s, targetRir: Math.max(s.targetRir, bufferedRir) }
+              ),
+            })),
+          });
           msg = 'Sore-muscle lifts are already at minimum sets — enabled +1 RIR buffer instead.';
         }
         setSelectedWorkoutSessionId(targetSess.id);
@@ -1095,7 +1107,19 @@ export function App() {
       }
       case 'enable_stiff_buffer': {
         if (!targetSess) return 'All workouts this week are already completed or skipped.';
-        handleUpdateSession({ ...targetSess, stiffToday: true });
+        const bufferedRir = Math.min(4, targetSess.targetRir + 1);
+        handleUpdateSession({
+          ...targetSess,
+          stiffToday: true,
+          exercises: targetSess.exercises.map((ex) => ({
+            ...ex,
+            sets: ex.sets.map((s) =>
+              s.completed || s.isWarmup
+                ? s
+                : { ...s, targetRir: Math.max(s.targetRir, bufferedRir) }
+            ),
+          })),
+        });
         setSelectedWorkoutSessionId(targetSess.id);
         if (jumpToWorkout) {
           setActiveTab('workout');

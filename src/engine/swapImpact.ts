@@ -709,6 +709,77 @@ export function trimExcessSessionVolume(
 }
 
 /**
+ * Finds a zero-extra-set, zero-coverage-loss 1-for-1 SWAP among `activeSession`'s
+ * uncompleted lifts that activates `divisionId` without leaving any other division dormant.
+ */
+export function findZeroLossSwapForDivision(
+  activeSession: WorkoutSession,
+  weekSessions: WorkoutSession[],
+  muscle: MuscleGroup,
+  divisionId: string,
+  allExercises: ExerciseDefinition[],
+  profile: AthleteProfile,
+  painHistory: PainEvent[] = []
+): {
+  slotId: string;
+  oldExerciseId: string;
+  oldName: string;
+  replacement: ExerciseDefinition;
+} | null {
+  const byId = new Map(allExercises.map((e) => [e.id, e]));
+  const equipSet = new Set(profile.equipment);
+  const existingIds = new Set(activeSession.exercises.map((e) => e.exerciseId));
+
+  const openSlots = activeSession.exercises.filter(
+    (ex) =>
+      ex.muscle === muscle && !ex.sets.some((s) => !s.isWarmup && s.completed)
+  );
+  if (openSlots.length === 0) return null;
+
+  const divCandidates = allExercises
+    .filter((e) => {
+      if (e.primaryMuscle !== muscle || existingIds.has(e.id)) return false;
+      if (!equipSet.has(e.equipment) && e.equipment !== 'bodyweight') return false;
+      const safety = assessExerciseSafety(e, profile, painHistory);
+      if (safety.level === 'avoid' || safety.level === 'caution') return false;
+      return getExerciseFunctionalDivisions(e).some((d) => d.id === divisionId);
+    })
+    .sort((a, b) => b.sfrScore - a.sfrScore)
+    .slice(0, 6);
+
+  for (const slot of openSlots) {
+    const origDef = byId.get(slot.exerciseId);
+    if (!origDef) continue;
+    for (const cand of divCandidates) {
+      const impact = evaluateSwapImpact(
+        origDef,
+        cand,
+        weekSessions,
+        activeSession.id,
+        slot.id,
+        'session',
+        allExercises,
+        profile,
+        painHistory
+      );
+      if (
+        impact.lostDivisions.length === 0 &&
+        impact.verdict !== 'joint_warning' &&
+        impact.gainedDivisions.some((g) => g.id === divisionId)
+      ) {
+        return {
+          slotId: slot.id,
+          oldExerciseId: origDef.id,
+          oldName: origDef.name,
+          replacement: cand,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * Scans the active workout in context of the entire week right on the Workout screen.
  * Strictly aligned with Pelland et al. (2024/2025) diminishing returns & RP/Masters volume caps:
  * - Surfaces a Junk-Volume Guard & 1-tap trim if the session is overloaded.
@@ -772,13 +843,15 @@ export function analyzeWorkoutImprovements(
       const headline =
         volStatus.overloadedMuscles.length > 0
           ? `${MUSCLE_LABELS[volStatus.overloadedMuscles[0].muscle]} Over Single-Day Cap (${volStatus.overloadedMuscles[0].sets}/${budget.maxSetsPerMuscle} sets)`
-          : `Session Volume Cap Reached (${volStatus.totalWorkingSets}/${budget.maxTotalWorkingSets} sets)`;
+          : volStatus.isOverSetCap
+            ? `Session Volume Cap Reached (${volStatus.totalWorkingSets}/${budget.maxTotalWorkingSets} sets)`
+            : `Too Many Exercises Today (${volStatus.exerciseCount}/${budget.maxExercises} lifts)`;
       items.push({
         id: 'junk-volume-guard',
         severity: 'warning',
         badge: 'Junk-Volume Guard',
         title: headline,
-        detail: `Pelland et al. (2024/2025) shows steep diminishing returns past ~${budget.maxSetsPerMuscle} sets/muscle or ${budget.maxTotalWorkingSets} total sets in one session for your recovery tier. Trim excess uncompleted sets to protect stimulus-to-fatigue.`,
+        detail: `Pelland et al. (2024/2025) shows steep diminishing returns past ~${budget.maxSetsPerMuscle} sets/muscle, ${budget.maxExercises} exercises, or ${budget.maxTotalWorkingSets} total sets in one session for your recovery tier. Trim excess uncompleted sets to protect stimulus-to-fatigue.`,
         primaryAction: {
           label: `Trim ${trimPreview.setsTrimmed} Excess Set${trimPreview.setsTrimmed === 1 ? '' : 's'} to Cap`,
           action: { type: 'trim_excess_volume' },
@@ -812,67 +885,6 @@ export function analyzeWorkoutImprovements(
     return scored[0]?.ex ?? null;
   };
 
-  /**
-   * Finds a zero-extra-set, zero-coverage-loss 1-for-1 SWAP among today's uncompleted lifts
-   * that fills `divisionId` without leaving any other division dormant.
-   */
-  const findZeroLossSwapForDivision = (
-    muscle: MuscleGroup,
-    divisionId: string
-  ): {
-    slotId: string;
-    oldName: string;
-    replacement: ExerciseDefinition;
-  } | null => {
-    const openSlots = activeSession.exercises.filter(
-      (ex) =>
-        ex.muscle === muscle &&
-        !ex.sets.some((s) => !s.isWarmup && s.completed)
-    );
-    if (openSlots.length === 0) return null;
-
-    const divCandidates = allExercises
-      .filter((e) => {
-        if (e.primaryMuscle !== muscle || existingIds.has(e.id)) return false;
-        if (!equipSet.has(e.equipment) && e.equipment !== 'bodyweight') return false;
-        const safety = assessExerciseSafety(e, profile, painHistory);
-        if (safety.level === 'avoid' || safety.level === 'caution') return false;
-        return getExerciseFunctionalDivisions(e).some((d) => d.id === divisionId);
-      })
-      .sort((a, b) => b.sfrScore - a.sfrScore)
-      .slice(0, 6);
-
-    for (const slot of openSlots) {
-      const origDef = byId.get(slot.exerciseId);
-      if (!origDef) continue;
-      for (const cand of divCandidates) {
-        const impact = evaluateSwapImpact(
-          origDef,
-          cand,
-          weekSessions,
-          activeSession.id,
-          slot.id,
-          'session',
-          allExercises,
-          profile,
-          painHistory
-        );
-        if (
-          impact.lostDivisions.length === 0 &&
-          impact.verdict !== 'joint_warning' &&
-          impact.gainedDivisions.some((g) => g.id === divisionId)
-        ) {
-          return {
-            slotId: slot.id,
-            oldName: origDef.name,
-            replacement: cand,
-          };
-        }
-      }
-    }
-    return null;
-  };
-
   // 1. Swap-First Dormant Functional Fiber Divisions (max 1 card per muscle!)
   const divisions = analyzeIntraMuscularDivisions(weekSessions, allExercises);
   for (const row of divisions) {
@@ -886,10 +898,21 @@ export function analyzeWorkoutImprovements(
       if (emittedForMuscle) break;
 
       // Priority A: Zero-extra-set, zero-loss 1-for-1 Swap (best hypertrophy science — zero junk volume!)
-      const zeroLossSwap = findZeroLossSwapForDivision(row.muscle, div.id);
+      const zeroLossSwap = findZeroLossSwapForDivision(
+        activeSession,
+        weekSessions,
+        row.muscle,
+        div.id,
+        allExercises,
+        profile,
+        painHistory
+      );
       if (zeroLossSwap) {
         const canAlsoAdd = canSafelyAddSets(row.muscle, 2);
         const bestAdd = canAlsoAdd ? pickBestSafeForDivision(row.muscle, div.id) : null;
+        if (bestAdd && canAlsoAdd) {
+          addSuggestionsEmitted += 1;
+        }
         items.push({
           id: `gap-${row.muscle}-${div.id}`,
           severity: 'warning',
@@ -967,10 +990,19 @@ export function analyzeWorkoutImprovements(
       } else if (swappableSlot && swappableDef) {
         // Session or muscle is already at productive volume cap -> Swap ONLY (never encourage junk volume!)
         const curMuscleSets = volStatus.setsByMuscle.get(row.muscle) ?? 0;
+        const landmarks = getAdaptedLandmarks(row.muscle, profile);
+        const curWeeklyEff = weeklyEffByMuscle.get(row.muscle) ?? 0;
         const capReason =
           curMuscleSets + 2 > budget.maxSetsPerMuscle
             ? `${row.muscleLabel} already has ${curMuscleSets}/${budget.maxSetsPerMuscle} sets today`
-            : `Today is near your optimal session cap (${volStatus.totalWorkingSets}/${budget.maxTotalWorkingSets} sets)`;
+            : curWeeklyEff + 2 > landmarks.mrv
+              ? `${row.muscleLabel} is near weekly MRV (${curWeeklyEff}/${landmarks.mrv} eff. sets)`
+              : volStatus.exerciseCount + 1 > budget.maxExercises
+                ? `Today is at your ${budget.maxExercises}-exercise session cap`
+                : volStatus.totalWorkingSets + 2 > budget.maxTotalWorkingSets ||
+                    volStatus.isOverBudget
+                  ? `Today is near your optimal session cap (${volStatus.totalWorkingSets}/${budget.maxTotalWorkingSets} sets)`
+                  : `Coach limits bonus adds to 1 per workout to prevent fatigue creep`;
         items.push({
           id: `gap-${row.muscle}-${div.id}`,
           severity: 'upgrade',
