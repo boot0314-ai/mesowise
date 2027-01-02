@@ -497,7 +497,30 @@ export function getSessionSummaryStats(
   const rawEndMs = session.completedAt ? new Date(session.completedAt).getTime() : Date.now();
   const startMs = Number.isFinite(rawStartMs) ? rawStartMs : Date.now();
   const endMs = Number.isFinite(rawEndMs) ? rawEndMs : Date.now();
-  const durationMinutes = Math.max(1, Math.round(Math.max(0, endMs - startMs) / 60000));
+  let durationMinutes = Math.max(1, Math.round(Math.max(0, endMs - startMs) / 60000));
+
+  // If startedAt was left open from a previous day (>= 12h span), recover true gym duration from set completion timestamps when available
+  if (durationMinutes >= 720) {
+    const setTimes: number[] = [];
+    for (const ex of session.exercises) {
+      for (const st of ex.sets) {
+        if (st.completed && st.completedAt) {
+          const ms = new Date(st.completedAt).getTime();
+          if (Number.isFinite(ms)) setTimes.push(ms);
+        }
+      }
+    }
+    if (setTimes.length >= 2) {
+      const spanMin = Math.max(
+        1,
+        Math.round((Math.max(...setTimes) - Math.min(...setTimes)) / 60000)
+      );
+      if (spanMin < 720) durationMinutes = spanMin;
+    } else if (setTimes.length === 1) {
+      const spanMin = Math.max(1, Math.round(Math.abs(endMs - setTimes[0]) / 60000));
+      if (spanMin < 720) durationMinutes = spanMin;
+    }
+  }
 
   const unratedMuscles = Array.from(trainedMuscles).filter(
     (m) => !session.feedback[m]

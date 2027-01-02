@@ -32,6 +32,7 @@ interface ExercisePickerModalProps {
   painHistory: PainEvent[];
   weekSessions?: WorkoutSession[];
   currentSession?: WorkoutSession;
+  existingIds?: string[];
   title?: string;
   subtitle?: string;
   onSelect: (exercise: ExerciseDefinition) => void;
@@ -44,6 +45,7 @@ export function ExercisePickerModal({
   painHistory,
   weekSessions = [],
   currentSession,
+  existingIds = [],
   title = 'Choose Exercise',
   subtitle = 'Add To Active Session',
   onSelect,
@@ -65,8 +67,12 @@ export function ExercisePickerModal({
     [currentSession, profile]
   );
   const existingExerciseIds = useMemo(
-    () => new Set(currentSession?.exercises.map((e) => e.exerciseId) ?? []),
-    [currentSession]
+    () =>
+      new Set([
+        ...(currentSession?.exercises.map((e) => e.exerciseId) ?? []),
+        ...existingIds,
+      ]),
+    [currentSession, existingIds]
   );
   const nearOrOverCap =
     sessionVolStatus !== null &&
@@ -128,7 +134,7 @@ export function ExercisePickerModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center"
+      className="fixed inset-0 z-[60] flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center"
     >
       <div className="flex max-h-[88vh] w-full max-w-[460px] flex-col rounded-t-3xl border border-[#1E2635] bg-[#141923] shadow-2xl sm:rounded-3xl">
         <div className="flex items-center justify-between border-b border-[#1E2635] px-5 py-4">
@@ -261,7 +267,7 @@ export function ExercisePickerModal({
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {existingExerciseIds.has(ex.id) && (
                   <span className="inline-flex items-center rounded-full border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-200">
-                    In Today&apos;s Workout
+                    {currentSession ? "In Today's Workout" : 'Already on Day'}
                   </span>
                 )}
                 {filledGaps.length > 0 && (

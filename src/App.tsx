@@ -1669,6 +1669,7 @@ export function App() {
             profile={appState.profile}
             allExercises={allExercises}
             painHistory={appState.painHistory}
+            dailyRecoveryLog={appState.dailyRecoveryLog ?? []}
             onAdvanceWeek={handleAdvanceWeek}
             onStartNextMeso={handleStartNextMeso}
             onAutoRescheduleWeek={handleAutoRescheduleWeek}

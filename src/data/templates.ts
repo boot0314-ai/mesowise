@@ -44,7 +44,7 @@ export const MESO_TEMPLATES: MesoTemplate[] = [
         slots: [
           { exerciseId: 'seated_leg_curl', muscle: 'hamstrings', sets: 3, progressionType: 'double' },
           { exerciseId: 'leg_press_45', muscle: 'quads', sets: 3, progressionType: 'double' },
-          { exerciseId: 'bulgarian_split_squat_db', muscle: 'glutes', sets: 2, progressionType: 'double' },
+          { exerciseId: 'walking_lunge_db', muscle: 'glutes', sets: 2, progressionType: 'double' },
           { exerciseId: 'leg_press_calf_raise', muscle: 'calves', sets: 3, progressionType: 'double' },
           { exerciseId: 'machine_ab_crunch', muscle: 'abs', sets: 2, progressionType: 'double' },
         ],

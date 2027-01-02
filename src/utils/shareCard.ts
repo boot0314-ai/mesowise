@@ -14,6 +14,7 @@ export interface WorkoutRecapCardInput {
   stimulus?: StimulusQualityReport | null;
   unit: WeightUnit;
   isExpress?: boolean;
+  expressMinutes?: number;
 }
 
 function drawRoundedRect(
@@ -110,8 +111,11 @@ export async function renderWorkoutRecapBlob(
 
   ctx.fillStyle = '#94A3B8';
   ctx.font = '600 30px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  const durationText =
+    formatElapsedMinutes(input.stats.durationMinutes) ??
+    (input.stats.durationMinutes >= 720 ? '>12h' : '<1m');
   const sub = `${input.mesoName}  •  Week ${input.weekNumber}${
-    input.isExpress ? '  •  Express 35m' : ''
+    input.isExpress ? `  •  Express ${input.expressMinutes ?? 30}m` : ''
   }`;
   ctx.fillText(truncateText(ctx, sub, width - 192), 96, 278);
 
@@ -132,7 +136,7 @@ export async function renderWorkoutRecapBlob(
       value:
         input.stimulus && input.stimulus.totalCompletedSets > 0
           ? `${input.stimulus.efficiencyPct}%`
-          : (formatElapsedMinutes(input.stats.durationMinutes) ?? '>12h'),
+          : durationText,
       color: '#38BDF8',
     },
     {
@@ -213,7 +217,7 @@ export async function renderWorkoutRecapBlob(
     ctx.fillStyle = '#E2E8F0';
     ctx.font = '600 28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     ctx.fillText(
-      `Duration: ${formatElapsedMinutes(input.stats.durationMinutes) ?? '>12h'}  •  Controlled Eccentrics`,
+      `Duration: ${durationText}  •  Controlled Eccentrics`,
       134,
       prBoxY + 156
     );

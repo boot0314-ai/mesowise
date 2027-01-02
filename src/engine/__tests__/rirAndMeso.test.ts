@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultProfile } from '../../data/constants';
+import {
+  ALL_EQUIPMENT,
+  ALL_JOINTS,
+  ALL_MUSCLES,
+  createDefaultProfile,
+} from '../../data/constants';
+import { BUILTIN_EXERCISES } from '../../data/exercises';
+import { MESO_TEMPLATES } from '../../data/templates';
 import { getAdaptedLandmarks } from '../landmarks';
+import { createMesocycleFromTemplate } from '../mesoGenerator';
 import { getAgeAdjustedRepRange, getWeekTargetRir, isDeloadWeek } from '../rirAndMeso';
 
 describe('RIR Ramp & Age-Adapted Volume Landmarks', () => {
@@ -58,5 +66,52 @@ describe('RIR Ramp & Age-Adapted Volume Landmarks', () => {
     expect(mastersChest.mrv).toBeLessThan(youngChest.mrv);
     expect(mastersChest.mev).toBeLessThanOrEqual(youngChest.mev);
     expect(mastersChest.notes).toContain('shoulder');
+  });
+
+  it('validates 100% exercise & template catalog integrity and keeps generated slot muscles aligned with chosen exercises', () => {
+    const byId = new Map(BUILTIN_EXERCISES.map((e) => [e.id, e]));
+    expect(byId.size).toBe(BUILTIN_EXERCISES.length); // Zero duplicate exercise IDs
+
+    const muscleSet = new Set<string>(ALL_MUSCLES);
+    const equipSet = new Set<string>(ALL_EQUIPMENT);
+    const jointSet = new Set<string>(ALL_JOINTS);
+
+    for (const ex of BUILTIN_EXERCISES) {
+      expect(muscleSet.has(ex.primaryMuscle)).toBe(true);
+      expect(equipSet.has(ex.equipment)).toBe(true);
+      expect(ex.secondaryMuscles).not.toContain(ex.primaryMuscle);
+      expect(ex.defaultRepRange.min).toBeLessThan(ex.defaultRepRange.max);
+      expect(ex.sfrScore).toBeGreaterThanOrEqual(1);
+      expect(ex.sfrScore).toBeLessThanOrEqual(10);
+      for (const j of Object.keys(ex.jointStress)) {
+        expect(jointSet.has(j)).toBe(true);
+      }
+    }
+
+    // Every template slot must point to an existing exercise with matching primaryMuscle
+    for (const tpl of MESO_TEMPLATES) {
+      expect(tpl.days.length).toBe(tpl.daysPerWeek);
+      for (const day of tpl.days) {
+        for (const slot of day.slots) {
+          const def = byId.get(slot.exerciseId);
+          expect(def).toBeDefined();
+          expect(slot.muscle).toBe(def!.primaryMuscle);
+        }
+      }
+    }
+
+    // Creating a mesocycle keeps every SessionExercise.muscle synced with chosenDef.primaryMuscle
+    const profile = createDefaultProfile();
+    const meso = createMesocycleFromTemplate(
+      MESO_TEMPLATES[0],
+      { name: 'Integrity Check', totalWeeks: 5 },
+      BUILTIN_EXERCISES,
+      profile
+    );
+    for (const sess of meso.sessions) {
+      for (const ex of sess.exercises) {
+        expect(ex.muscle).toBe(byId.get(ex.exerciseId)!.primaryMuscle);
+      }
+    }
   });
 });

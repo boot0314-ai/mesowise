@@ -45,8 +45,11 @@ export function VelocityTrackerModal({
   const repPeakVelRef = useRef<number>(0);
   const inConcentricRef = useRef<boolean>(false);
   const lastRepDetectedMsRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(true);
+  const cameraReqIdRef = useRef<number>(0);
 
   const stopCamera = useCallback(() => {
+    cameraReqIdRef.current += 1;
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -69,7 +72,9 @@ export function VelocityTrackerModal({
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       stopCamera();
     };
   }, [stopCamera]);
@@ -115,6 +120,7 @@ export function VelocityTrackerModal({
 
   const startCamera = useCallback(async (facing: 'user' | 'environment') => {
     stopCamera();
+    const reqId = ++cameraReqIdRef.current;
     setCameraError(null);
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setCameraError(
@@ -131,10 +137,18 @@ export function VelocityTrackerModal({
         },
         audio: false,
       });
+      if (!mountedRef.current || cameraReqIdRef.current !== reqId) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
+      }
+      if (!mountedRef.current || cameraReqIdRef.current !== reqId) {
+        stopCamera();
+        return;
       }
       setCameraActive(true);
 

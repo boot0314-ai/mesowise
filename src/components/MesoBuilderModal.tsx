@@ -448,7 +448,15 @@ export function MesoBuilderModal({
                     {isUserSaved && onDeleteSavedTemplate && (
                       <button
                         type="button"
-                        onClick={() => onDeleteSavedTemplate(tpl.id)}
+                        onClick={() => {
+                          onDeleteSavedTemplate(tpl.id);
+                          if (tpl.id === templateId) {
+                            const fallback =
+                              combinedTemplates.find((c) => c.id !== tpl.id) ??
+                              MESO_TEMPLATES[0];
+                            handleSelectTemplate(fallback);
+                          }
+                        }}
                         aria-label={`Delete saved template ${tpl.name}`}
                         className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-800 bg-[#141923] text-slate-400 hover:text-rose-400"
                       >
@@ -787,6 +795,9 @@ export function MesoBuilderModal({
           allExercises={allExercises}
           profile={profile}
           painHistory={painHistory}
+          existingIds={
+            customDays[pickerTarget.dayIdx]?.slots.map((s) => s.exerciseId) ?? []
+          }
           subtitle={
             pickerTarget.mode === 'add'
               ? `Day ${pickerTarget.dayIdx + 1} Builder`

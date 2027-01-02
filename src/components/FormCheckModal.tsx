@@ -36,6 +36,7 @@ export function FormCheckModal({
   const [recording, setRecording] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [clipUrl, setClipUrl] = useState<string | null>(null);
+  const [clipExt, setClipExt] = useState<string>('webm');
   const [playbackRate, setPlaybackRate] = useState<0.25 | 0.5 | 1>(0.5);
   const [showGrid, setShowGrid] = useState<boolean>(true);
   const [checkedCues, setCheckedCues] = useState<Record<number, boolean>>({});
@@ -47,6 +48,8 @@ export function FormCheckModal({
   const chunksRef = useRef<Blob[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const clipUrlRef = useRef<string | null>(null);
+  const mountedRef = useRef<boolean>(true);
+  const cameraReqIdRef = useRef<number>(0);
 
   const anthro = assessAnthropometryFit(exercise, anthropometry);
   const checklist = [
@@ -57,6 +60,7 @@ export function FormCheckModal({
   ];
 
   const stopStream = useCallback(() => {
+    cameraReqIdRef.current += 1;
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       try {
         recorderRef.current.stop();
@@ -71,7 +75,9 @@ export function FormCheckModal({
     if (liveVideoRef.current) {
       liveVideoRef.current.srcObject = null;
     }
-    setRecording(false);
+    if (mountedRef.current) {
+      setRecording(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -79,7 +85,9 @@ export function FormCheckModal({
   }, [clipUrl]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       stopStream();
       if (clipUrlRef.current) {
         URL.revokeObjectURL(clipUrlRef.current);
@@ -113,14 +121,23 @@ export function FormCheckModal({
     }
     try {
       stopStream();
+      const reqId = ++cameraReqIdRef.current;
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode, width: { ideal: 720 }, height: { ideal: 1280 } },
         audio: false,
       });
+      if (!mountedRef.current || cameraReqIdRef.current !== reqId) {
+        for (const t of stream.getTracks()) t.stop();
+        return;
+      }
       streamRef.current = stream;
       if (liveVideoRef.current) {
         liveVideoRef.current.srcObject = stream;
         await liveVideoRef.current.play();
+      }
+      if (!mountedRef.current || cameraReqIdRef.current !== reqId) {
+        stopStream();
+        return;
       }
       chunksRef.current = [];
       const recorder = new MediaRecorder(stream);
@@ -128,8 +145,11 @@ export function FormCheckModal({
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
       recorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'video/webm' });
+        if (!mountedRef.current) return;
+        const mime = recorder.mimeType || 'video/webm';
+        const blob = new Blob(chunksRef.current, { type: mime });
         if (blob.size > 0) {
+          setClipExt(mime.includes('mp4') ? 'mp4' : 'webm');
           setClipUrl((prev) => {
             if (prev) URL.revokeObjectURL(prev);
             return URL.createObjectURL(blob);
@@ -140,7 +160,9 @@ export function FormCheckModal({
       recorder.start();
       setRecording(true);
     } catch {
-      setCameraError('Camera permission denied or unavailable. Upload a clip from your gallery to review in slow motion.');
+      if (mountedRef.current) {
+        setCameraError('Camera permission denied or unavailable. Upload a clip from your gallery to review in slow motion.');
+      }
       stopStream();
     }
   };
@@ -149,6 +171,14 @@ export function FormCheckModal({
     const file = e.target.files?.[0];
     if (!file) return;
     stopStream();
+    const extMatch = file.name.match(/\.([a-z0-9]{2,5})$/i);
+    setClipExt(
+      extMatch
+        ? extMatch[1].toLowerCase()
+        : file.type.includes('mp4')
+          ? 'mp4'
+          : 'webm'
+    );
     const url = URL.createObjectURL(file);
     setClipUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
@@ -352,7 +382,7 @@ export function FormCheckModal({
                 </button>
                 <a
                   href={clipUrl}
-                  download={`form-check-${exercise.id}.webm`}
+                  download={`form-check-${exercise.id}.${clipExt}`}
                   aria-label="Save clip to device"
                   className="flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                 >

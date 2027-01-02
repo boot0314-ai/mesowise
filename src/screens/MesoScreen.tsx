@@ -43,6 +43,7 @@ import {
 } from '../storage/db';
 import {
   AthleteProfile,
+  DailyRecoveryEntry,
   ExerciseDefinition,
   Mesocycle,
   MesoTemplate,
@@ -56,6 +57,7 @@ interface MesoScreenProps {
   profile: AthleteProfile;
   allExercises: ExerciseDefinition[];
   painHistory: PainEvent[];
+  dailyRecoveryLog?: DailyRecoveryEntry[];
   onAdvanceWeek: (forceDeload?: boolean) => void;
   onStartNextMeso: (completedMeso: Mesocycle, rotateExerciseIds?: string[]) => void;
   onAutoRescheduleWeek?: (mode: 'compress' | 'shift', targetSessionId?: string) => string;
@@ -77,6 +79,7 @@ export function MesoScreen({
   profile,
   allExercises,
   painHistory,
+  dailyRecoveryLog = [],
   onAdvanceWeek,
   onStartNextMeso,
   onAutoRescheduleWeek,
@@ -1075,7 +1078,12 @@ export function MesoScreen({
       {/* Read-Only Trainer & Accountability Partner View Modal */}
       {showTrainerModal && (() => {
         const progress = summarizeMesoProgress(meso, allExercises);
-        const consistency = getTrainingConsistencyCalendar(allMesocycles, 8);
+        const consistency = getTrainingConsistencyCalendar(
+          allMesocycles,
+          8,
+          Date.now(),
+          dailyRecoveryLog.map((d) => d.date)
+        );
         const stim = calculateStimulusQuality(
           meso.sessions.filter((s) => s.status === 'completed')
         );

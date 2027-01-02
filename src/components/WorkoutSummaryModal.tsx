@@ -10,6 +10,7 @@ interface WorkoutSummaryModalProps {
   mesoName?: string;
   weekNumber?: number;
   isExpress?: boolean;
+  expressMinutes?: number;
   stats: SessionSummaryStats;
   stimulus?: StimulusQualityReport | null;
   unit: WeightUnit;
@@ -25,6 +26,7 @@ export function WorkoutSummaryModal({
   mesoName = 'Active Mesocycle',
   weekNumber = 1,
   isExpress = false,
+  expressMinutes,
   stats,
   stimulus,
   unit,
@@ -37,13 +39,17 @@ export function WorkoutSummaryModal({
   const [cardStatus, setCardStatus] = useState<'idle' | 'working' | 'shared' | 'downloaded'>('idle');
   const [textCopied, setTextCopied] = useState(false);
 
+  const formattedDuration =
+    formatElapsedMinutes(stats.durationMinutes) ??
+    (stats.durationMinutes >= 720 ? '>12h' : '<1m');
+  const expressLabel = isExpress ? `Express ${expressMinutes ?? 30}m` : '';
+
   const handleCopyTextSummary = async () => {
-    const durationStr = formatElapsedMinutes(stats.durationMinutes) ?? '>12h';
     const lines = [
-      `MesoWise · Week ${weekNumber} · ${dayName}${isExpress ? ' (Express 35m)' : ''}`,
+      `MesoWise · Week ${weekNumber} · ${dayName}${expressLabel ? ` (${expressLabel})` : ''}`,
       `${mesoName}`,
       `Working Sets: ${stats.completedSets}/${stats.totalPlannedSets} | Tonnage: ${stats.totalVolume.toLocaleString()} ${unit}`,
-      `Duration: ${durationStr} | Avg SFR: ${stats.avgSfr.toFixed(1)}/10${
+      `Duration: ${formattedDuration} | Avg SFR: ${stats.avgSfr.toFixed(1)}/10${
         stimulus && stimulus.totalCompletedSets > 0
           ? ` | Stimulus Quality: ${stimulus.efficiencyPct}%`
           : ''
@@ -73,6 +79,7 @@ export function WorkoutSummaryModal({
       stimulus,
       unit,
       isExpress,
+      expressMinutes,
     });
     if (result === 'shared' || result === 'downloaded') {
       setCardStatus(result);
@@ -129,7 +136,7 @@ export function WorkoutSummaryModal({
               Duration
             </div>
             <div className="mt-0.5 text-lg font-bold text-white tabular-nums">
-              {formatElapsedMinutes(stats.durationMinutes) ?? '>12h'}
+              {formattedDuration}
             </div>
           </div>
           <div className="rounded-2xl border border-[#1E2635] bg-[#0B0E14] p-3.5">

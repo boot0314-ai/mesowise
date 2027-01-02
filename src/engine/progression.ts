@@ -111,7 +111,7 @@ export function generateWarmupSets(
       id: `wu-${idx + 1}-${Math.random().toString(36).slice(2, 7)}`,
       setNumber: idx + 1,
       isWarmup: true,
-      side: exercise.unilateral ? 'left' : 'both',
+      side: 'both',
       targetWeight: w,
       targetRepsMin: step.reps,
       targetRepsMax: step.reps,
@@ -305,15 +305,14 @@ export function calculateNextExercisePrescription(
   }
 
   let nextEccentricOverride = prevExercise.eccentricOverride;
+  const effectiveIncrement =
+    exerciseDef?.equipment === 'dumbbell'
+      ? profile.unit === 'lb'
+        ? (profile.dumbbellRackStepLb ?? prevExercise.increment)
+        : (profile.dumbbellRackStepKg ?? prevExercise.increment)
+      : prevExercise.increment;
 
   if (prevExercise.progressionType === 'double') {
-    const effectiveIncrement =
-      exerciseDef?.equipment === 'dumbbell'
-        ? profile.unit === 'lb'
-          ? (profile.dumbbellRackStepLb ?? prevExercise.increment)
-          : (profile.dumbbellRackStepKg ?? prevExercise.increment)
-        : prevExercise.increment;
-
     if (baseWeight > 0 && topReps >= prevExercise.targetMaxReps && rirMet) {
       if (
         needsConsolidation &&
@@ -348,10 +347,10 @@ export function calculateNextExercisePrescription(
     }
   } else if (prevExercise.progressionType === 'weight') {
     if (baseWeight > 0 && topReps >= prevExercise.targetMinReps && rirMet) {
-      nextWeight = roundToIncrement(baseWeight + prevExercise.increment, prevExercise.increment);
+      nextWeight = roundToIncrement(baseWeight + effectiveIncrement, effectiveIncrement);
       nextSuggested = nextMin;
       weightIncreased = true;
-      note = `Linear progression: weight increased +${prevExercise.increment}.`;
+      note = `Linear progression: weight increased +${effectiveIncrement}.`;
     } else {
       nextSuggested = Math.min(nextMax, Math.max(nextMin, avgReps + 1));
       note = `Build back to ${nextMin} reps before adding load.`;

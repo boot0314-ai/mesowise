@@ -656,6 +656,22 @@ describe('Analytics, Plate Calculator, Structural Balance & CSV Export', () => {
     };
     const sharedTpl = parseTemplateFromShareCode(exportMesoToShareCode(meso));
     expect(sharedTpl.days[0].slots[0].exerciseId).toBe(origId);
+
+    // 7. Stale startedAt from an earlier day recovers true gym duration from completed set timestamps
+    const staleMeso = createMesocycleFromTemplate(tpl, { totalWeeks: 5 }, BUILTIN_EXERCISES, profile);
+    const staleSess = staleMeso.sessions[0];
+    staleSess.startedAt = '2026-12-15T10:00:00.000Z';
+    staleSess.completedAt = '2027-01-02T14:42:00.000Z';
+    staleSess.exercises[0].sets[0].completed = true;
+    staleSess.exercises[0].sets[0].weight = 100;
+    staleSess.exercises[0].sets[0].reps = 10;
+    staleSess.exercises[0].sets[0].completedAt = '2027-01-02T14:00:00.000Z';
+    staleSess.exercises[0].sets[1].completed = true;
+    staleSess.exercises[0].sets[1].weight = 100;
+    staleSess.exercises[0].sets[1].reps = 10;
+    staleSess.exercises[0].sets[1].completedAt = '2027-01-02T14:38:00.000Z';
+    const staleStats = getSessionSummaryStats(staleSess, BUILTIN_EXERCISES, [staleMeso]);
+    expect(staleStats.durationMinutes).toBe(38);
   });
 
   it('computes Epley-matched equivalent rep targets when grabbing lighter or heavier weights (>=8% diff)', () => {

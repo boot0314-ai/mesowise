@@ -123,7 +123,7 @@ export function createMesocycleFromTemplate(
       exercises.push({
         id: makeId('ex'),
         exerciseId: chosenDef.id,
-        muscle: slot.muscle,
+        muscle: chosenDef.primaryMuscle,
         progressionType: slot.progressionType,
         targetMinReps: adjRange.min,
         targetMaxReps: adjRange.max,

@@ -353,6 +353,29 @@ export function useSwUpdateAvailable(): {
   }, []);
 
   const applyUpdate = () => {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      let reloaded = false;
+      const doReload = () => {
+        if (reloaded) return;
+        reloaded = true;
+        window.location.reload();
+      };
+      void navigator.serviceWorker
+        .getRegistration()
+        .then((reg) => {
+          if (reg?.waiting) {
+            navigator.serviceWorker.addEventListener('controllerchange', doReload, {
+              once: true,
+            });
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+            window.setTimeout(doReload, 600);
+          } else {
+            doReload();
+          }
+        })
+        .catch(() => doReload());
+      return;
+    }
     window.location.reload();
   };
 

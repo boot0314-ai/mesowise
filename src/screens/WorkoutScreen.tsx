@@ -905,11 +905,17 @@ export function WorkoutScreen({
   };
 
   const handleFinishWorkout = () => {
+    if (activeSession.status === 'completed') {
+      onSelectSessionId(activeSession.id);
+      setSummarySessionId(activeSession.id);
+      return;
+    }
+    const nowIso = new Date().toISOString();
     const finished: WorkoutSession = {
       ...activeSession,
       status: 'completed',
-      startedAt: activeSession.startedAt ?? new Date().toISOString(),
-      completedAt: new Date().toISOString(),
+      startedAt: activeSession.startedAt ?? nowIso,
+      completedAt: activeSession.completedAt ?? nowIso,
     };
     onSelectSessionId(activeSession.id);
     onUpdateSession(finished);
@@ -4425,6 +4431,7 @@ export function WorkoutScreen({
           mesoName={meso.name}
           weekNumber={summarySession.weekNumber}
           isExpress={summarySession.isExpressSession}
+          expressMinutes={summarySession.expressMinutes}
           stats={summaryStats}
           stimulus={summaryStimulus}
           unit={profile.unit}

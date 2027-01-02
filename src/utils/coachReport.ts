@@ -9,6 +9,7 @@ import {
   BodyweightTrendReport,
   EffectiveVolumeRow,
   getLocalIsoDate,
+  isoTimestampToLocalDate,
   MesoProgressSummary,
 } from '../engine/analytics';
 import {
@@ -147,7 +148,7 @@ export function buildCoachReportMarkdown(input: CoachReportInput): string {
       .reverse()
       .forEach((ev) => {
         lines.push(
-          `- ${ev.timestamp.slice(0, 10)} • **${JOINT_LABELS[ev.joint]} (${ev.painScore}/10)** on ${ev.exerciseName} — ${ev.actionTaken ?? 'Logged'}`
+          `- ${isoTimestampToLocalDate(ev.timestamp)} • **${JOINT_LABELS[ev.joint]} (${ev.painScore}/10)** on ${ev.exerciseName} — ${ev.actionTaken ?? 'Logged'}`
         );
       });
   }
@@ -294,7 +295,7 @@ export function openPrintableCoachReport(input: CoachReportInput): boolean {
           .reverse()
           .map(
             (ev) =>
-              `<li>${escapeHtml(ev.timestamp.slice(0, 10))} • <strong>${escapeHtml(JOINT_LABELS[ev.joint])} (${ev.painScore}/10)</strong> on ${escapeHtml(ev.exerciseName)} — ${escapeHtml(ev.actionTaken ?? 'Logged')}</li>`
+              `<li>${escapeHtml(isoTimestampToLocalDate(ev.timestamp))} • <strong>${escapeHtml(JOINT_LABELS[ev.joint])} (${ev.painScore}/10)</strong> on ${escapeHtml(ev.exerciseName)} — ${escapeHtml(ev.actionTaken ?? 'Logged')}</li>`
           )
           .join('')}</ul>`
       : ''

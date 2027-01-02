@@ -367,5 +367,37 @@ describe('Progression, Pain-Monitoring Traffic Lights & Auto Down-Sets', () => {
     // Effective increment respects user's configured 5 lb dumbbell rack step on flat_db_fly (default 2.5 lb)
     expect(getEffectiveExerciseIncrement(flatFly, profile)).toBe(5);
     expect(getEffectiveExerciseIncrement(flatFly, { ...profile, dumbbellRackStepLb: 2.5 })).toBe(2.5);
+
+    // Weight-first linear progression also respects configured DB rack step (5 lb instead of raw 2.5 lb)
+    const linearDb = makeSessionExercise({
+      exerciseId: flatFly.id,
+      progressionType: 'weight',
+      targetMinReps: 10,
+      targetMaxReps: 15,
+      increment: 2.5,
+      sets: [
+        {
+          id: 'w1',
+          setNumber: 1,
+          targetWeight: 50,
+          targetRepsMin: 10,
+          targetRepsMax: 15,
+          targetRir: 2,
+          weight: 50,
+          reps: 12,
+          rir: 2,
+          painScore: 0,
+          completed: true,
+        },
+      ],
+    });
+    const linearNext = calculateNextExercisePrescription(linearDb, undefined, 2, profile, flatFly);
+    expect(linearNext.targetWeight).toBe(55);
+    expect(linearNext.weightIncreasedThisWeek).toBe(true);
+
+    // Unilateral warm-up sets keep consistent side: 'both' metadata
+    const uniEx = BUILTIN_EXERCISES.find((e) => e.unilateral)!;
+    const uniWarmups = generateWarmupSets(50, 5, uniEx, profile);
+    expect(uniWarmups.every((w) => w.side === 'both')).toBe(true);
   });
 });

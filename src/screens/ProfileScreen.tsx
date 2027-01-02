@@ -222,28 +222,33 @@ export function ProfileScreen({
     });
   };
 
-  const handleDownloadBackup = () => {
-    const json = exportStateJson(appState);
-    const blob = new Blob([json], { type: 'application/json' });
+  const triggerBlobDownload = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `mesowise-backup-${getLocalIsoDate()}.json`;
+    a.download = filename;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const handleDownloadBackup = () => {
+    const json = exportStateJson(appState);
+    triggerBlobDownload(
+      new Blob([json], { type: 'application/json' }),
+      `mesowise-backup-${getLocalIsoDate()}.json`
+    );
     onMarkBackupExported();
     setStatusMsg('Backup JSON downloaded.');
   };
 
   const handleDownloadCsv = () => {
     const csv = exportWorkoutsToCsv(appState.mesocycles, allExercises, profile.unit);
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `mesowise-workouts-${getLocalIsoDate()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(
+      new Blob([csv], { type: 'text/csv;charset=utf-8' }),
+      `mesowise-workouts-${getLocalIsoDate()}.csv`
+    );
     setStatusMsg('Workout log CSV downloaded.');
   };
 
@@ -279,13 +284,10 @@ export function ProfileScreen({
 
   const handleDownloadHealthCsv = () => {
     const csv = exportHealthWorkoutsCsv(appState.mesocycles, profile.unit);
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `mesowise-health-sync-${getLocalIsoDate()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(
+      new Blob([csv], { type: 'text/csv;charset=utf-8' }),
+      `mesowise-health-sync-${getLocalIsoDate()}.csv`
+    );
     setStatusMsg('Health Connect / Apple Health workouts CSV exported.');
   };
 
